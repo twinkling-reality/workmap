@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Configurations that are not the author's.
+
+Every finding in this codebase was verified against one machine: one roots
+setting, one user, about a thousand processes. These cover the setups a
+stranger installing it will actually have.
+"""
+from __future__ import annotations
+
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _helpers import ps_row, ps_table
+
+from workmap import model, procs, scan
+from workmap.model import classify_cmd, project_from_path
+
+
+def scan_with(ps_output, roots, *, terminal_ok=True, cwd=None, tabs=()):
+    with mock.patch.object(model, "ROOTS", list(roots)), \
+         mock.patch.object(scan, "ROOTS", list(roots)), \
+         mock.patch.object(scan.terminal, "list_terminal_tabs",
+                           return_value=list(tabs)), \
+         mock.patch.object(scan.terminal, "terminal_status",
+                           return_value={"ok": terminal_ok, "reason": ""}), \
+         mock.patch.object(scan.procs, "run_safe", return_value=ps_output), \
+         mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+         mock.patch.object(scan, "cwd_for_pids", return_value={}), \
+         mock.patch.object(scan, "cwd_for_pid", return_value=cwd), \
+         mock.patch.object(scan, "profile_for", return_value="Basic"):
+        return scan.build_projects()
+
+
+def leftovers(projects):
+    return [(p.name, s.label) for p in projects for s in p.sessions
+            if s.kind == "bg"]
+
+
+class NoRootsConfigured(unittest.TestCase):
+    """A fresh install on a machine with no ~/dev, ~/code or ~/src."""
+
+    PS = ps_table([
+        dict(pid=400, cmd="npm run dev"),
+        dict(pid=401, ppid=400, cmd="node /somewhere/else/vite"),
+    ])
+
+    def test_nothing_is_attributed_and_nothing_is_offered_for_killing(self):
+        """With no roots, no path can be a project, so nothing is a leftover.
+
+        Failing closed matters: the alternative is treating every directory on
+        the machine as a project and offering the lot for killing.
+        """
+        found = scan_with(self.PS, [], cwd=Path("/somewhere/else"))
+        self.assertEqual(leftovers(found), [])
+
+    def test_the_user_is_told_why_nothing_is_ever_found(self):
+        """Failing closed silently is its own bug: a fresh install would just
+        never find anything and never say why."""
+        from workmap import config
+        with mock.patch.object(config, "ROOTS", []):
+            self.assertIn("roots", config.roots_advice())
+        with mock.patch.object(config, "ROOTS", [Path("/x")]):
+            self.assertEqual(config.roots_advice(), "")
+
+    def test_project_from_path_still_answers(self):
+        with mock.patch.object(model, "ROOTS", []):
+            name, path = project_from_path(Path("/opt/things/api"))
+        self.assertEqual(name, "api")
+
+    def test_a_home_directory_project_is_not_a_project(self):
+        with mock.patch.object(model, "ROOTS", []):
+            self.assertEqual(project_from_path(Path.home())[0], "home")
+            self.assertEqual(project_from_path(Path.home() / "notes")[0], "home")
+
+
+class OutsideEveryRoot(unittest.TestCase):
+    """Roots are configured, but the process is somewhere else entirely."""
+
+    ROOT = Path("/Users/someone/dev")
+
+    def test_a_dev_server_in_tmp_is_not_offered_for_killing(self):
+        ps = ps_table([dict(pid=700, cmd="node /tmp/scratch/node_modules/"
+                                         ".bin/vite")])
+        found = scan_with(ps, [self.ROOT], cwd=Path("/tmp/scratch"))
+        self.assertEqual(leftovers(found), [],
+                         "a project is a directory under a root, not anywhere")
+
+    def test_the_same_server_under_a_root_is_offered(self):
+        ps = ps_table([dict(pid=700, cmd=f"node {self.ROOT}/app/node_modules/"
+                                         ".bin/vite")])
+        found = scan_with(ps, [self.ROOT])
+        self.assertEqual(leftovers(found), [("app", "vite")])
+
+
+class SeveralRoots(unittest.TestCase):
+    """`WORKMAP_ROOTS=~/work:~/oss` — two unrelated trees."""
+
+    A = Path("/Users/someone/work")
+    B = Path("/Users/someone/oss")
+
+    def test_each_root_names_its_own_projects(self):
+        with mock.patch.object(model, "ROOTS", [self.A, self.B]):
+            self.assertEqual(project_from_path(self.A / "api" / "src")[0], "api")
+            self.assertEqual(project_from_path(self.B / "lib")[0], "lib")
+
+    def test_the_first_matching_root_wins(self):
+        """Order is precedence, so an ambiguous path must resolve the same way
+        every time rather than by dict iteration luck."""
+        for _ in range(5):
+            with mock.patch.object(model, "ROOTS", [self.A, self.B]):
+                self.assertEqual(
+                    project_from_path(self.A / "api")[1], self.A / "api")
+
+    def test_a_path_under_no_root_is_not_forced_into_one(self):
+        with mock.patch.object(model, "ROOTS", [self.A, self.B]):
+            name, _ = project_from_path(Path("/tmp/scratch"))
+        self.assertEqual(name, "scratch")
+
+    def test_leftovers_are_found_under_the_second_root_too(self):
+        ps = ps_table([dict(pid=500, cmd=f"node {self.B}/lib/node_modules/"
+                                          ".bin/vite")])
+        found = scan_with(ps, [self.A, self.B])
+        self.assertEqual(leftovers(found), [("lib", "vite")])
+
+
+class NestedRoots(unittest.TestCase):
+    """~/dev and ~/dev/Company both configured, which is easy to do by hand."""
+
+    OUTER = Path("/Users/someone/dev")
+    INNER = OUTER / "Company"
+
+    def test_the_more_specific_root_can_be_put_first(self):
+        with mock.patch.object(model, "ROOTS", [self.INNER, self.OUTER]):
+            name, _ = project_from_path(self.INNER / "api" / "web")
+        self.assertEqual(name, "api", "the inner root should win when listed first")
+
+    def test_the_outer_root_first_names_everything_after_the_company(self):
+        """Documented in configured_roots(): this is why roots are configured
+        rather than guessed. Pin the behaviour so it is a choice, not a bug."""
+        with mock.patch.object(model, "ROOTS", [self.OUTER, self.INNER]):
+            name, _ = project_from_path(self.INNER / "api" / "web")
+        self.assertEqual(name, "Company")
+
+    def test_a_root_itself_is_named_after_itself(self):
+        with mock.patch.object(model, "ROOTS", [self.OUTER]):
+            self.assertEqual(project_from_path(self.OUTER)[0], "dev")
+
+
+class OtherPeoplesUsernames(unittest.TestCase):
+    def test_classification_does_not_depend_on_the_home_directory(self):
+        for home in ("/Users/ada", "/Users/glendonchin", "/home/l", "/Users/x y"):
+            cmd = f"node {home}/dev/app/node_modules/.bin/vite"
+            self.assertEqual(classify_cmd(cmd), "vite", home)
+
+    def test_a_username_that_looks_like_a_tool_does_not_classify(self):
+        """Someone called "codex" or "claude" must not have every process of
+        theirs read as an agent. This is the original bug in another dress."""
+        for user in ("codex", "claude", "vite"):
+            cmd = f"/bin/zsh -c cd /Users/{user}/dev && ls"
+            self.assertIsNone(classify_cmd(cmd), cmd)
+            self.assertIsNone(classify_cmd(f"/Users/{user}/bin/somethingelse"))
+
+    def test_a_project_named_after_a_tool_is_still_just_a_path(self):
+        cmd = "node /Users/ada/dev/vite/scripts/build.js"
+        self.assertIsNone(classify_cmd(cmd),
+                          "a directory called vite is not a running vite")
+
+
+class ABigMachine(unittest.TestCase):
+    """Everything was measured at ~1000 processes. Check the shape holds."""
+
+    def test_five_thousand_processes_parse_and_stay_fast(self):
+        rows = [dict(pid=i, ppid=1, cmd=f"/usr/bin/thing{i}")
+                for i in range(2, 5002)]
+        ps = ps_table(rows)
+        start = time.time()
+        with mock.patch.object(procs, "run_safe", return_value=ps):
+            parsed, kids = procs.process_snapshot()
+        elapsed = time.time() - start
+        self.assertEqual(len(parsed), 5000)
+        self.assertLess(elapsed, 2.0, f"parsing took {elapsed:.2f}s")
+
+    def test_a_deep_process_tree_does_not_recurse_to_death(self):
+        kids = {i: [i + 1] for i in range(1, 10000)}
+        self.assertEqual(len(procs.descendant_pids(1, kids)), 10000)
+
+    def test_a_cycle_in_the_parent_map_terminates(self):
+        """ps is a snapshot of a moving target; do not trust it to be a tree."""
+        kids = {1: [2], 2: [3], 3: [1]}
+        self.assertEqual(procs.descendant_pids(1, kids), {1, 2, 3})
+
+    def test_a_malformed_ps_line_does_not_lose_the_table(self):
+        ps = (ps_row(pid=10, cmd="npm run dev")
+              + "garbage without enough fields\n"
+              + "not-a-pid x y z Sun Jul 26 09:00:00 2026 thing\n"
+              + ps_row(pid=11, cmd="npm run build"))
+        with mock.patch.object(procs, "run_safe", return_value=ps):
+            rows, _ = procs.process_snapshot()
+        self.assertEqual([r["pid"] for r in rows], [10, 11])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

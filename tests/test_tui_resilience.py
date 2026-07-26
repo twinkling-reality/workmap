@@ -29,7 +29,7 @@ def desk():
     d.profiles = ["Basic"]
     d.cursor, d.scroll, d.color_cursor = 0, 0, 0
     d.expanded, d.mode = set(), "list"
-    d.message, d.pending, d.blocked = "", None, ""
+    d.message, d.pending, d.blocked, d.advice = "", None, "", ""
     d._armed_sessions = []
     return d
 

@@ -10,7 +10,7 @@ import tty
 from .. import actions, procs, scan, terminal
 from ..themes import PROFILE_ANSI
 from ..model import Project, Session, fmt_mb, fmt_mem
-from ..config import SESSION_VISIBLE
+from ..config import SESSION_VISIBLE, roots_advice
 from ..model import clean_label
 from .text import (ALT_OFF, ALT_ON, AMBER, BOLD, BORDER, CLEAR_LINE, DIM, GOOD,
                    HIDE, HOME, RESET, REV, SHOW, TAG, cell, disp_width, fg,
@@ -49,6 +49,7 @@ class Desk:
         self.pending: str | None = None  # confirm: kill_bg | stop | close_wins
         self._armed_sessions: list[Session] = []  # exactly what `y` will kill
         self.blocked = ""  # why Terminal couldn't be read, if it couldn't
+        self.advice = ""   # why nothing can be a leftover, if nothing can
         self._fd = sys.stdin.fileno()
         self._old = None
 
@@ -66,8 +67,11 @@ class Desk:
         )
         self.profiles = [p["name"] for p in terminal.list_profiles()]
         status = terminal.terminal_status()
-        # An empty desk and a wedged Terminal look identical otherwise.
+        # An empty desk and a wedged Terminal look identical otherwise. So do
+        # an empty desk and a desk with no roots configured, where nothing can
+        # ever be a leftover.
         self.blocked = "" if status["ok"] else status["reason"]
+        self.advice = roots_advice()
         if cleared:
             self.cursor = -1
         elif keep is not None:
@@ -423,6 +427,8 @@ class Desk:
             return [""] + self._confirm_block(cols)
         if self.blocked and self.projects:
             note = [f" {AMBER}{cell(self.blocked, max(0, cols - 2))}{RESET}"]
+        elif self.advice and not self.message:
+            note = [f" {AMBER}{cell(self.advice, max(0, cols - 2))}{RESET}"]
         elif self.message and self.projects:
             note = [f" {GOOD}{cell(self.message, max(0, cols - 2))}{RESET}"]
         else:

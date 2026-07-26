@@ -248,13 +248,21 @@ def _subject(cmd: str) -> tuple[str, str]:
         return program, (_program_name(rest[0]) if rest else "")
 
     if program in INTERPRETERS:
-        for tok in args:
+        for i, tok in enumerate(args):
             if tok.startswith("-"):
                 # `-c <code>` is an inline program, not a script we can name.
                 if tok == "-c":
                     return program, ""
                 continue
-            return program, (_package_of(tok) or _program_name(tok))
+            # The script path can contain spaces, and ps does not quote, so
+            # take everything up to the next flag rather than one token.
+            # "/Users/ada smith/dev/app/node_modules/.bin/vite" is one path,
+            # not two, and reading only the first word finds "ada".
+            rest = args[i:]
+            end = next((j for j, t in enumerate(rest) if t.startswith("-")),
+                       len(rest))
+            script = " ".join(rest[:end])
+            return program, (_package_of(script) or _program_name(script))
         return program, ""
 
     return program, ""

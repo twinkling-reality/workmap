@@ -66,6 +66,27 @@ def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
     return pretty
 
 
+def under_a_root(path: Path) -> bool:
+    """Is this path inside somewhere the user calls a project directory?"""
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    for root in ROOTS:
+        try:
+            root_r = root.resolve()
+        except OSError:
+            root_r = root
+        if resolved == root_r:
+            return True
+        try:
+            resolved.relative_to(root_r)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
 def build_projects() -> list[Project]:
     cfg = load_config()
     # `top` and AppleScript each cost about a second and neither needs the
@@ -215,6 +236,14 @@ def build_projects() -> list[Project]:
         cmd = by_pid[pid]["cmd"]
         path = path_in_cmd(cmd) or cwd_for_pid(pid)
         if path is None:
+            continue
+        if not under_a_root(path):
+            # A leftover belongs to a project, and a project is a directory
+            # under a configured root. Without this, any classified process
+            # anywhere on the machine became a project named after whatever
+            # directory it happened to sit in, and was offered for killing —
+            # and on a machine with no roots configured at all, that is every
+            # classified process there is.
             continue
         name, proj_path = project_from_path(path)
         if name in ("home", "other") and path_in_cmd(cmd) is None:

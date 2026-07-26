@@ -132,7 +132,7 @@ class FrameAssembly(unittest.TestCase):
         d.profiles = list(themes.PROFILE_ANSI)
         d.cursor, d.scroll, d.color_cursor = 1, 0, 0
         d.expanded, d.mode = set(), "list"
-        d.message, d.pending, d.blocked = "", None, ""
+        d.message, d.pending, d.blocked, d.advice = "", None, "", ""
         d._armed_sessions = []
         return d
 
@@ -220,6 +220,7 @@ class ContextSensitiveK(unittest.TestCase):
         d.profiles, d.expanded = [], set()
         d.cursor, d.scroll, d.color_cursor = 0, 0, 0
         d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
         d._armed_sessions = []
         return d
 

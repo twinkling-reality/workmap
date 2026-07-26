@@ -76,6 +76,22 @@ def configured_roots() -> list[Path]:
 
 ROOTS = configured_roots()
 
+NO_ROOTS_ADVICE = (
+    'no project roots set: add {"roots": ["~/dev"]} to '
+    + str(CONFIG_PATH)
+)
+
+
+def roots_advice() -> str:
+    """What to tell the user when nothing can be a project.
+
+    Without roots the scanner cannot say which directories are projects, so it
+    declines to call anything a leftover rather than treating every directory
+    on the machine as one. That is the safe answer but a silent one — a fresh
+    install would just never find anything and never explain why.
+    """
+    return "" if ROOTS else NO_ROOTS_ADVICE
+
 
 def default_profile(name: str) -> str:
     """The colour a project gets when the user has not chosen one.

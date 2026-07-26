@@ -17,6 +17,7 @@ from __future__ import annotations
 import sys
 
 from . import actions, audit, layout, scan
+from .config import roots_advice
 from .model import fmt_mb, fmt_mem
 
 UNNAMED = "unsorted"
@@ -32,6 +33,10 @@ def print_list() -> None:
         f"tracked {fmt_mb(snap['tracked_mb'])}"
     )
     print("  " + "─" * 56)
+    advice = roots_advice()
+    if advice:
+        print(f"  {advice}")
+        print()
     for i, p in enumerate(snap["projects"], 1):
         name = p["name"] or UNNAMED
         print(f"  {i:>2}) {name:<18} {fmt_mb(p['mb']):>6}   {p['profile']}")
