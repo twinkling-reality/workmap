@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Reading the machine: process parsing, classification, formatting."""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _helpers import REPO
+
+from workmap import model, procs
+
+
+class ProcessSnapshot(unittest.TestCase):
+    PS = (
+        "  1     0  1000 ??         /sbin/launchd\n"
+        "500     1 20480 ttys001    node /x/vite.js --port 3000\n"
+        "501   500  4096 ttys001    esbuild\n"
+    )
+
+    def test_one_pass_yields_both_table_and_child_map(self):
+        with mock.patch.object(procs, "run_safe", return_value=self.PS):
+            rows, kids = procs.process_snapshot()
+        self.assertEqual([r["pid"] for r in rows], [1, 500, 501])
+        self.assertEqual(rows[0]["tty"], "")            # "??" normalised away
+        self.assertEqual(rows[1]["tty"], "ttys001")
+        self.assertEqual(rows[1]["cmd"], "node /x/vite.js --port 3000")
+        self.assertEqual(kids[500], [501])
+
+    def test_descendants_walk_the_tree(self):
+        with mock.patch.object(procs, "run_safe", return_value=self.PS):
+            _, kids = procs.process_snapshot()
+        self.assertEqual(procs.descendant_pids(500, kids), {500, 501})
+
+    def test_survives_a_failed_ps(self):
+        with mock.patch.object(procs, "run_safe", return_value=""):
+            rows, kids = procs.process_snapshot()
+        self.assertEqual(rows, [])
+        self.assertEqual(dict(kids), {})
+
+    def test_rss_totals_the_tree_in_mb(self):
+        rows = [{"pid": 1, "rss_kb": 1024}, {"pid": 2, "rss_kb": 2048}]
+        self.assertEqual(procs.rss_tree_mb({1, 2}, rows), 3)
+
+
+class Classification(unittest.TestCase):
+    def test_agents_and_dev_servers(self):
+        self.assertEqual(model.classify_cmd("node claude --resume"), "claude")
+        self.assertEqual(model.classify_cmd("/usr/bin/codex --model x"), "codex")
+        self.assertEqual(model.classify_cmd("node /p/node_modules/vite/bin"), "vite")
+        self.assertEqual(model.classify_cmd("npm run dev:web"), "npm dev:web")
+
+    def test_never_classifies_workmap_or_devstack_itself(self):
+        self.assertIsNone(model.classify_cmd("python3 share/workmap/tui.py"))
+        self.assertIsNone(model.classify_cmd("devstack up seorak"))
+
+    def test_unremarkable_processes_are_ignored(self):
+        self.assertIsNone(model.classify_cmd("/sbin/launchd"))
+
+    def test_clean_label_strips_spinner_noise(self):
+        self.assertEqual(model.clean_label("✳ Refactoring   the  thing"),
+                         "Refactoring the thing")
+        self.assertEqual(model.clean_label("-zsh"), "shell")
+
+    def test_project_from_path_uses_roots(self):
+        root = Path("/tmp/wm-roots")
+        with mock.patch.object(model, "ROOTS", [root]):
+            self.assertEqual(
+                model.project_from_path(root / "seorak" / "web")[0], "seorak")
+        self.assertEqual(model.project_from_path(None)[0], "other")
+
+    def test_no_hardcoded_username_anywhere(self):
+        offenders = [p.name for p in REPO.joinpath("workmap").rglob("*.py")
+                     if "glendonchin" in p.read_text()]
+        self.assertEqual(offenders, [])
+
+
+class Formatting(unittest.TestCase):
+    def test_fmt_mb(self):
+        self.assertEqual(model.fmt_mb(512), "512M")
+        self.assertEqual(model.fmt_mb(2048), "2.0G")
+
+    def test_fmt_mem_handles_the_string_floats_sysctl_returns(self):
+        self.assertEqual(model.fmt_mem("12347.06"), "12.1G")
+        self.assertEqual(model.fmt_mem(512), "512M")
+        self.assertEqual(model.fmt_mem("?"), "?")
+
+
+class Layering(unittest.TestCase):
+    """AppleScript stays behind the driver seam, so another terminal emulator
+    only ever needs a new terminal.py."""
+
+    def test_only_terminal_py_speaks_applescript(self):
+        offenders = []
+        for path in REPO.joinpath("workmap").rglob("*.py"):
+            if path.name == "terminal.py":
+                continue
+            body = path.read_text()
+            if 'tell application' in body or "osascript" in body:
+                offenders.append(path.name)
+        self.assertEqual(offenders, [])
+
+    def test_pure_layers_import_nothing_from_the_impure_ones(self):
+        for leaf in ("themes.py", "procs.py"):
+            body = REPO.joinpath("workmap", leaf).read_text()
+            self.assertNotIn("from .terminal", body)
+            self.assertNotIn("from .scan", body)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

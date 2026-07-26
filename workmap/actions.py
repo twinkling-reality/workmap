@@ -1,0 +1,207 @@
+"""Everything that changes the world: kill, stop, organize, retitle, recolour.
+
+Every function takes an optional `projects=` scan so a caller that already has
+one doesn't pay for a second — and, for the kill path, so it acts on exactly
+the sessions the user was shown."""
+from __future__ import annotations
+
+import subprocess
+
+from . import terminal
+from .config import ensure_project_profile, load_config, save_config
+from .layout import _usable_desktop, _grid_shape, tile_windows_in_rect
+from .model import Project, Session, short_tool
+from .procs import kill_pids
+from .scan import background_sessions, build_projects
+
+
+def focus_project(project: Project) -> None:
+    if project.window_ids:
+        terminal.focus_window(project.window_ids[0])
+
+
+def paint_project(name: str, *, all_windows: bool = False,
+                  projects: list[Project] | None = None) -> str | None:
+    """Apply remembered profile.
+
+    Default (used by `work`): paint the front tab only — no full desk scan,
+    no profile-title rewrite. Those are what freeze Terminal when Shell →
+    New Tab is open. Full project paint is opt-in for the TUI.
+    """
+    cfg = load_config()
+    profile = ensure_project_profile(name, cfg)
+    if all_windows:
+        scan = projects if projects is not None else build_projects()
+        hit = next((p for p in scan if p.name == name), None)
+        if hit and hit.window_ids:
+            terminal.apply_profile(hit.window_ids, profile)
+            return profile
+    terminal.paint_front_window(profile)
+    return profile
+
+
+def organize_project(name: str, *, projects: list[Project] | None = None) -> dict:
+    """Tile one project's windows as a group on screen."""
+    terminal.ensure_title_settings()
+    cfg = load_config()
+    profile = ensure_project_profile(name, cfg)
+    scan = projects if projects is not None else build_projects()
+    hit = next((p for p in scan if p.name == name), None)
+    if not hit or not hit.window_ids:
+        return {"ok": False, "reason": "no Terminal windows", "merged": False, "windows": 0}
+
+    titles: dict[int, str] = {}
+    for s in hit.sessions:
+        if s.window_id is None:
+            continue
+        titles[s.window_id] = f"{name} · {short_tool(s.label, s.kind)}"
+    terminal.set_window_titles(titles)
+    terminal.apply_profile(hit.window_ids, profile)
+    ids = hit.window_ids
+
+    left, top, right, bottom = _usable_desktop()
+    tile_windows_in_rect(ids, (left, top, right, bottom), front=True)
+    return {
+        "ok": True,
+        "project": name,
+        "merged": False,
+        "windows": len(ids),
+        "mode": "tiled-group",
+    }
+
+
+def organize_all(*, projects: list[Project] | None = None) -> dict:
+    """Give every project with Terminal windows its own screen region."""
+    terminal.ensure_title_settings()
+    scan = projects if projects is not None else build_projects()
+    scan = [p for p in scan if p.window_ids]
+    if not scan:
+        return {"ok": False, "reason": "no Terminal windows", "projects": 0}
+
+    titles: dict[int, str] = {}
+    for p in scan:
+        for s in p.sessions:
+            if s.window_id is None:
+                continue
+            titles[s.window_id] = f"{p.name} · {short_tool(s.label, s.kind)}"
+    terminal.set_window_titles(titles)
+
+    left, top, right, bottom = _usable_desktop()
+    width = right - left
+    height = bottom - top
+    n = len(scan)
+    rows, cols = _grid_shape(n)
+    cell_w = width // cols
+    cell_h = height // rows
+
+    placed = 0
+    for i, p in enumerate(scan):
+        terminal.apply_profile(p.window_ids, p.profile)
+        row, col = i // cols, i % cols
+        ids = list(p.window_ids)
+        r = (
+            left + col * cell_w + 3,
+            top + row * cell_h + 3,
+            left + (col + 1) * cell_w - 3,
+            top + (row + 1) * cell_h - 3,
+        )
+        tile_windows_in_rect(ids, r, front=(i == 0))
+        placed += 1
+
+    return {"ok": True, "projects": placed, "grid": f"{rows}x{cols}"}
+
+
+def retitle_all(*, projects: list[Project] | None = None) -> int:
+    """Rename every tracked Terminal window to: project · what."""
+    terminal.ensure_title_settings()
+    titles: dict[int, str] = {}
+    for proj in (projects if projects is not None else build_projects()):
+        for s in proj.sessions:
+            if s.window_id is None:
+                continue
+            what = short_tool(s.label, s.kind)
+            titles[s.window_id] = f"{proj.name} · {what}"
+    terminal.set_window_titles(titles)
+    return len(titles)
+
+
+def retitle_project(name: str, *, projects: list[Project] | None = None) -> int:
+    terminal.ensure_title_settings()
+    titles: dict[int, str] = {}
+    for proj in (projects if projects is not None else build_projects()):
+        if proj.name != name:
+            continue
+        for s in proj.sessions:
+            if s.window_id is None:
+                continue
+            what = short_tool(s.label, s.kind)
+            titles[s.window_id] = f"{proj.name} · {what}"
+    terminal.set_window_titles(titles)
+    return len(titles)
+
+
+def set_project_profile(name: str, profile: str, apply: bool = True, *,
+                        projects: list[Project] | None = None) -> Project | None:
+    cfg = load_config()
+    cfg.setdefault("profiles", {})[name] = profile
+    save_config(cfg)
+    scan = projects if projects is not None else build_projects()
+    hit = next((p for p in scan if p.name == name), None)
+    if hit and apply:
+        terminal.apply_profile(hit.window_ids, profile)
+    return hit
+
+
+def kill_sessions(sessions: list[Session]) -> dict:
+    """Kill exactly these sessions — the ones the caller already showed the user.
+
+    This is the honest entry point: the confirmation prompt quotes a count and
+    a size from a scan, and this kills that scan's pids. Re-scanning here (as
+    the old kill_background did) meant you confirmed one set and killed another.
+    """
+    pids: list[int] = []
+    for s in sessions:
+        pids.extend(s.pids)
+    signaled = kill_pids(pids)
+    return {
+        "sessions": len(sessions),
+        "pids": signaled,
+        "mb": sum(s.mb for s in sessions),
+    }
+
+
+def kill_background(
+    project_name: str | None = None, *, projects: list[Project] | None = None
+) -> dict:
+    """Kill leftover processes that have no Terminal window.
+
+    project_name=None → all projects. Pass `projects` to act on a scan you
+    already have instead of paying for (and diverging from) a fresh one.
+    """
+    found = background_sessions(project_name, projects=projects)
+    return kill_sessions([s for _, s in found])
+
+
+def stop_project_stack(name: str, *, projects: list[Project] | None = None) -> dict:
+    """devstack down + kill no-window leftovers for that project."""
+    try:
+        subprocess.run(
+            ["devstack", "down", name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except Exception:
+        pass
+    bg = kill_background(name, projects=projects)
+    return {"project": name, "background": bg}
+
+
+def close_project_windows(name: str, *, projects: list[Project] | None = None) -> int:
+    """Close Terminal windows belonging to a project. Returns count closed."""
+    scan = projects if projects is not None else build_projects()
+    hit = next((p for p in scan if p.name == name), None)
+    if not hit or not hit.window_ids:
+        return 0
+    return terminal.close_windows(hit.window_ids)

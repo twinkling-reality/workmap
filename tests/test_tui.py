@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""The interface: width model, row geometry, frame assembly, key handling.
+
+A TUI fails silently — a column drifts two places and nothing raises. So the
+assertions here are about exact display columns, at every size and in every
+state the screen can be in.
+"""
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from _helpers import proj, sess
+
+from workmap import actions, themes
+from workmap.tui import app as tui
+from workmap.tui import text as T
+from workmap.tui import widgets as W
+
+
+class WidthModel(unittest.TestCase):
+    def test_display_width_is_not_len(self):
+        self.assertEqual(T.disp_width("監査"), 4)   # len() == 2
+        self.assertEqual(T.disp_width("🚀"), 2)     # len() == 1
+        self.assertEqual(T.disp_width("é"), 1)     # combining accent
+
+    def test_cell_pads_to_exact_display_columns(self):
+        for text in ["ok", "監査 report", "🚀 ship", "", "x" * 50]:
+            self.assertEqual(T.disp_width(T.cell(text, 20)), 20, text)
+
+    def test_cell_right_aligns(self):
+        self.assertEqual(T.cell("1.2G", 7, align="right"), "   1.2G")
+
+    def test_pad_ansi_ignores_escapes_when_measuring(self):
+        self.assertEqual(T.visible_len(T.pad_ansi(f"{T.BOLD}hi{T.RESET}", 10)), 10)
+
+    def test_strip_ansi_removes_every_sequence(self):
+        self.assertEqual(T.strip_ansi(f"{T.REV}a{T.RESET}{T.fg(9)}b"), "ab")
+
+    def test_wrap_never_exceeds_the_measure(self):
+        for line in T.wrap_plain("Quit 6 leftover(s) across every project?", 14):
+            self.assertLessEqual(T.disp_width(line), 14)
+
+
+class RowGeometry(unittest.TestCase):
+    INNERS = [39, 40, 50, 62]
+
+    def test_rows_are_exactly_the_measure(self):
+        for inner in self.INNERS:
+            p = W.project_row("proj", "Ocean", "1.2G", inner,
+                              rail="|", selected=True)
+            s = W.session_row("|", " └─ 監査 a really long agent title",
+                              "leftover", "99M", inner)
+            self.assertEqual(T.visible_len(p), inner, f"project@{inner}")
+            self.assertEqual(T.visible_len(s), inner, f"session@{inner}")
+
+    def test_ram_lands_in_one_column_whatever_the_label(self):
+        labels = ["plain", "監査 Orchescope against seorak", "ship 🚀 fix", "a" * 80]
+        cols = set()
+        for label in labels:
+            row = T.strip_ansi(W.session_row("|", " └─ " + label, "", "141M", 62))
+            cols.add(T.disp_width(row[:row.rindex("141M")]))
+        self.assertEqual(len(cols), 1, f"RAM column drifted: {cols}")
+
+    def test_header_and_rows_share_column_anchors(self):
+        desk = tui.Desk.__new__(tui.Desk)
+        for inner in self.INNERS:
+            head = T.strip_ansi(desk._column_head(inner))
+            row = T.strip_ansi(W.project_row("proj", "Ocean", "1G", inner,
+                                             rail="|", selected=False))
+            self.assertEqual(head.index("THEME"), row.index("Ocean"), f"@{inner}")
+            self.assertEqual(T.disp_width(head), T.disp_width(row))
+
+    def test_selection_never_shifts_a_column(self):
+        plain = T.strip_ansi(W.project_row("p", "Ocean", "1G", 50,
+                                           rail="|", selected=False))
+        picked = T.strip_ansi(W.project_row("p", "Ocean", "1G", 50,
+                                            rail="|", selected=True))
+        self.assertEqual(plain, picked)
+
+    def test_boxes_are_exactly_the_measure(self):
+        for inner in self.INNERS:
+            for line in (W.box_top(inner, title=f"{T.BOLD}t{T.RESET}"),
+                         W.box_row(inner, "x" * 200),
+                         W.box_bot(inner, tail="↓ more")):
+                self.assertEqual(T.visible_len(line), inner + 4)
+
+
+class Commands(unittest.TestCase):
+    def test_chips_are_fixed_width_so_labels_line_up(self):
+        for key in ("t", "O", "Esc", "q"):
+            self.assertEqual(T.disp_width(T.strip_ansi(W.chip(key))), W.CHIP_W)
+
+    def test_strip_always_keeps_the_way_out(self):
+        bits = [("f", "front"), ("k", "leftovers"), ("c", "theme"),
+                ("r", "refresh"), ("q", "quit")]
+        for width in range(10, 60):
+            strip = W.fit_strip(bits, width)
+            self.assertLessEqual(T.visible_len(strip), width)
+            if strip:
+                self.assertIn("quit", T.strip_ansi(strip))
+
+    def test_panel_rows_are_exact_and_min_rows_pads(self):
+        items = [("t", "rename all tabs", "rename"), ("q", "quit", "quit")]
+        lines = W.panel(34, "Always", items, min_rows=5)
+        self.assertEqual(len(lines), 7)  # top + 5 + bottom
+        for line in lines:
+            self.assertEqual(T.visible_len(line), 34)
+
+
+class FrameAssembly(unittest.TestCase):
+    """The whole screen, at every size, in every state it can reach."""
+
+    SIZES = [(120, 40), (100, 30), (80, 24), (60, 16), (46, 20), (40, 12)]
+    STATES = ["list", "none", "confirm", "color", "empty", "blocked", "expanded"]
+
+    def desk(self):
+        d = tui.Desk.__new__(tui.Desk)
+        d.projects = [
+            proj("other", "Clear Dark", [
+                sess("window", "Audit codebase and improve UI/UX", 200, wid=1),
+                sess("window", "監査 a second window 🚀", 90, wid=2),
+                sess("window", "third", 10, wid=3),
+                sess("window", "fourth, hidden by default", 5, wid=4),
+                sess("bg", "vite", 90, pids=[7]),
+            ]),
+            proj("", "Basic", [sess("bg", "codex", 404, pids=[8])]),
+            proj("seorak", "Homebrew", [sess("window", "npm", 12, wid=5)]),
+        ]
+        d.mem = {"free_mb": 67, "swap_mb": "12347.06"}
+        d.tracked, d.bg_all = 811, 2
+        d.profiles = list(themes.PROFILE_ANSI)
+        d.cursor, d.scroll, d.color_cursor = 1, 0, 0
+        d.expanded, d.mode = set(), "list"
+        d.message, d.pending, d.blocked = "", None, ""
+        d._proj_spans, d._armed_sessions = [], []
+        return d
+
+    def render(self, d, cols, rows):
+        inner = W.inner_width(cols)
+        narrow = not W.boxed(cols)
+        header = d._header_lines(cols)
+        body = d._build_body(cols)
+        close = [] if narrow else [W.box_bot(inner)]
+        footer = d._fit_footer(cols, rows, len(header) + len(close), len(body))
+        view = max(1, rows - len(header) - len(close) - len(footer))
+        d._ensure_selection_visible(len(body), view)
+        win = body[d.scroll:d.scroll + view]
+        win = ([T.pad_ansi(x, inner) for x in win] if narrow
+               else [W.box_row(inner, x) for x in win])
+        return header + win + close + footer
+
+    def in_state(self, state):
+        d = self.desk()
+        if state == "none":
+            d.cursor = -1
+        elif state == "confirm":
+            d.pending, d.message = "kill_bg", "Quit 6 leftover(s)? " * 3
+        elif state == "color":
+            d.mode = "color"
+        elif state == "empty":
+            d.projects, d.cursor = [], -1
+        elif state == "blocked":
+            d.projects, d.cursor = [], -1
+            d.blocked = "macOS hasn't authorised Terminal automation"
+        elif state == "expanded":
+            d.expanded = {"other"}
+        return d
+
+    def test_every_state_fits_every_size(self):
+        for cols, rows in self.SIZES:
+            for state in self.STATES:
+                lines = self.render(self.in_state(state), cols, rows)
+                for i, ln in enumerate(lines):
+                    self.assertLessEqual(
+                        T.visible_len(ln), cols,
+                        f"{state}@{cols}x{rows} line {i + 1} overflows")
+                self.assertLessEqual(len(lines), rows,
+                                     f"{state}@{cols}x{rows} too tall")
+
+    def test_boxed_rows_all_share_one_width(self):
+        for cols, rows in self.SIZES:
+            if not W.boxed(cols):
+                continue
+            for state in self.STATES:
+                widths = {T.visible_len(ln)
+                          for ln in self.render(self.in_state(state), cols, rows)
+                          if T.strip_ansi(ln).startswith("│")}
+                self.assertLessEqual(len(widths), 1,
+                                     f"ragged rows {state}@{cols}: {widths}")
+
+    def test_blocked_terminal_explains_itself(self):
+        text = " ".join(T.strip_ansi(x)
+                        for x in self.render(self.in_state("blocked"), 90, 24))
+        self.assertIn("Can't read Terminal", text)
+        self.assertNotIn("Nothing open right now", text)
+
+    def test_nameless_project_is_labelled_not_blank(self):
+        text = " ".join(T.strip_ansi(x)
+                        for x in self.render(self.desk(), 100, 30))
+        self.assertIn(tui.UNNAMED, text)
+
+    def test_selection_stays_on_screen_at_the_end_of_the_list(self):
+        d = self.desk()
+        d.cursor = len(d.projects) - 1
+        body = d._build_body(80)
+        d._ensure_selection_visible(len(body), 4)
+        start, _ = d._proj_spans[d.cursor]
+        self.assertTrue(d.scroll <= start < d.scroll + 4)
+
+
+class ContextSensitiveK(unittest.TestCase):
+    """`k` means one thing at a time: this project, or everything."""
+
+    def desk(self):
+        d = tui.Desk.__new__(tui.Desk)
+        d.projects = [proj("a", sessions=[sess(pids=[1], mb=10)]),
+                      proj("b", sessions=[sess(pids=[2], mb=20)])]
+        d.mem, d.tracked, d.bg_all = {}, 30, 2
+        d.profiles, d.expanded = [], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d._proj_spans, d._armed_sessions = [], []
+        return d
+
+    def test_selected_project_arms_only_that_project(self):
+        d = self.desk()
+        d._handle_list("k")
+        self.assertEqual(d.pending, "kill_bg")
+        self.assertEqual([s.pids for s in d._armed_sessions], [[1]])
+
+    def test_no_selection_arms_everything(self):
+        d = self.desk()
+        d.cursor = -1
+        d._handle_list("k")
+        self.assertEqual(d.pending, "kill_bg_all")
+        self.assertEqual([s.pids for s in d._armed_sessions], [[1], [2]])
+
+    def test_confirm_kills_the_armed_set_not_a_fresh_scan(self):
+        d = self.desk()
+        d._handle_list("k")
+        armed = list(d._armed_sessions)
+        with mock.patch.object(
+                actions, "kill_sessions",
+                return_value={"sessions": 1, "pids": 1, "mb": 10}) as ks, \
+             mock.patch.object(d, "refresh_data"):
+            d._confirm_pending()
+        ks.assert_called_once_with(armed)
+
+    def test_cancelling_kills_nothing(self):
+        d = self.desk()
+        d._handle_list("k")
+        with mock.patch.object(actions, "kill_sessions",
+                               side_effect=AssertionError("must not kill")):
+            d._handle_list("n")
+        self.assertIsNone(d.pending)
+
+    def test_never_offers_both_meanings_of_k_at_once(self):
+        d = self.desk()
+        for cursor in (0, -1):
+            d.cursor = cursor
+            keys = [k for k, *_ in d.always_items()]
+            if cursor >= 0:
+                keys += [k for k, *_ in d.project_items(d.current())]
+            self.assertEqual(keys.count("k"), 1, f"cursor={cursor}: {keys}")
+
+    def test_moving_the_cursor_disarms_a_pending_confirm(self):
+        d = self.desk()
+        d._handle_list("k")
+        d._handle_list("down")
+        self.assertIsNone(d.pending)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "workmap"
+version = "0.1.0"
+description = "A desk map for the Terminal windows you already have — projects, RAM, and one key to clean up."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["terminal", "macos", "tui", "developer-tools", "memory"]
+classifiers = [
+    "Environment :: Console",
+    "Environment :: MacOS X",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3",
+    "Topic :: Utilities",
+]
+# Deliberately empty: workmap is pure standard library, so `uv tool install`
+# and `pipx install` need nothing but Python itself.
+dependencies = []
+
+[project.scripts]
+workmap = "workmap.cli:main"
+
+[project.urls]
+Source = "https://github.com/glendonchin/workmap"
+
+[tool.hatch.build.targets.wheel]
+packages = ["workmap"]

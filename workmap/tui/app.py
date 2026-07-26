@@ -1,67 +1,28 @@
-#!/usr/bin/env python3
-"""Terminal desk UI for workmap — no browser, no deps."""
+"""The Desk: screen state, key handling, and frame assembly."""
 from __future__ import annotations
 
 import os
-import re
 import select
 import sys
 import termios
 import tty
-import unicodedata
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import core
+from .. import actions, procs, scan, terminal
+from ..themes import PROFILE_ANSI
+from ..model import Project, Session, fmt_mb, fmt_mem
+from ..config import SESSION_VISIBLE
+from ..model import clean_label
+from .text import (ALT_OFF, ALT_ON, AMBER, BOLD, BORDER, CLEAR_LINE, DIM, GOOD,
+                   HIDE, HOME, RESET, REV, SHOW, TAG, cell, disp_width, fg,
+                   pad_ansi, strip_ansi, visible_len, wrap_plain)
+from .widgets import (CHIP_W, META_GAP, PROJ_W, RAIL_OFF, RAIL_ON, RAIL_W,
+                      RAM_W, TABLE_MIN, THEME_W, box_bot, box_row, box_top,
+                      boxed, chip, cmd_cell, fit_strip, flat_panel,
+                      frame_width, inner_width, longest_label, panel,
+                      project_row, session_row, side_by_side)
 
-# Profile → ANSI 256 (approx of Terminal themes)
-PROFILE_ANSI = {
-    "Ocean": 31,
-    "Grass": 34,
-    "Homebrew": 40,
-    "Red Sands": 166,
-    "Pro": 245,
-    "Novel": 136,
-    "Silver Aerogel": 248,
-    "Man Page": 178,
-    "Basic": 250,
-    "Clear Dark": 240,
-    "Clear Light": 252,
-    "Solid Colors": 27,
-}
-
-RESET = "\033[0m"
-DIM = "\033[2m"
-BOLD = "\033[1m"
-REV = "\033[7m"
-HIDE = "\033[?25l"
-SHOW = "\033[?25h"
-ALT_ON = "\033[?1049h"
-ALT_OFF = "\033[?1049l"
-HOME = "\033[H"
-CLEAR_LINE = "\033[2K"
-
-# Restrained palette: borders recede, chips pop, amber = needs attention.
-BORDER = "\033[38;5;240m"
-CHIP_BG = "\033[48;5;238m"
-CHIP_TX = "\033[38;5;231m"
-AMBER = "\033[38;5;208m"  # real warnings only: swap pressure, confirmations
-TAG = "\033[38;5;137m"  # muted marker for inline "leftover" tags
-GOOD = "\033[38;5;114m"
 
 UNNAMED = "unsorted"  # projects with no root of their own
-
-
-def fg(n: int) -> str:
-    return f"\033[38;5;{n}m"
-
-
-def fmt_mb(mb: int) -> str:
-    return core.fmt_mb(mb)
-
-
-def fmt_mem(value) -> str:
-    return core.fmt_mem(value)
 
 
 def term_size() -> tuple[int, int]:
@@ -72,272 +33,9 @@ def term_size() -> tuple[int, int]:
         return 80, 24
 
 
-# ---------------------------------------------------------------- width model
-# Every pad/truncate goes through display columns, not len(). Terminal titles
-# carry CJK and emoji; len() would silently skew whole columns.
-_ANSI_RE = re.compile(r"\033\[[0-9;?]*[ -/]*[@-~]")
-
-
-def _char_w(ch: str) -> int:
-    if unicodedata.combining(ch):
-        return 0
-    o = ord(ch)
-    if o < 32 or o == 0x7F:
-        return 0
-    if unicodedata.east_asian_width(ch) in ("W", "F"):
-        return 2
-    if 0x1F300 <= o <= 0x1FAFF or 0x1F004 <= o <= 0x1F0CF:
-        return 2
-    return 1
-
-
-def disp_width(s: str) -> int:
-    """Display columns of PLAIN text."""
-    return sum(_char_w(c) for c in s)
-
-
-def strip_ansi(s: str) -> str:
-    return _ANSI_RE.sub("", s)
-
-
-def visible_len(s: str) -> int:
-    """Display columns of possibly-styled text."""
-    return disp_width(strip_ansi(s))
-
-
-def cell(text: str, width: int, *, align: str = "left") -> str:
-    """Exact-width PLAIN cell. Truncate/pad before any ANSI is applied."""
-    text = text.replace("\n", " ")
-    if width <= 0:
-        return ""
-    w = disp_width(text)
-    if w > width:
-        if width == 1:
-            return "…"
-        out = ""
-        used = 0
-        for ch in text:
-            cw = _char_w(ch)
-            if used + cw > width - 1:
-                break
-            out += ch
-            used += cw
-        return out + "…" + " " * (width - 1 - used)
-    return (" " * (width - w)) + text if align == "right" else text + (" " * (width - w))
-
-
-def pad_ansi(s: str, width: int) -> str:
-    """Pad/truncate styled text to exact display columns (ANSI-safe)."""
-    w = visible_len(s)
-    if w <= width:
-        return s + " " * (width - w)
-    out: list[str] = []
-    used = 0
-    i = 0
-    while i < len(s):
-        if s[i] == "\033":
-            m = _ANSI_RE.match(s, i)
-            if m:
-                out.append(m.group())
-                i = m.end()
-                continue
-        cw = _char_w(s[i])
-        if used + cw > max(0, width - 1):
-            break
-        out.append(s[i])
-        used += cw
-        i += 1
-    return "".join(out) + "…" + RESET + " " * max(0, width - used - 1)
-
-
-def wrap_plain(text: str, width: int) -> list[str]:
-    words = text.split()
-    lines: list[str] = []
-    cur = ""
-    for w in words:
-        trial = f"{cur} {w}".strip()
-        if disp_width(trial) <= width or not cur:
-            cur = trial
-        else:
-            lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines or [""]
-
-
-# ------------------------------------------------------------------- geometry
-# One measure for the whole UI: header, list and command panels share edges.
-FRAME_MIN = 44
-FRAME_MAX = 66
-RAIL_W = 1
-PROJ_W = 14
-THEME_W = 14
-RAM_W = 7
-META_GAP = 2  # THEME → RAM
-TABLE_MIN = RAIL_W + PROJ_W + 1 + THEME_W + META_GAP + RAM_W  # 39
-CHIP_W = 5  # widest chip is " Esc "
-RAIL_OFF = "▏"  # hairline rail — distinct from the panel's own │ border
-RAIL_ON = "▊"  # selected project's rail lights up
-
-
-def frame_width(cols: int) -> int:
-    """Total width of the boxed UI, borders included."""
-    return max(FRAME_MIN, min(cols - 2, FRAME_MAX))
-
-
-def boxed(cols: int) -> bool:
-    return cols >= FRAME_MIN + 2
-
-
-def inner_width(cols: int) -> int:
-    """Content measure. Same column engine boxed or not — only borders differ."""
-    return frame_width(cols) - 4 if boxed(cols) else max(TABLE_MIN, cols - 1)
-
-
-# ---------------------------------------------------------------------- boxes
-TL, TR, BL, BR, HBAR, VBAR = "╭", "╮", "╰", "╯", "─", "│"
-
-
-def _edge(inner: int, left: str, right: str, title: str = "", tail: str = "") -> str:
-    """Rounded rule with optional inline title (left) and tail (right)."""
-    span = inner + 2
-    t = f" {title} " if title else ""
-    e = f" {tail} " if tail else ""
-    fill = span - 2 - visible_len(t) - visible_len(e)
-    if fill < 1 and e:
-        e = ""
-        fill = span - 2 - visible_len(t)
-    if fill < 1 and t:
-        t = cell(strip_ansi(title), max(1, span - 4))
-        t = f" {t} "
-        fill = max(0, span - 2 - visible_len(t))
-    bar = BORDER + HBAR + RESET
-    return (
-        f"{BORDER}{left}{RESET}{bar}{t}{BORDER}{HBAR * fill}{RESET}"
-        f"{e}{bar}{BORDER}{right}{RESET}"
-    )
-
-
-def box_top(inner: int, title: str = "", tail: str = "") -> str:
-    return _edge(inner, TL, TR, title, tail)
-
-
-def box_bot(inner: int, title: str = "", tail: str = "") -> str:
-    return _edge(inner, BL, BR, title, tail)
-
-
-def box_row(inner: int, content: str = "") -> str:
-    v = f"{BORDER}{VBAR}{RESET}"
-    return f"{v} {pad_ansi(content, inner)} {v}"
-
-
-# ------------------------------------------------------------- command panels
-def chip(key: str, width: int = CHIP_W) -> str:
-    """Key glyph on a solid chip so the eye lands on keys before labels."""
-    body = f" {key} "
-    pad = max(0, width - disp_width(body))
-    return f"{CHIP_BG}{CHIP_TX}{BOLD}{body}{RESET}" + " " * pad
-
-
-def cmd_cell(key: str, label: str, width: int) -> str:
-    # Labels may carry ANSI (dim counts) — measure and pad in display columns.
-    return chip(key) + pad_ansi(label, max(0, width - CHIP_W))
-
-
-def longest_label(items: list[tuple], short: bool = False) -> int:
-    idx = 2 if short else 1
-    return max(visible_len(str(i[idx])) for i in items) if items else 0
-
-
-def panel(width: int, title: str, items: list[tuple], *, columns: int = 1,
-          short: bool = False, min_rows: int = 0) -> list[str]:
-    """A titled command panel exactly `width` display columns wide.
-
-    min_rows pads with empty rows so side-by-side panels close on the same
-    line — uneven bottom edges read as a layout bug, not as design.
-    """
-    inner = width - 4
-    idx = 2 if short else 1
-    lines = [box_top(inner, title=title)]
-    per = (inner - 2 * (columns - 1)) // columns
-    for i in range(0, len(items), columns):
-        chunk = items[i : i + columns]
-        cells = [cmd_cell(it[0], str(it[idx]), per) for it in chunk]
-        while len(cells) < columns:
-            cells.append(" " * per)
-        lines.append(box_row(inner, "  ".join(cells)))
-    while len(lines) - 1 < min_rows:
-        lines.append(box_row(inner, ""))
-    lines.append(box_bot(inner))
-    return lines
-
-
-def flat_panel(width: int, title: str, items: list[tuple], *,
-               short: bool = False) -> list[str]:
-    """Borderless panel for terminals too narrow to spend 2 columns on chrome."""
-    idx = 2 if short else 1
-    return [f" {title}"] + [
-        " " + cmd_cell(it[0], str(it[idx]), width - 1) for it in items
-    ]
-
-
-def fit_strip(bits: list[tuple[str, str]], width: int) -> str:
-    """Chip strip that sheds commands rather than getting cut mid-label.
-
-    Sheds from the back but keeps the last pair pinned — the tail is the way
-    out (`q quit`), and a strip that can't tell you how to leave is a trap.
-    """
-    items = list(bits)
-
-    def render(seq):
-        return " ".join(f"{chip(k, disp_width(k) + 2)} {lab}" for k, lab in seq)
-
-    while len(items) > 1:
-        if visible_len(render(items)) <= width:
-            return render(items)
-        items.pop(-2)
-    return render(items) if items and visible_len(render(items)) <= width else ""
-
-
-def side_by_side(left: list[str], lw: int, right: list[str], rw: int) -> list[str]:
-    """Two panels on one row; short one is padded so both bottoms line up."""
-    n = max(len(left), len(right))
-    out = []
-    for i in range(n):
-        a = left[i] if i < len(left) else " " * lw
-        b = right[i] if i < len(right) else " " * rw
-        out.append(f"{pad_ansi(a, lw)} {pad_ansi(b, rw)}")
-    return out
-
-
-# ------------------------------------------------------------------ list rows
-def project_row(name: str, theme: str, ram: str, inner: int, *,
-                rail: str, selected: bool) -> str:
-    """rail | PROJECT | THEME … RAM — identity clustered left, size anchored right."""
-    gutter = max(META_GAP, inner - TABLE_MIN + META_GAP)
-    p = cell(name, PROJ_W)
-    t = cell(theme, THEME_W)
-    r = cell(ram, RAM_W, align="right")
-    p_out = f"{REV}{p}{RESET}" if selected else p
-    return f"{rail}{p_out} {DIM}{t}{RESET}{' ' * gutter}{BOLD}{r}{RESET}"
-
-
-def session_row(rail: str, label: str, extra: str, ram: str, inner: int) -> str:
-    """Session lines get the full measure — long agent titles stay readable."""
-    label_w = inner - RAIL_W - META_GAP - RAM_W
-    tail = f" · {extra}" if extra else ""
-    # Truncate the label, never the "· leftover" tag it's qualified by.
-    keep = max(1, min(disp_width(label), label_w - disp_width(tail)))
-    accent = TAG if extra == "leftover" else DIM
-    body = f"{DIM}{cell(label, keep)}{RESET}{accent}{cell(tail, label_w - keep)}{RESET}"
-    r = cell(ram, RAM_W, align="right")
-    return f"{rail}{body}{' ' * META_GAP}{DIM}{r}{RESET}"
-
-
 class Desk:
     def __init__(self) -> None:
-        self.projects: list[core.Project] = []
+        self.projects: list[Project] = []
         self.mem: dict = {}
         self.tracked = 0
         self.bg_all = 0  # leftover bg count from last refresh (render must not rescan)
@@ -349,7 +47,7 @@ class Desk:
         self.color_cursor = 0
         self.message = ""
         self.pending: str | None = None  # confirm: kill_bg | stop | close_wins
-        self._armed_sessions: list[core.Session] = []  # exactly what `y` will kill
+        self._armed_sessions: list[Session] = []  # exactly what `y` will kill
         self.blocked = ""  # why Terminal couldn't be read, if it couldn't
         self._fd = sys.stdin.fileno()
         self._old = None
@@ -361,14 +59,14 @@ class Desk:
         keep = self.current().name if self.current() else None
         cleared = self.cursor < 0
         # One build_projects() pass (snapshot() would scan again for dict export).
-        self.projects = [p for p in core.build_projects() if p.sessions]
-        self.mem = core.mem_summary()
+        self.projects = [p for p in scan.build_projects() if p.sessions]
+        self.mem = procs.mem_summary()
         self.tracked = sum(p.mb for p in self.projects)
         self.bg_all = sum(
             1 for p in self.projects for s in p.sessions if s.kind == "bg"
         )
-        self.profiles = [p["name"] for p in core.list_profiles()]
-        status = core.terminal_status()
+        self.profiles = [p["name"] for p in terminal.list_profiles()]
+        status = terminal.terminal_status()
         # An empty desk and a wedged Terminal look identical otherwise.
         self.blocked = "" if status["ok"] else status["reason"]
         if cleared:
@@ -387,7 +85,7 @@ class Desk:
         elif self.cursor < 0:
             self.cursor = 0
 
-    def current(self) -> core.Project | None:
+    def current(self) -> Project | None:
         if self.cursor < 0 or not self.projects:
             return None
         if self.cursor >= len(self.projects):
@@ -398,7 +96,7 @@ class Desk:
         return PROFILE_ANSI.get(profile, 250)
 
     @staticmethod
-    def label_of(p: core.Project) -> str:
+    def label_of(p: Project) -> str:
         return p.name or UNNAMED
 
     # --------------------------------------------------------------- commands
@@ -419,7 +117,7 @@ class Desk:
             items.insert(3, ("Esc", "clear selection", "clear pick"))
         return items
 
-    def project_items(self, p: core.Project) -> list[tuple[str, str, str]]:
+    def project_items(self, p: Project) -> list[tuple[str, str, str]]:
         bg_n = sum(1 for s in p.sessions if s.kind == "bg")
         tag = f" {DIM}·{bg_n}{RESET}" if bg_n else ""
         expanded = p.name in self.expanded
@@ -581,7 +279,7 @@ class Desk:
             return [self._top_bar(inner)]
         return [self._top_bar(inner), box_row(inner, self._column_head(inner))]
 
-    def _project_block(self, p: core.Project, selected: bool,
+    def _project_block(self, p: Project, selected: bool,
                        inner: int) -> list[str]:
         # The colour rail is the project's theme; it thickens on selection so
         # the highlight reads without touching column positions.
@@ -594,8 +292,8 @@ class Desk:
         ]
 
         show_all = p.name in self.expanded
-        visible = p.sessions if show_all else p.sessions[: core.SESSION_VISIBLE]
-        hidden = 0 if show_all else max(0, len(p.sessions) - core.SESSION_VISIBLE)
+        visible = p.sessions if show_all else p.sessions[: SESSION_VISIBLE]
+        hidden = 0 if show_all else max(0, len(p.sessions) - SESSION_VISIBLE)
 
         for j, s in enumerate(visible):
             last = j == len(visible) - 1 and hidden == 0
@@ -603,7 +301,7 @@ class Desk:
             # A window is the norm and goes unmarked; only flag the exception,
             # in the same word the command uses — a "leftover" is what `k` quits.
             where = "" if s.kind == "window" else "leftover"
-            label = core.clean_label(s.label.replace("\n", " "))
+            label = clean_label(s.label.replace("\n", " "))
             out.append(session_row(rail, f" {branch} {label}", where,
                                    fmt_mb(s.mb), inner))
         if hidden:
@@ -806,7 +504,7 @@ class Desk:
         self.pending = None
 
     def _arm(self, kind: str, message: str,
-             sessions: list[core.Session] | None = None) -> None:
+             sessions: list[Session] | None = None) -> None:
         # Pin the sessions now: `y` must kill what the prompt just quoted.
         self.pending = kind
         self.message = message
@@ -814,6 +512,7 @@ class Desk:
 
     def _cancel_pending(self) -> None:
         self.pending = None
+        self._armed_sessions = []
         self.message = "cancelled"
 
     def _confirm_pending(self) -> None:
@@ -821,28 +520,28 @@ class Desk:
         self.pending = None
         p = self.current()
         if kind == "kill_bg_all":
-            result = core.kill_sessions(self._armed_sessions)
+            result = actions.kill_sessions(self._armed_sessions)
             self.refresh_data()
             self.message = (
                 f"quit {result['sessions']} leftover(s) across all projects "
-                f"(~{core.fmt_mb(result['mb'])})"
+                f"(~{fmt_mb(result['mb'])})"
             )
             return
         if kind == "kill_bg" and p:
-            result = core.kill_sessions(self._armed_sessions)
+            result = actions.kill_sessions(self._armed_sessions)
             self.refresh_data()
             self.message = (
                 f"quit {result['sessions']} leftover(s) on {self.label_of(p)} "
-                f"(~{core.fmt_mb(result['mb'])})"
+                f"(~{fmt_mb(result['mb'])})"
             )
             return
         if kind == "stop" and p:
-            core.stop_project_stack(p.name, projects=self.projects)
+            actions.stop_project_stack(p.name, projects=self.projects)
             self.refresh_data()
             self.message = f"stopped servers + leftovers for {self.label_of(p)}"
             return
         if kind == "close_wins" and p:
-            n = core.close_project_windows(p.name, projects=self.projects)
+            n = actions.close_project_windows(p.name, projects=self.projects)
             self.refresh_data()
             self.message = f"closed {n} Terminal window(s) for {self.label_of(p)}"
             return
@@ -852,9 +551,16 @@ class Desk:
         if self.pending:
             if key in ("y", "Y", "\r", "\n"):
                 self._confirm_pending()
-            elif key in ("n", "N", "esc"):
+                return True
+            if key in ("n", "N", "esc"):
                 self._cancel_pending()
-            return True
+                return True
+            if key not in ("up", "down"):
+                return True  # modal: ignore everything else
+            # Navigating away is a decision too — drop the prompt and move on.
+            # Only ever resolves toward "don't kill anything".
+            self._cancel_pending()
+            self.message = ""
 
         if key in ("q", "Q", "\x03"):
             return False
@@ -880,7 +586,7 @@ class Desk:
 
         # General commands (footer) — not a project
         if key == "t":
-            n = core.retitle_all(projects=self.projects)
+            n = actions.retitle_all(projects=self.projects)
             self.refresh_data()
             self.message = f"renamed {n} terminal tabs"
             return True
@@ -897,7 +603,7 @@ class Desk:
                 self._arm(
                     "kill_bg",
                     f"Quit {len(sessions)} leftover(s) on {self.label_of(p)} "
-                    f"(~{core.fmt_mb(mb)})?",
+                    f"(~{fmt_mb(mb)})?",
                     sessions,
                 )
                 return True
@@ -911,13 +617,13 @@ class Desk:
             self._arm(
                 "kill_bg_all",
                 f"Quit ALL {len(sessions)} leftover(s) across every project "
-                f"(~{core.fmt_mb(mb)})?",
+                f"(~{fmt_mb(mb)})?",
                 sessions,
             )
             return True
 
         if key == "O":
-            result = core.organize_all(projects=self.projects)
+            result = actions.organize_all(projects=self.projects)
             self.refresh_data()
             if not result.get("ok"):
                 self.message = result.get("reason", "organize failed")
@@ -934,7 +640,7 @@ class Desk:
 
         if key in ("f", "F"):
             if p.window_ids:
-                core.focus_project(p)
+                actions.focus_project(p)
                 self.message = f"brought {self.label_of(p)} to front"
             else:
                 self.message = "no Terminal windows for this project"
@@ -943,7 +649,7 @@ class Desk:
             if not p.window_ids:
                 self.message = "no Terminal windows for this project"
                 return True
-            result = core.organize_project(p.name, projects=self.projects)
+            result = actions.organize_project(p.name, projects=self.projects)
             self.refresh_data()
             if not result.get("ok"):
                 self.message = result.get("reason", "organize failed")
@@ -1004,7 +710,7 @@ class Desk:
             p = self.current()
             if p and names:
                 profile = names[self.color_cursor]
-                core.set_project_profile(p.name, profile, apply=True,
+                actions.set_project_profile(p.name, profile, apply=True,
                                          projects=self.projects)
                 self.refresh_data()
                 self.message = f"{self.label_of(p)} → {profile}"
@@ -1014,20 +720,12 @@ class Desk:
         return True
 
 
-def main() -> None:
+def run() -> int:
+    """Interactive entry point. Falls back to a printed snapshot without a tty."""
     if not sys.stdin.isatty():
+        from ..cli import print_list
         print("workmap needs an interactive Terminal. Run: workmap")
-        snap = core.snapshot()
-        print(
-            f"tracked {core.fmt_mb(snap['tracked_mb'])}  "
-            f"swap {fmt_mem(snap['mem']['swap_mb'])}"
-        )
-        for p in snap["projects"]:
-            name = p["name"] or UNNAMED
-            print(f"  {name:18} {core.fmt_mb(p['mb']):>6}  {p['profile']}")
-        return
+        print_list()
+        return 1
     Desk().run()
-
-
-if __name__ == "__main__":
-    main()
+    return 0
