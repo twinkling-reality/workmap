@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Configuration: where projects live, and what's optional.
+
+These guard the two things that differ between the author's machine and a
+stranger's — project roots, and whether devstack exists.
+"""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _helpers import proj
+
+from workmap import actions, config
+
+
+class Roots(unittest.TestCase):
+    def test_env_wins_over_the_config_file(self):
+        with mock.patch.dict(config.os.environ,
+                             {"WORKMAP_ROOTS": "/tmp/a:/tmp/b"}, clear=False), \
+             mock.patch.object(config, "load_config",
+                               return_value={"roots": ["/ignored"]}):
+            self.assertEqual(config.configured_roots(),
+                             [Path("/tmp/a"), Path("/tmp/b")])
+
+    def test_legacy_devstack_env_still_honoured(self):
+        env = {"DEVSTACK_ROOTS": "/tmp/legacy"}
+        with mock.patch.dict(config.os.environ, env, clear=True), \
+             mock.patch.object(config, "load_config", return_value={}):
+            self.assertEqual(config.configured_roots(), [Path("/tmp/legacy")])
+
+    def test_config_file_wins_over_guessing(self):
+        with mock.patch.dict(config.os.environ, {}, clear=True), \
+             mock.patch.object(config, "load_config",
+                               return_value={"roots": ["~/dev/Company"]}), \
+             mock.patch.object(config, "detect_roots",
+                               side_effect=AssertionError("must not guess")):
+            self.assertEqual(config.configured_roots(),
+                             [Path.home() / "dev" / "Company"])
+
+    def test_falls_back_to_guessing_when_nothing_is_set(self):
+        with mock.patch.dict(config.os.environ, {}, clear=True), \
+             mock.patch.object(config, "load_config", return_value={}), \
+             mock.patch.object(config, "detect_roots", return_value=[Path("/x")]):
+            self.assertEqual(config.configured_roots(), [Path("/x")])
+
+    def test_guessing_only_returns_directories_that_exist(self):
+        for root in config.detect_roots():
+            self.assertTrue(root.is_dir())
+
+    def test_no_personal_path_is_baked_into_the_source(self):
+        src = Path(config.__file__).read_text()
+        self.assertNotIn("Technology", src)
+
+
+class OptionalDevstack(unittest.TestCase):
+    """`s` must work for people who don't have the author's other tool."""
+
+    def _stop(self, run_side_effect):
+        with mock.patch.object(actions.subprocess, "run",
+                               side_effect=run_side_effect), \
+             mock.patch.object(actions, "kill_background",
+                               return_value={"sessions": 2, "pids": 2, "mb": 40}):
+            return actions.stop_project_stack("api", projects=[proj("api")])
+
+    def test_missing_devstack_still_quits_leftovers_and_says_so(self):
+        result = self._stop(FileNotFoundError())
+        self.assertFalse(result["servers_stopped"])
+        self.assertEqual(result["reason"], "devstack not installed")
+        self.assertEqual(result["background"]["sessions"], 2)
+
+    def test_successful_devstack_is_reported_as_such(self):
+        ok = mock.Mock(returncode=0, stdout="", stderr="")
+        result = self._stop(lambda *a, **k: ok)
+        self.assertTrue(result["servers_stopped"])
+
+    def test_failing_devstack_surfaces_its_reason(self):
+        failed = mock.Mock(returncode=1, stdout="", stderr="no such stack")
+        result = self._stop(lambda *a, **k: failed)
+        self.assertFalse(result["servers_stopped"])
+        self.assertEqual(result["reason"], "no such stack")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

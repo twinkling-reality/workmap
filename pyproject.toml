@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A desk map for the Terminal windows you already have — projects, RAM, and one key to clean up."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 keywords = ["terminal", "macos", "tui", "developer-tools", "memory"]
 classifiers = [
     "Environment :: Console",
@@ -27,7 +27,9 @@ dependencies = []
 workmap = "workmap.cli:main"
 
 [project.urls]
-Source = "https://github.com/glendonchin/workmap"
+Homepage = "https://github.com/athledev-labs/workmap"
+Issues = "https://github.com/athledev-labs/workmap/issues"
+Source = "https://github.com/athledev-labs/workmap"
 
 [tool.hatch.build.targets.wheel]
 packages = ["workmap"]

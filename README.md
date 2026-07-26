@@ -43,21 +43,19 @@ server or agent that outlived its tab. Those are what quietly eat your RAM, and
 
 ## Install
 
-Pure standard library, so nothing to resolve:
+Pure standard library, so there is nothing to resolve and nothing to compile:
 
 ```sh
-uv tool install workmap        # or: pipx install workmap
+uv tool install git+https://github.com/athledev-labs/workmap
+# or: pipx install git+https://github.com/athledev-labs/workmap
 ```
 
-From a checkout:
+From a checkout, `uv tool install .` does the same.
 
-```sh
-uv tool install .
-```
-
-macOS only, and Terminal.app specifically — the first run will ask for
-Automation permission. If you decline, workmap tells you so rather than
-pretending your desk is empty.
+Runs on the Python that ships with macOS (3.9) — no interpreter to install
+first. macOS and Terminal.app specifically; the first run asks for Automation
+permission, and if you decline, workmap says so rather than pretending your
+desk is empty.
 
 ## Use
 
@@ -69,16 +67,34 @@ workmap titles       rename every tab to "project · what"
 workmap organize     lay a project out on screen
 ```
 
-Projects are discovered from the working directory of each tab, relative to
-your dev roots. Point it at yours:
+## Configure
 
-```sh
-export DEVSTACK_ROOTS="$HOME/dev:$HOME/work"
+A project is the first directory *under* a root, so a root must be the
+directory that **contains** your projects. If your work lives in
+`~/dev/Company/api` and `~/dev/Company/web`, the root is `~/dev/Company` —
+pointing at `~/dev` would name every project "Company".
+
+workmap guesses on first run (`~/dev`, `~/code`, `~/src`, `~/projects`,
+`~/work`, `~/Developer`). Set it properly in
+`~/.config/workmap/projects.json`:
+
+```json
+{
+  "roots": ["~/dev/Company", "~/oss"],
+  "profiles": { "api": "Ocean", "web": "Grass" }
+}
 ```
 
-Each project remembers a Terminal colour profile, stored in
-`~/.config/workmap/projects.json`, so a project's windows are recognisable at a
-glance. `c` changes it.
+`WORKMAP_ROOTS="$HOME/dev/Company:$HOME/oss"` overrides the file if you'd
+rather use the environment.
+
+`profiles` maps each project to a Terminal colour profile, so a project's
+windows are recognisable at a glance. `c` changes it; workmap assigns an unused
+colour to projects it hasn't seen before.
+
+`s` (stop servers) shells out to [`devstack`](https://github.com/athledev-labs),
+which is optional. Without it, `s` still quits the leftovers and tells you the
+server half didn't run.
 
 ## How it's put together
 

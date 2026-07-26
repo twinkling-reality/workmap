@@ -536,9 +536,14 @@ class Desk:
             )
             return
         if kind == "stop" and p:
-            actions.stop_project_stack(p.name, projects=self.projects)
+            result = actions.stop_project_stack(p.name, projects=self.projects)
+            quit_n = result["background"]["sessions"]
             self.refresh_data()
-            self.message = f"stopped servers + leftovers for {self.label_of(p)}"
+            if result["servers_stopped"]:
+                self.message = f"stopped servers + {quit_n} leftover(s) on {self.label_of(p)}"
+            else:
+                why = result["reason"] or "no servers to stop"
+                self.message = f"quit {quit_n} leftover(s) on {self.label_of(p)} ({why})"
             return
         if kind == "close_wins" and p:
             n = actions.close_project_windows(p.name, projects=self.projects)

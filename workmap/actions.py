@@ -183,19 +183,30 @@ def kill_background(
 
 
 def stop_project_stack(name: str, *, projects: list[Project] | None = None) -> dict:
-    """devstack down + kill no-window leftovers for that project."""
+    """Bring a project's servers down, then quit whatever it left behind.
+
+    Servers are stopped by shelling out to `devstack`, which is optional — if
+    it isn't installed we still quit the leftovers, and say which half ran
+    rather than reporting success for something that never happened.
+    """
+    stopped, reason = False, ""
     try:
-        subprocess.run(
+        proc = subprocess.run(
             ["devstack", "down", name],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=60,
+            check=False, capture_output=True, text=True, timeout=60,
         )
-    except Exception:
-        pass
+        stopped = proc.returncode == 0
+        if not stopped:
+            reason = (proc.stderr or proc.stdout or "devstack failed").strip()
+    except FileNotFoundError:
+        reason = "devstack not installed"
+    except subprocess.TimeoutExpired:
+        reason = "devstack timed out"
+    except OSError as exc:
+        reason = str(exc)
     bg = kill_background(name, projects=projects)
-    return {"project": name, "background": bg}
+    return {"project": name, "servers_stopped": stopped, "reason": reason,
+            "background": bg}
 
 
 def close_project_windows(name: str, *, projects: list[Project] | None = None) -> int:
