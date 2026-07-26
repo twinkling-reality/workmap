@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.terminal.lock
+.DS_Store
+dist/
+build/
+*.egg-info/

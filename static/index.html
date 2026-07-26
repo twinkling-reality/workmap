@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>workmap</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="desk">
+    <header class="mast">
+      <div class="mast-brand">
+        <span class="mark" aria-hidden="true"></span>
+        <h1>workmap</h1>
+      </div>
+      <div class="mast-mem" id="mem">
+        <span class="mem-item"><em>tracked</em> <strong id="tracked">—</strong></span>
+        <span class="mem-item"><em>free</em> <strong id="free">—</strong></span>
+        <span class="mem-item warn" id="swap-wrap"><em>swap</em> <strong id="swap">—</strong></span>
+      </div>
+    </header>
+
+    <main id="projects" class="projects" aria-live="polite"></main>
+
+    <footer class="foot">
+      <span>hover a project for Focus · Gather · Color</span>
+      <button type="button" id="refresh" class="ghost">Refresh</button>
+    </footer>
+  </div>
+
+  <div id="theme-pop" class="theme-pop" hidden>
+    <div class="theme-pop-head">Terminal profile</div>
+    <div id="theme-list" class="theme-list"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
