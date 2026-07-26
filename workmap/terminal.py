@@ -17,7 +17,10 @@ from .themes import ASSIGN_ORDER, PROFILE_SWATCHES
 
 # Serialize all Terminal AppleScript. Concurrent osascript calls + Shell/Window
 # menus = Terminal UI freeze (dropdown stuck open until force-quit).
-_TERMINAL_LOCK = Path.home() / ".local" / "share" / "workmap" / ".terminal.lock"
+# Runtime state, deliberately not inside the source tree: every copy of
+# workmap (checkout, pipx, uv tool) must contend for the *same* lock, and a
+# pip-installed package has no business writing into site-packages.
+_TERMINAL_LOCK = Path.home() / ".local" / "state" / "workmap" / "terminal.lock"
 
 _titles_simplified = False
 
