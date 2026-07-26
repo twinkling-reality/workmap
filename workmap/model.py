@@ -25,6 +25,10 @@ class Session:
     title: str = ""
     profile: str | None = None
     pids: list[int] = field(default_factory=list)
+    # What each pid was running when the scan saw it. A scan can sit on screen
+    # for hours before someone presses `k`, and macOS recycles pids — so this
+    # is checked again at kill time. See procs.kill_pids().
+    cmds: dict[int, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -134,32 +138,158 @@ def is_gui_app(cmd: str) -> bool:
     return ".app/Contents/" in executable_of(cmd)
 
 
+# A shell's arguments are an opaque program, not a command line we can read.
+# `/bin/zsh -c source ~/.claude/shell-snapshots/snapshot-zsh-….sh && …` is a
+# shell, not an agent — matching "claude" anywhere in that string is how a
+# plain shell got classified as a running claude session.
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"})
+
+# Programs that run *another* program named by their first non-flag argument.
+INTERPRETERS = frozenset({
+    "node", "nodejs", "bun", "deno", "python", "python2", "python3", "ruby",
+    "perl", "php", "env",
+})
+
+# Package runners: `npm run dev`, `npx vite`, `pnpm exec astro`.
+RUNNERS = frozenset({"npm", "npx", "pnpm", "yarn", "bun", "deno"})
+RUNNER_VERBS = frozenset({"run", "exec", "x", "run-script", "task"})
+
+AGENTS = {"claude": "claude", "codex": "codex", "cursor-agent": "cursor-agent"}
+DEV_TOOLS = {
+    "vite": "vite",
+    "esbuild": "esbuild",
+    "astro": "astro",
+    "next": "node-dev",
+    "next-server": "node-dev",
+    "webpack": "node-dev",
+    "webpack-dev-server": "node-dev",
+    "rollup": "node-dev",
+    "parcel": "node-dev",
+    "nodemon": "node-dev",
+    "wrangler": "node-dev",
+}
+
+# Never a target, however it was invoked. Matched loosely on purpose — see
+# _is_self() for why this one rule gets to look at the whole command line.
+SELF = frozenset({"workmap", "devstack"})
+
+_SCRIPT_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".rb")
+
+
+def _program_name(token: str) -> str:
+    """The name a path or bare word refers to, minus decoration.
+
+    `/opt/homebrew/bin/node` → node, `-zsh` → zsh, `./bin/vite.js` → vite,
+    `…/node_modules/.bin/astro` → astro.
+    """
+    name = token.rsplit("/", 1)[-1].lstrip("-")
+    for ext in _SCRIPT_EXT:
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+            break
+    return name.lower()
+
+
+def _package_of(token: str) -> str:
+    """The npm package a script path belongs to, if it names one.
+
+    `…/node_modules/wrangler/wrangler-dist/cli.js` is wrangler, not "cli".
+    The last `node_modules/` wins: it is the innermost package that owns
+    the file.
+    """
+    marker = "/node_modules/"
+    idx = token.rfind(marker)
+    if idx < 0:
+        return ""
+    rest = token[idx + len(marker):].split("/")
+    if not rest or not rest[0]:
+        return ""
+    if rest[0] == ".bin":
+        return rest[1].lower() if len(rest) > 1 else ""
+    return rest[0].lower()
+
+
+def _is_self(cmd: str) -> bool:
+    """Is this workmap (or the devstack it drives) in any form?
+
+    Deliberately the one rule that scans every token, and every path segment
+    within it: this decides "leave it alone", so a false positive costs a
+    missed leftover and a false negative costs the tool killing its own
+    process tree. Everything that decides "this IS a target" reads the
+    executable only.
+    """
+    for token in cmd.split():
+        for part in token.split("/"):
+            if _program_name(part) in SELF:
+                return True
+    return False
+
+
+def _subject(cmd: str) -> tuple[str, str]:
+    """(program, what that program was asked to run).
+
+    Both are plain names taken from argv positions we can defend — the
+    executable, and the first non-flag argument of an interpreter or package
+    runner. Never a substring of an arbitrary argument.
+    """
+    tokens = cmd.split()
+    if not tokens:
+        return "", ""
+    program = _program_name(tokens[0])
+    args = tokens[1:]
+
+    if program in RUNNERS:
+        rest = [a for a in args if not a.startswith("-")]
+        if rest and rest[0].lower() in RUNNER_VERBS:
+            rest = rest[1:]
+        return program, (_program_name(rest[0]) if rest else "")
+
+    if program in INTERPRETERS:
+        for tok in args:
+            if tok.startswith("-"):
+                # `-c <code>` is an inline program, not a script we can name.
+                if tok == "-c":
+                    return program, ""
+                continue
+            return program, (_package_of(tok) or _program_name(tok))
+        return program, ""
+
+    return program, ""
+
+
 def classify_cmd(cmd: str) -> str | None:
-    c = cmd.lower()
-    if "workmap" in c:
-        return None
+    """What kind of work this process is, or None if it is not ours to track.
+
+    Reads the executable and — for interpreters and package runners — the one
+    argument naming what they run. It never searches the whole command line:
+    arguments carry paths, cache directories and flag values that collide with
+    every tool name worth matching. Two live examples this rule exists for:
+
+      /bin/zsh -c source ~/.claude/shell-snapshots/…       → a shell, not claude
+      …/Codex (Renderer) --user-data-dir=…/Codex --standard-schemes=…
+                                                           → a GUI app, not codex
+    """
     if is_gui_app(cmd):  # subsumes the old per-app Cursor exclusion
         return None
-    if "devstack" in c:
+    if _is_self(cmd):
         return None
-    if any(m in c for m in ("claude", "codex-cli", "/bin/codex", "codex --", "cursor-agent")):
-        if "claude" in c:
-            return "claude"
-        if "cursor-agent" in c:
-            return "cursor-agent"
-        if "codex" in c:
-            return "codex"
-    if any(m in c for m in ("vite", "esbuild", "astro", "next-server", "next dev")):
-        if "vite" in c:
-            return "vite"
-        if "astro" in c:
-            return "astro"
-        if "esbuild" in c:
-            return "esbuild"
-        return "node-dev"
-    if re.search(r"\bnpm (run|exec)\b", c):
-        m = re.search(r"npm (?:run|exec) ([^ ]+)", cmd)
-        return f"npm {m.group(1)}" if m else "npm"
+
+    program, runs = _subject(cmd)
+    if not program or program in SHELLS:
+        # A shell's argument is a program in another language. Whatever it
+        # spawns shows up in the process table on its own and is classified
+        # there, so there is nothing to lose by declining to guess here.
+        return None
+
+    for name in (program, runs):
+        if name in AGENTS:
+            return AGENTS[name]
+    for name in (program, runs):
+        if name in DEV_TOOLS:
+            return DEV_TOOLS[name]
+
+    if program in RUNNERS:
+        return f"{program} {runs}" if runs else None
     return None
 
 

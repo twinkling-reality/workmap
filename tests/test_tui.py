@@ -133,18 +133,18 @@ class FrameAssembly(unittest.TestCase):
         d.cursor, d.scroll, d.color_cursor = 1, 0, 0
         d.expanded, d.mode = set(), "list"
         d.message, d.pending, d.blocked = "", None, ""
-        d._proj_spans, d._armed_sessions = [], []
+        d._armed_sessions = []
         return d
 
     def render(self, d, cols, rows):
         inner = W.inner_width(cols)
         narrow = not W.boxed(cols)
         header = d._header_lines(cols)
-        body = d._build_body(cols)
+        body, spans = d._build_body(cols)
         close = [] if narrow else [W.box_bot(inner)]
         footer = d._fit_footer(cols, rows, len(header) + len(close), len(body))
         view = max(1, rows - len(header) - len(close) - len(footer))
-        d._ensure_selection_visible(len(body), view)
+        d.scroll = d._scroll_for(len(body), view, spans)
         win = body[d.scroll:d.scroll + view]
         win = ([T.pad_ansi(x, inner) for x in win] if narrow
                else [W.box_row(inner, x) for x in win])
@@ -203,10 +203,10 @@ class FrameAssembly(unittest.TestCase):
     def test_selection_stays_on_screen_at_the_end_of_the_list(self):
         d = self.desk()
         d.cursor = len(d.projects) - 1
-        body = d._build_body(80)
-        d._ensure_selection_visible(len(body), 4)
-        start, _ = d._proj_spans[d.cursor]
-        self.assertTrue(d.scroll <= start < d.scroll + 4)
+        body, spans = d._build_body(80)
+        scroll = d._scroll_for(len(body), 4, spans)
+        start, _ = spans[d.cursor]
+        self.assertTrue(scroll <= start < scroll + 4)
 
 
 class ContextSensitiveK(unittest.TestCase):
@@ -220,7 +220,7 @@ class ContextSensitiveK(unittest.TestCase):
         d.profiles, d.expanded = [], set()
         d.cursor, d.scroll, d.color_cursor = 0, 0, 0
         d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
-        d._proj_spans, d._armed_sessions = [], []
+        d._armed_sessions = []
         return d
 
     def test_selected_project_arms_only_that_project(self):

@@ -160,9 +160,11 @@ def kill_sessions(sessions: list[Session]) -> dict:
     the old kill_background did) meant you confirmed one set and killed another.
     """
     pids: list[int] = []
+    expected: dict[int, str] = {}
     for s in sessions:
         pids.extend(s.pids)
-    signaled = kill_pids(pids)
+        expected.update(s.cmds)
+    signaled = kill_pids(pids, expected)
     return {
         "sessions": len(sessions),
         "pids": signaled,

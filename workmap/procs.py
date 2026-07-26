@@ -30,6 +30,26 @@ def run_safe(cmd: list[str], *, timeout: float = 8.0, default: str = "") -> str:
         return default
 
 
+def run_partial(cmd: list[str], *, timeout: float = 8.0) -> str:
+    """Capture stdout and keep it even when the command exits non-zero.
+
+    For tools that report "I couldn't do all of it" through the exit status
+    while still printing everything they *could* do. lsof is the reason this
+    exists: asked about a batch of pids it exits 1 if a single one is
+    unreadable — and `login`, which sits on every macOS Terminal tab, is
+    root-owned and always unreadable. Treating that as total failure threw
+    away the working directory of every other process in the batch, which is
+    how every project ended up in the "other" bucket.
+    """
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return ""
+    return proc.stdout or ""
+
+
 def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
     """One `ps` pass for both the process table and the parent→child map.
 
@@ -81,9 +101,66 @@ def descendant_pids(root: int, kids: dict[int, list[int]]) -> set[int]:
     return seen
 
 
-def rss_tree_mb(pids: set[int], rows: list[dict]) -> int:
+def _parse_size_kb(text: str) -> int | None:
+    """top's size column: "26M", "1261M", "6167M+", "512K", "1.2G"."""
+    s = text.strip().rstrip("+-")
+    if not s:
+        return None
+    unit, digits = s[-1].upper(), s[:-1]
+    scale = {"K": 1, "M": 1024, "G": 1024 * 1024, "B": 1 / 1024}.get(unit)
+    if scale is None:
+        unit, digits, scale = "B", s, 1 / 1024
+    try:
+        return int(float(digits) * scale)
+    except ValueError:
+        return None
+
+
+def footprint_by_pid() -> dict[int, int]:
+    """Per-pid phys_footprint in KB — the number Activity Monitor shows.
+
+    `ps -o rss` is not what it sounds like on macOS. It reports resident
+    *dirty* pages: it excludes the dyld shared cache a process has mapped
+    (~180 MB of shared __TEXT per process, which is right — that memory is
+    shared, not per-process), but it also excludes anything the compressor has
+    taken, which is wrong. On a machine under pressure that is most of the
+    heap: a node process here showed 34 MB resident against 363 MB compressed.
+
+    phys_footprint counts compressed pages and still excludes shared clean
+    ones, so it is both the honest number and the comparable one. One `top`
+    pass costs ~0.9s for the whole table; callers overlap it with other work.
+    Returns {} if top is unavailable — callers fall back to ps.
+    """
+    out: dict[int, int] = {}
+    raw = run_partial(["top", "-l", "1", "-stats", "pid,mem"], timeout=15.0)
+    started = False
+    for line in raw.splitlines():
+        fields = line.split()
+        if not started:
+            # Skip the system summary; the table starts at its header row.
+            started = bool(fields) and fields[0] == "PID"
+            continue
+        if len(fields) < 2 or not fields[0].isdigit():
+            continue
+        kb = _parse_size_kb(fields[1])
+        if kb is not None:
+            out[int(fields[0])] = kb
+    return out
+
+
+def tree_mb(pids: set[int], rows: list[dict],
+            footprint: dict[int, int] | None = None) -> int:
+    """Memory held by a process tree, in MB.
+
+    Summing across a tree is only honest because the per-process figure
+    excludes shared pages — the framework a parent and six children all map is
+    counted once by the kernel, not seven times. See footprint_by_pid().
+    """
     by_pid = {r["pid"]: r["rss_kb"] for r in rows}
-    return sum(by_pid.get(pid, 0) for pid in pids) // 1024
+    fp = footprint or {}
+    # Per-pid fallback, not all-or-nothing: top and ps are separate samples, so
+    # a process can appear in one and not the other.
+    return sum(fp.get(pid) or by_pid.get(pid, 0) for pid in pids) // 1024
 
 
 def cwd_for_pid(pid: int) -> Path | None:
@@ -104,9 +181,10 @@ def cwd_for_pids(pids: list[int]) -> dict[int, Path]:
     # lsof arg length limits — chunk
     for i in range(0, len(uniq), 40):
         chunk = uniq[i : i + 40]
-        # lsof exits non-zero when any pid is gone, and can block on stale
-        # network mounts — bounded and tolerant on both counts.
-        raw = run_safe(
+        # lsof exits non-zero when any pid in the batch is gone or unreadable,
+        # having already printed the rest — so keep stdout regardless. It can
+        # also block on stale network mounts, hence the timeout.
+        raw = run_partial(
             ["lsof", "-a", "-d", "cwd", "-p", ",".join(str(p) for p in chunk), "-Fn"],
             timeout=6.0,
         )
@@ -174,14 +252,54 @@ def killable_pids(pids: list[int]) -> list[int]:
     return out
 
 
-def kill_pids(pids: list[int]) -> int:
+def current_commands(pids: list[int]) -> dict[int, str]:
+    """What each of these pids is running right now, for pids we can read."""
+    out: dict[int, str] = {}
+    if not pids:
+        return out
+    raw = run_partial(
+        ["ps", "-o", "pid=,command=", "-p", ",".join(str(p) for p in pids)],
+        timeout=6.0,
+    )
+    for line in raw.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit():
+            out[int(parts[0])] = parts[1]
+    return out
+
+
+def still_the_same(pids: list[int], expected: dict[int, str]) -> list[int]:
+    """Drop pids that are no longer running the command we recorded.
+
+    A scan can sit on screen for hours before the user acts on it, and macOS
+    hands pids back out after ~99k more processes. Without this, `k` signals
+    whatever inherited the number — which on a dev machine is something that
+    started *since* the scan, i.e. the newest thing the user is working on.
+    Pids we cannot read are kept: unreadable means someone else's, and
+    killable_pids/os.kill will decline them anyway.
+    """
+    if not expected:
+        return pids
+    live = current_commands(pids)
+    out = []
+    for pid in pids:
+        want = expected.get(pid)
+        now = live.get(pid)
+        if want is None or now is None or now == want:
+            out.append(pid)
+    return out
+
+
+def kill_pids(pids: list[int], expected: dict[int, str] | None = None) -> int:
     """SIGTERM, wait, then SIGKILL only what is still alive.
 
     The liveness re-check matters: the old code SIGKILLed every pid
     unconditionally after the grace period, so a pid that had already exited
-    and been recycled by the OS could take an unrelated process with it.
+    and been recycled by the OS could take an unrelated process with it. The
+    same hazard applies to the opening SIGTERM, which is what `expected`
+    guards — see still_the_same().
     """
-    uniq = killable_pids(pids)
+    uniq = killable_pids(still_the_same(list(pids), expected or {}))
     n = 0
     for pid in uniq:
         try:

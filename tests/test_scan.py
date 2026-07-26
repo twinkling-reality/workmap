@@ -38,9 +38,19 @@ class ProcessSnapshot(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(dict(kids), {})
 
-    def test_rss_totals_the_tree_in_mb(self):
+    def test_tree_totals_the_tree_in_mb(self):
         rows = [{"pid": 1, "rss_kb": 1024}, {"pid": 2, "rss_kb": 2048}]
-        self.assertEqual(procs.rss_tree_mb({1, 2}, rows), 3)
+        self.assertEqual(procs.tree_mb({1, 2}, rows), 3)
+
+    def test_tree_prefers_footprint_over_rss(self):
+        """ps rss omits whatever the compressor took; footprint doesn't."""
+        rows = [{"pid": 1, "rss_kb": 1024}, {"pid": 2, "rss_kb": 2048}]
+        self.assertEqual(procs.tree_mb({1, 2}, rows, {1: 10240, 2: 20480}), 30)
+
+    def test_tree_falls_back_per_pid_when_footprint_is_partial(self):
+        """top and ps are separate samples — one can miss a live process."""
+        rows = [{"pid": 1, "rss_kb": 1024}, {"pid": 2, "rss_kb": 2048}]
+        self.assertEqual(procs.tree_mb({1, 2}, rows, {1: 10240}), 12)
 
 
 class Classification(unittest.TestCase):

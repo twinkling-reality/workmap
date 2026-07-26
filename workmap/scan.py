@@ -6,22 +6,80 @@ again — see actions.py."""
 from __future__ import annotations
 
 import re
+import threading
 from collections import defaultdict
 from pathlib import Path
 
 from . import procs, terminal
 from .config import ROOTS, ensure_project_profile, load_config
-from .model import (Project, Session, classify_cmd, clean_label, is_gui_app,
-                    path_in_cmd,
-                    project_from_path, tty_short)
+from .model import (Project, Session, _program_name, classify_cmd, clean_label,
+                    is_gui_app, path_in_cmd, project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
-                    process_snapshot, rss_tree_mb)
+                    footprint_by_pid, process_snapshot, tree_mb)
+
+
+def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
+    """The human-meaningful part of a Terminal window name.
+
+    Terminal builds the name from em-dash separated pieces: the working
+    directory or user, any custom title (which is where an agent writes what
+    it is working on), and the commands currently running on the tty. Only the
+    middle piece is worth showing, so the other two have to be recognised.
+
+    The running-command piece used to be matched against a hard-coded list of
+    tool names, which failed the moment anything else was in the foreground —
+    a window doing chess work showed up as "sourcekit-lsp ◂ claude
+    --dangerously-skip-permissions". We already know what is running on this
+    tty, so ask the process table instead of guessing.
+    """
+    title = re.sub(r"\s—\s*\d+×\d+\s*$", "", raw_title or "")
+    if not title.strip():
+        return ""
+    running = {_program_name(r["cmd"].split()[0]) for r in procs_on_tty
+               if r["cmd"].split()}
+    running.discard("")
+
+    def is_command_list(part: str) -> bool:
+        """Does this piece just name processes that are running right here?"""
+        # Terminal joins concurrent commands with "◂".
+        names = [chunk.strip().split()[0] for chunk in part.split("◂")
+                 if chunk.strip()]
+        return bool(names) and all(_program_name(n) in running for n in names)
+
+    parts = [p.strip() for p in title.split("—") if p.strip()]
+    kept = [p for p in parts if not is_command_list(p)]
+    if not kept:
+        return ""
+    # Terminal only prepends the directory/user piece when it has something to
+    # prepend it to. So a lone survivor that was the *first* of several is that
+    # prefix and says nothing — while a title with no separators at all is a
+    # custom one somebody set, and is the whole point.
+    if len(parts) > 1 and kept == parts[:1]:
+        return ""
+    pretty = kept[-1]
+    if pretty in ("zsh", "-zsh", "login", Path.home().name):
+        return ""
+    pretty = clean_label(pretty)
+    # A title we set ourselves reads "project · what"; keep the what.
+    if " · " in pretty:
+        pretty = pretty.split(" · ", 1)[1].strip() or pretty
+    return pretty
 
 
 def build_projects() -> list[Project]:
     cfg = load_config()
+    # `top` and AppleScript each cost about a second and neither needs the
+    # other, so the memory sample runs while Terminal is being queried.
+    mem_sample: dict[int, int] = {}
+
+    def _sample_memory() -> None:
+        mem_sample.update(footprint_by_pid())
+
+    sampler = threading.Thread(target=_sample_memory, daemon=True)
+    sampler.start()
     tabs = terminal.list_terminal_tabs()
     rows, kids = process_snapshot()  # one ps pass, not two
+    sampler.join(timeout=15.0)
     by_tty: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         if r["tty"]:
@@ -84,27 +142,9 @@ def build_projects() -> list[Project]:
             claimed_pids |= session_pids
             continue
 
-        title = re.sub(r"\s—\s*\d+×\d+\s*$", "", tab["title"])
-        pretty = label
-        if "—" in title:
-            # Prefer middle segment (custom / agent task), not cwd user prefix
-            parts = [p.strip() for p in title.split("—")]
-            # drop trailing raw command segments
-            parts = [p for p in parts if p and not p.startswith(("claude ", "codex", "cursor-agent", "caffeinate"))]
-            if len(parts) >= 2:
-                cand = parts[-1]
-                if cand not in ("zsh", "-zsh", "login"):
-                    pretty = cand
-            elif parts:
-                pretty = parts[0]
-        pretty = clean_label(pretty) if pretty != label else label
-        # If title is "project · something", keep the something
-        if " · " in pretty:
-            maybe = pretty.split(" · ", 1)[1].strip()
-            if maybe:
-                pretty = maybe
+        pretty = title_label(tab["title"], procs_on_tty) or label
 
-        mb = rss_tree_mb(session_pids, rows)
+        mb = tree_mb(session_pids, rows, mem_sample)
         claimed_pids |= session_pids
         proj = ensure(name, path)
         proj.sessions.append(Session(
@@ -116,7 +156,17 @@ def build_projects() -> list[Project]:
             title=tab["title"],
             profile=tab.get("profile") or None,
             pids=sorted(session_pids),
+            cmds={r["pid"]: r["cmd"] for r in rows if r["pid"] in session_pids},
         ))
+
+    # "Nothing owns this" is only knowable if we could ask what the windows
+    # own. When the Terminal query fails every process on the machine looks
+    # unowned, which is the one situation where a kill list must not be built:
+    # the tool would offer to quit the dev server of the tab you are sitting
+    # in. An empty-but-successful answer is different — that is a desk with no
+    # windows left, which is exactly when leftovers matter most.
+    if not terminal.terminal_status()["ok"]:
+        return _finish(projects)
 
     # A leftover is a process nothing owns any more. Anything descended from a
     # running GUI app still has an owner that will respawn it, so it is not a
@@ -133,24 +183,43 @@ def build_projects() -> list[Project]:
             pid = parent_of.get(pid, 0)
         return False
 
+    # Only tree *roots* are leftovers. Walking rows in ps order and claiming
+    # greedily made this depend on pid ordering: a child whose pid is lower
+    # than its parent's (they wrap around) got claimed first, and the parent
+    # was then skipped for overlapping — reporting a subtree and leaving the
+    # process that respawns it alive.
+    candidates = {}
     for r in rows:
-        if r["pid"] in claimed_pids:
+        if r["pid"] not in claimed_pids:
+            kind = classify_cmd(r["cmd"])
+            if kind and not gui_owned(r["pid"]):
+                candidates[r["pid"]] = kind
+
+    def has_candidate_ancestor(pid: int) -> bool:
+        seen: set[int] = set()
+        pid = parent_of.get(pid, 0)
+        while pid and pid > 1 and pid not in seen:
+            if pid in candidates:
+                return True
+            seen.add(pid)
+            pid = parent_of.get(pid, 0)
+        return False
+
+    by_pid = {r["pid"]: r for r in rows}
+    for pid, kind in candidates.items():
+        if has_candidate_ancestor(pid):
             continue
-        kind = classify_cmd(r["cmd"])
-        if not kind:
-            continue
-        if gui_owned(r["pid"]):
-            continue
-        path = path_in_cmd(r["cmd"]) or cwd_for_pid(r["pid"])
+        cmd = by_pid[pid]["cmd"]
+        path = path_in_cmd(cmd) or cwd_for_pid(pid)
         if path is None:
             continue
         name, proj_path = project_from_path(path)
-        if name in ("home", "other") and path_in_cmd(r["cmd"]) is None:
+        if name in ("home", "other") and path_in_cmd(cmd) is None:
             continue
-        pids = descendant_pids(r["pid"], kids)
+        pids = descendant_pids(pid, kids)
         if pids & claimed_pids:
             continue
-        mb = rss_tree_mb(pids, rows)
+        mb = tree_mb(pids, rows, mem_sample)
         if mb < 8:
             continue
         claimed_pids |= pids
@@ -160,8 +229,13 @@ def build_projects() -> list[Project]:
             label=kind,
             mb=mb,
             pids=sorted(pids),
+            cmds={p: by_pid[p]["cmd"] for p in sorted(pids) if p in by_pid},
         ))
 
+    return _finish(projects)
+
+
+def _finish(projects: dict[str, Project]) -> list[Project]:
     items = list(projects.values())
     items.sort(key=lambda p: (-bool(p.window_ids), -p.mb, p.name))
     for p in items:

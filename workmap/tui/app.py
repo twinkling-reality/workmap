@@ -51,7 +51,6 @@ class Desk:
         self.blocked = ""  # why Terminal couldn't be read, if it couldn't
         self._fd = sys.stdin.fileno()
         self._old = None
-        self._proj_spans: list[tuple[int, int]] = []
 
     # ------------------------------------------------------------------ data
     def refresh_data(self) -> None:
@@ -323,11 +322,18 @@ class Desk:
             lines.append(f" {REV} {RESET} {body}" if cur else f"   {body}")
         return lines
 
-    def _build_body(self, cols: int) -> list[str]:
-        self._proj_spans = []
+    def _build_body(self, cols: int) -> tuple[list[str], list[tuple[int, int]]]:
+        """The scrollable region, and where each project sits inside it.
+
+        The spans come back with the lines rather than being left on the
+        instance: scrolling needs to know where the selected project starts,
+        and reading that from state written by the *last* render is only
+        correct as long as nobody reorders draw(). Returning it removes the
+        rule instead of documenting it.
+        """
         inner = inner_width(cols)
         if self.mode == "color":
-            return self._color_body(inner)
+            return self._color_body(inner), []
         if not self.projects:
             if self.blocked:
                 return [
@@ -338,7 +344,7 @@ class Desk:
                     f"{DIM}Check System Settings → Privacy & Security →{RESET}",
                     f"{DIM}Automation, then press{RESET} {BOLD}r{RESET}{DIM}.{RESET}",
                     "",
-                ]
+                ], []
             msg = self.message or "Nothing open right now"
             return [
                 "",
@@ -347,41 +353,42 @@ class Desk:
                 f"{DIM}Start one with{RESET}  {BOLD}work <name>{RESET}",
                 f"{DIM}Then press{RESET}  {BOLD}r{RESET}  {DIM}to remap the desk{RESET}",
                 "",
-            ]
+            ], []
         body: list[str] = []
+        spans: list[tuple[int, int]] = []
         for i, p in enumerate(self.projects):
             if body:
                 body.append("")  # one breath between projects, none at the ends
             start = len(body)
             body.extend(self._project_block(p, i == self.cursor, inner))
-            self._proj_spans.append((start, len(body)))
-        return body
+            spans.append((start, len(body)))
+        return body, spans
 
-    def _ensure_selection_visible(self, body_len: int, view_h: int) -> None:
+    def _scroll_for(self, body_len: int, view_h: int,
+                    spans: list[tuple[int, int]]) -> int:
+        """Where the viewport has to sit for the selection to be on screen."""
+        scroll = self.scroll
+        def clamp(v: int) -> int:
+            return max(0, min(v, max(0, body_len - view_h)))
         if view_h <= 0:
-            return
+            return scroll
         if self.mode == "color":
             row = self.color_cursor
-            if row < self.scroll:
-                self.scroll = row
-            elif row >= self.scroll + view_h:
-                self.scroll = row - view_h + 1
-            self.scroll = max(0, min(self.scroll, max(0, body_len - view_h)))
-            return
-        if self.cursor < 0 or not self._proj_spans:
-            self.scroll = max(0, min(self.scroll, max(0, body_len - view_h)))
-            return
-        if not (0 <= self.cursor < len(self._proj_spans)):
-            self.scroll = max(0, min(self.scroll, max(0, body_len - view_h)))
-            return
-        start, end = self._proj_spans[self.cursor]
-        if start < self.scroll:
-            self.scroll = start
-        elif end > self.scroll + view_h:
-            self.scroll = max(0, end - view_h)
-        if start >= self.scroll + view_h:
-            self.scroll = start
-        self.scroll = max(0, min(self.scroll, max(0, body_len - view_h)))
+            if row < scroll:
+                scroll = row
+            elif row >= scroll + view_h:
+                scroll = row - view_h + 1
+            return clamp(scroll)
+        if self.cursor < 0 or not (0 <= self.cursor < len(spans)):
+            return clamp(scroll)
+        start, end = spans[self.cursor]
+        if start < scroll:
+            scroll = start
+        elif end > scroll + view_h:
+            scroll = max(0, end - view_h)
+        if start >= scroll + view_h:
+            scroll = start
+        return clamp(scroll)
 
     def _footer(self, cols: int) -> list[str]:
         if self.mode == "color":
@@ -416,12 +423,12 @@ class Desk:
         narrow = not boxed(cols)
 
         header = self._header_lines(cols)
-        body = self._build_body(cols)
+        body, spans = self._build_body(cols)
         close = [] if narrow else [box_bot(inner)]
         footer = self._fit_footer(cols, rows, len(header) + len(close), len(body))
 
         view_h = max(1, rows - len(header) - len(close) - len(footer))
-        self._ensure_selection_visible(len(body), view_h)
+        self.scroll = self._scroll_for(len(body), view_h, spans)
 
         window = body[self.scroll : self.scroll + view_h]
         more_below = self.scroll + len(window) < len(body)
