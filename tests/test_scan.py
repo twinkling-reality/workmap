@@ -6,17 +6,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _helpers import REPO
+from _helpers import REPO, ps_table
 
 from workmap import model, procs
 
 
 class ProcessSnapshot(unittest.TestCase):
-    PS = (
-        "  1     0  1000 ??         /sbin/launchd\n"
-        "500     1 20480 ttys001    node /x/vite.js --port 3000\n"
-        "501   500  4096 ttys001    esbuild\n"
-    )
+    PS = ps_table([
+        dict(pid=1, ppid=0, rss_kb=1000, cmd="/sbin/launchd"),
+        dict(pid=500, ppid=1, rss_kb=20480, tty="ttys001",
+             cmd="node /x/vite.js --port 3000"),
+        dict(pid=501, ppid=500, rss_kb=4096, tty="ttys001", cmd="esbuild"),
+    ])
 
     def test_one_pass_yields_both_table_and_child_map(self):
         with mock.patch.object(procs, "run_safe", return_value=self.PS):

@@ -11,7 +11,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-import _helpers  # noqa: F401  (path setup)
+from _helpers import ps_table
 
 from pathlib import Path
 
@@ -163,41 +163,55 @@ class MemoryIsFootprintNotRss(unittest.TestCase):
 
 
 class PidRecycling(unittest.TestCase):
-    """A scan can sit on screen for hours before `k` is pressed."""
+    """A scan can sit on screen for hours before `k` is pressed.
 
-    def test_a_recycled_pid_is_not_signalled(self):
-        expected = {500: "npm run dev", 501: "node vite"}
-        now = "500 something-else-entirely\n501 node vite\n"
+    Identity is the start time. It was the command line first, until an
+    integration test showed that any process which rewrites its own argv then
+    looks recycled and becomes silently un-killable.
+    """
+
+    OLD = "Sun Jul 26 09:00:00 2026"
+    NEW = "Sun Jul 26 18:30:00 2026"
+
+    def test_a_pid_that_started_later_is_not_signalled(self):
+        expected = {500: self.OLD, 501: self.OLD}
+        now = f"500 {self.NEW}\n501 {self.OLD}\n"
         with mock.patch.object(procs, "run_partial", return_value=now):
             self.assertEqual(procs.still_the_same([500, 501], expected), [501])
 
+    def test_a_changed_command_line_is_not_treated_as_recycling(self):
+        """Same pid, same start time: it is the same process, argv or not."""
+        with mock.patch.object(procs, "run_partial",
+                               return_value=f"500 {self.OLD}\n"):
+            self.assertEqual(procs.still_the_same([500], {500: self.OLD}), [500])
+
     def test_unreadable_pids_are_left_alone_for_os_kill_to_refuse(self):
         with mock.patch.object(procs, "run_partial", return_value=""):
-            self.assertEqual(
-                procs.still_the_same([500], {500: "npm run dev"}), [500])
+            self.assertEqual(procs.still_the_same([500], {500: self.OLD}), [500])
 
-    def test_no_recorded_commands_means_no_filtering(self):
+    def test_no_recorded_identity_means_no_filtering(self):
         self.assertEqual(procs.still_the_same([1, 2], {}), [1, 2])
 
-    def test_kill_sessions_passes_the_recorded_commands_through(self):
+    def test_kill_sessions_guards_on_start_time_not_the_command(self):
         from workmap import actions
         given = [Session(kind="bg", label="x", mb=1, pids=[9],
-                         cmds={9: "npm run dev"})]
+                         cmds={9: "npm run dev"}, starts={9: self.OLD})]
         with mock.patch.object(actions, "kill_pids", return_value=1) as kp:
             actions.kill_sessions(given)
         kp.assert_called_once()
         self.assertEqual(kp.call_args.args[0], [9])
-        self.assertEqual(kp.call_args.args[1], {9: "npm run dev"})
+        self.assertEqual(kp.call_args.args[1], {9: self.OLD})
 
 
 class UnreadableTerminalBuildsNoKillList(unittest.TestCase):
     """If the AppleScript query fails, every process looks unowned — including
     the dev server of the tab the user is sitting in."""
 
-    PS = (
-        "  600     1   4096 ??        npm run dev\n"
-        "  601   600   8192 ??        node /Users/x/dev/app/node_modules/.bin/vite\n"
-    )
+    PS = ps_table([
+        dict(pid=600, ppid=1, rss_kb=4096, cmd="npm run dev"),
+        dict(pid=601, ppid=600, rss_kb=8192,
+             cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+    ])
 
     def _scan(self, ok):
         return scan_with(self.PS, terminal_ok=ok)
@@ -219,13 +233,11 @@ class LeftoverRootsNotSubtrees(unittest.TestCase):
     def test_only_the_top_of_a_tree_is_reported(self):
         # 200 is the parent, 100 the child — child sorts first.
         rows = [
-            {"pid": 100, "ppid": 200, "rss_kb": 40960, "tty": "",
-             "cmd": "node /Users/x/dev/app/node_modules/.bin/vite"},
-            {"pid": 200, "ppid": 1, "rss_kb": 40960, "tty": "",
-             "cmd": "npm run dev"},
+            dict(pid=100, ppid=200,
+                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+            dict(pid=200, ppid=1, cmd="npm run dev"),
         ]
-        ps = "".join(f"{r['pid']} {r['ppid']} {r['rss_kb']} ?? {r['cmd']}\n"
-                     for r in rows)
+        ps = ps_table(rows)
         found = scan_with(ps)
         bg = [s for p in found for s in p.sessions if s.kind == "bg"]
         self.assertEqual(len(bg), 1, "one tree, one session")
@@ -247,34 +259,39 @@ class GuiOwnershipThroughTheRealScan(unittest.TestCase):
         return [s for p in scan_with(ps) for s in p.sessions if s.kind == "bg"]
 
     def test_a_child_of_a_gui_app_is_never_a_leftover(self):
-        ps = (
-            "  100     1  10240 ??        /Applications/X.app/Contents/MacOS/X\n"
-            "  200   100  40960 ??        npm run dev\n"
-        )
+        ps = ps_table([
+            dict(pid=100, rss_kb=10240,
+                 cmd="/Applications/X.app/Contents/MacOS/X"),
+            dict(pid=200, ppid=100, cmd="npm run dev"),
+        ])
         self.assertEqual(self._bg(ps), [])
 
     def test_a_grandchild_of_a_gui_app_is_never_a_leftover(self):
-        ps = (
-            "  100     1  10240 ??        /Applications/X.app/Contents/MacOS/X\n"
-            "  200   100  10240 ??        /opt/homebrew/bin/node helper.js\n"
-            "  300   200  40960 ??        npm run dev\n"
-        )
+        ps = ps_table([
+            dict(pid=100, rss_kb=10240,
+                 cmd="/Applications/X.app/Contents/MacOS/X"),
+            dict(pid=200, ppid=100, rss_kb=10240,
+                 cmd="/opt/homebrew/bin/node helper.js"),
+            dict(pid=300, ppid=200, cmd="npm run dev"),
+        ])
         self.assertEqual(self._bg(ps), [])
 
     def test_anything_under_terminal_is_exempt(self):
-        ps = (
-            "  100     1  10240 ??        /System/Applications/Utilities/"
-            "Terminal.app/Contents/MacOS/Terminal\n"
-            "  200   100  40960 ??        npm run dev\n"
-        )
+        ps = ps_table([
+            dict(pid=100, rss_kb=10240,
+                 cmd="/System/Applications/Utilities/Terminal.app"
+                     "/Contents/MacOS/Terminal"),
+            dict(pid=200, ppid=100, cmd="npm run dev"),
+        ])
         self.assertEqual(self._bg(ps), [],
                          "a process in a Terminal tab is owned, not orphaned")
 
     def test_a_genuine_orphan_is_still_reported(self):
-        ps = (
-            "  100     1  10240 ??        /Applications/X.app/Contents/MacOS/X\n"
-            "  400     1  40960 ??        npm run dev:web\n"
-        )
+        ps = ps_table([
+            dict(pid=100, rss_kb=10240,
+                 cmd="/Applications/X.app/Contents/MacOS/X"),
+            dict(pid=400, cmd="npm run dev:web"),
+        ])
         found = self._bg(ps)
         self.assertEqual([s.label for s in found], ["npm dev:web"])
 

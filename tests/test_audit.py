@@ -119,9 +119,9 @@ class DryRun(unittest.TestCase):
     def test_dry_run_still_applies_every_safety_check(self):
         """A preview that skips the guards would preview the wrong thing."""
         outcomes: list[dict] = []
-        with mock.patch.object(procs, "current_commands",
-                               return_value={5: "something else"}):
-            procs.kill_pids([5], {5: "npm run dev"}, dry_run=True,
+        with mock.patch.object(procs, "current_starts",
+                               return_value={5: "Sun Jul 26 18:30:00 2026"}):
+            procs.kill_pids([5], {5: "Sun Jul 26 09:00:00 2026"}, dry_run=True,
                             outcomes=outcomes)
         self.assertEqual([o["result"] for o in outcomes], ["skipped-recycled"])
 

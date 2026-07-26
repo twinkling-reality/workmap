@@ -25,6 +25,28 @@ def sess(kind="bg", label="codex", mb=100, pids=None, wid=None) -> Session:
                    pids=[] if pids is None else pids)
 
 
+# One `ps` row, in the format process_snapshot() actually asks for:
+#   pid ppid rss tty lstart command
+# lstart is five whitespace-separated tokens and sits before the command, so
+# building these by hand is exactly the kind of thing that silently rots when
+# the format changes. Go through ps_row/ps_table instead.
+DEFAULT_START = "Sun Jul 26 09:00:00 2026"
+
+
+def ps_row(pid, ppid=1, rss_kb=40960, tty="??", cmd="npm run dev",
+           started=DEFAULT_START) -> str:
+    return f"{pid:>6} {ppid:>6} {rss_kb:>8} {tty:<10} {started} {cmd}\n"
+
+
+def ps_table(rows) -> str:
+    """rows: dicts of ps_row kwargs, or (pid, ppid, rss, tty, cmd) tuples."""
+    out = []
+    for r in rows:
+        out.append(ps_row(**r) if isinstance(r, dict)
+                   else ps_row(*r))
+    return "".join(out)
+
+
 def proj(name, profile="Basic", sessions=None) -> Project:
     return Project(name=name, path=None, profile=profile,
                    sessions=sessions or [])

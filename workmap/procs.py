@@ -50,22 +50,32 @@ def run_partial(cmd: list[str], *, timeout: float = 8.0) -> str:
     return proc.stdout or ""
 
 
+# `lstart` is five whitespace-separated tokens on macOS, always — even for a
+# single-digit day, where ps pads with a second space that split() collapses.
+# That fixed width is what lets it sit in front of the command in one pass.
+_LSTART_FIELDS = 5
+_PS_FORMAT = "pid=,ppid=,rss=,tty=,lstart=,command="
+
+
 def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
     """One `ps` pass for both the process table and the parent→child map.
 
     These used to be two separate full-table scans of the same data.
     """
-    out = run_safe(["ps", "-axo", "pid=,ppid=,rss=,tty=,command="], timeout=6.0)
+    out = run_safe(["ps", "-axo", _PS_FORMAT], timeout=6.0)
     rows: list[dict] = []
     kids: dict[int, list[int]] = defaultdict(list)
+    fields = 5 + _LSTART_FIELDS
     for line in out.splitlines():
         line = line.strip()
         if not line:
             continue
-        parts = line.split(None, 4)
-        if len(parts) < 5:
+        parts = line.split(None, fields - 1)
+        if len(parts) < fields:
             continue
-        pid_s, ppid_s, rss_s, tty, cmd = parts
+        pid_s, ppid_s, rss_s, tty = parts[:4]
+        started = " ".join(parts[4:4 + _LSTART_FIELDS])
+        cmd = parts[4 + _LSTART_FIELDS]
         try:
             pid, ppid, rss = int(pid_s), int(ppid_s), int(rss_s)
         except ValueError:
@@ -75,6 +85,7 @@ def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
             "ppid": ppid,
             "rss_kb": rss,
             "tty": tty if tty != "??" else "",
+            "started": started,
             "cmd": cmd,
         })
         kids[ppid].append(pid)
@@ -252,35 +263,46 @@ def killable_pids(pids: list[int]) -> list[int]:
     return out
 
 
-def current_commands(pids: list[int]) -> dict[int, str]:
-    """What each of these pids is running right now, for pids we can read."""
+def current_starts(pids: list[int]) -> dict[int, str]:
+    """When each of these pids started, for pids we can read.
+
+    `lstart` goes last here so its spaces cannot be confused with a field
+    boundary.
+    """
     out: dict[int, str] = {}
     if not pids:
         return out
     raw = run_partial(
-        ["ps", "-o", "pid=,command=", "-p", ",".join(str(p) for p in pids)],
+        ["ps", "-o", "pid=,lstart=", "-p", ",".join(str(p) for p in pids)],
         timeout=6.0,
     )
     for line in raw.splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) == 2 and parts[0].isdigit():
-            out[int(parts[0])] = parts[1]
+            out[int(parts[0])] = parts[1].strip()
     return out
 
 
 def still_the_same(pids: list[int], expected: dict[int, str]) -> list[int]:
-    """Drop pids that are no longer running the command we recorded.
+    """Drop pids that are not the process we recorded.
 
     A scan can sit on screen for hours before the user acts on it, and macOS
     hands pids back out after ~99k more processes. Without this, `k` signals
     whatever inherited the number — which on a dev machine is something that
     started *since* the scan, i.e. the newest thing the user is working on.
+
+    Identity is the start time, not the command line. A command line is not an
+    identity: a process can rewrite its own argv (plenty of servers do), which
+    would make a live process look recycled and quietly un-killable. A start
+    time cannot be rewritten, and a recycled pid necessarily started later
+    than the scan that recorded it.
+
     Pids we cannot read are kept: unreadable means someone else's, and
     killable_pids/os.kill will decline them anyway.
     """
     if not expected:
         return pids
-    live = current_commands(pids)
+    live = current_starts(pids)
     out = []
     for pid in pids:
         want = expected.get(pid)

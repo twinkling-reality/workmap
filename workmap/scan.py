@@ -158,6 +158,8 @@ def build_projects() -> list[Project]:
             profile=tab.get("profile") or None,
             pids=sorted(session_pids),
             cmds={r["pid"]: r["cmd"] for r in rows if r["pid"] in session_pids},
+            starts={r["pid"]: r["started"] for r in rows
+                    if r["pid"] in session_pids},
         ))
 
     # "Nothing owns this" is only knowable if we could ask what the windows
@@ -231,6 +233,8 @@ def build_projects() -> list[Project]:
             mb=mb,
             pids=sorted(pids),
             cmds={p: by_pid[p]["cmd"] for p in sorted(pids) if p in by_pid},
+            starts={p: by_pid[p]["started"] for p in sorted(pids)
+                    if p in by_pid},
         ))
 
     return _finish(projects)

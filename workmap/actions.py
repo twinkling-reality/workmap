@@ -170,7 +170,7 @@ def kill_sessions(sessions: list[Session], *, reason: str = "kill",
     targets: list[dict] = []
     for s in sessions:
         pids.extend(s.pids)
-        expected.update(s.cmds)
+        expected.update(s.starts)
         for pid in s.pids:
             targets.append({"pid": pid, "cmd": s.cmds.get(pid, ""),
                             "label": s.label, "mb": s.mb})

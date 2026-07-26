@@ -25,10 +25,13 @@ class Session:
     title: str = ""
     profile: str | None = None
     pids: list[int] = field(default_factory=list)
-    # What each pid was running when the scan saw it. A scan can sit on screen
-    # for hours before someone presses `k`, and macOS recycles pids — so this
-    # is checked again at kill time. See procs.kill_pids().
+    # What each pid was running when the scan saw it. For the audit log and
+    # the confirmation prompt: this is description, not identity.
     cmds: dict[int, str] = field(default_factory=dict)
+    # When each pid started. This *is* identity. A scan can sit on screen for
+    # hours before someone presses `k`, and macOS recycles pids, so it is
+    # rechecked at kill time. See procs.still_the_same().
+    starts: dict[int, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
