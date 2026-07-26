@@ -245,7 +245,8 @@ class ContextSensitiveK(unittest.TestCase):
                 return_value={"sessions": 1, "pids": 1, "mb": 10}) as ks, \
              mock.patch.object(d, "refresh_data"):
             d._confirm_pending()
-        ks.assert_called_once_with(armed)
+        ks.assert_called_once()
+        self.assertEqual(ks.call_args.args[0], armed)
 
     def test_cancelling_kills_nothing(self):
         d = self.desk()

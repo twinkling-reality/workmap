@@ -193,11 +193,37 @@ class Desk:
         lines = [box_top(inner, title=f"{AMBER}{BOLD}Confirm{RESET}")]
         for line in wrap_plain(self.message, inner):
             lines.append(box_row(inner, line))
+        for line in self._armed_preview(inner):
+            lines.append(box_row(inner, line))
         lines.append(box_row(inner, ""))
         keys = cmd_cell("y", "yes", CHIP_W + 8) + cmd_cell("n", "cancel", CHIP_W + 8)
         lines.append(box_row(inner, keys))
         lines.append(box_bot(inner))
         return lines
+
+    # How many armed processes to name before summarising the rest.
+    PREVIEW_ROWS = 5
+
+    def _armed_preview(self, inner: int) -> list[str]:
+        """Name the processes `y` will signal.
+
+        A count and a size are not consent. The whole class of bug this tool
+        shipped with was killing the wrong thing while reporting a plausible
+        number, and a number is exactly what the user could not check.
+        """
+        rows: list[tuple[int, str]] = []
+        for s in self._armed_sessions:
+            for pid in s.pids:
+                rows.append((pid, s.cmds.get(pid) or s.label))
+        if not rows:
+            return []
+        out = [""]
+        for pid, cmd in rows[: self.PREVIEW_ROWS]:
+            out.append(f"{DIM}{cell(f'{pid:>7}  {cmd}', inner)}{RESET}")
+        hidden = len(rows) - self.PREVIEW_ROWS
+        if hidden > 0:
+            out.append(f"{DIM}{cell('+' + str(hidden) + ' more', inner)}{RESET}")
+        return out
 
     def _compact_block(self, cols: int) -> list[str]:
         """Short terminals: one command strip so the list keeps the screen."""
@@ -527,7 +553,8 @@ class Desk:
         self.pending = None
         p = self.current()
         if kind == "kill_bg_all":
-            result = actions.kill_sessions(self._armed_sessions)
+            result = actions.kill_sessions(self._armed_sessions,
+                                           reason="tui:leftovers:all")
             self.refresh_data()
             self.message = (
                 f"quit {result['sessions']} leftover(s) across all projects "
@@ -535,7 +562,8 @@ class Desk:
             )
             return
         if kind == "kill_bg" and p:
-            result = actions.kill_sessions(self._armed_sessions)
+            result = actions.kill_sessions(self._armed_sessions,
+                                           reason=f"tui:leftovers:{p.name}")
             self.refresh_data()
             self.message = (
                 f"quit {result['sessions']} leftover(s) on {self.label_of(p)} "

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import subprocess
 
-from . import terminal
+from . import audit, terminal
 from .config import ensure_project_profile, load_config, save_config
 from .layout import _usable_desktop, _grid_shape, tile_windows_in_rect
 from .model import Project, Session, short_tool
@@ -152,28 +152,48 @@ def set_project_profile(name: str, profile: str, apply: bool = True, *,
     return hit
 
 
-def kill_sessions(sessions: list[Session]) -> dict:
+def kill_sessions(sessions: list[Session], *, reason: str = "kill",
+                  dry_run: bool = False) -> dict:
     """Kill exactly these sessions — the ones the caller already showed the user.
 
     This is the honest entry point: the confirmation prompt quotes a count and
     a size from a scan, and this kills that scan's pids. Re-scanning here (as
     the old kill_background did) meant you confirmed one set and killed another.
+
+    Every call is written to the audit log, intent first and outcome after, so
+    a kill that goes wrong can be reconstructed afterwards. It is the only
+    place in the package that signals anything, which is what makes one log
+    call enough.
     """
     pids: list[int] = []
     expected: dict[int, str] = {}
+    targets: list[dict] = []
     for s in sessions:
         pids.extend(s.pids)
         expected.update(s.cmds)
-    signaled = kill_pids(pids, expected)
+        for pid in s.pids:
+            targets.append({"pid": pid, "cmd": s.cmds.get(pid, ""),
+                            "label": s.label, "mb": s.mb})
+
+    event_id = audit.record_intent(reason, targets, dry_run=dry_run)
+    outcomes: list[dict] = []
+    try:
+        signaled = kill_pids(pids, expected, dry_run=dry_run, outcomes=outcomes)
+    finally:
+        audit.record_outcome(event_id, outcomes)
     return {
         "sessions": len(sessions),
         "pids": signaled,
         "mb": sum(s.mb for s in sessions),
+        "dry_run": dry_run,
+        "event_id": event_id,
+        "outcomes": outcomes,
     }
 
 
 def kill_background(
-    project_name: str | None = None, *, projects: list[Project] | None = None
+    project_name: str | None = None, *, projects: list[Project] | None = None,
+    dry_run: bool = False,
 ) -> dict:
     """Kill leftover processes that have no Terminal window.
 
@@ -181,10 +201,12 @@ def kill_background(
     already have instead of paying for (and diverging from) a fresh one.
     """
     found = background_sessions(project_name, projects=projects)
-    return kill_sessions([s for _, s in found])
+    reason = f"leftovers:{project_name}" if project_name else "leftovers:all"
+    return kill_sessions([s for _, s in found], reason=reason, dry_run=dry_run)
 
 
-def stop_project_stack(name: str, *, projects: list[Project] | None = None) -> dict:
+def stop_project_stack(name: str, *, projects: list[Project] | None = None,
+                       dry_run: bool = False) -> dict:
     """Bring a project's servers down, then quit whatever it left behind.
 
     Servers are stopped by shelling out to `devstack`, which is optional — if
@@ -192,6 +214,10 @@ def stop_project_stack(name: str, *, projects: list[Project] | None = None) -> d
     rather than reporting success for something that never happened.
     """
     stopped, reason = False, ""
+    if dry_run:
+        bg = kill_background(name, projects=projects, dry_run=True)
+        return {"project": name, "servers_stopped": False,
+                "reason": "dry run: devstack not called", "background": bg}
     try:
         proc = subprocess.run(
             ["devstack", "down", name],

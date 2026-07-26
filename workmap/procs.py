@@ -290,7 +290,8 @@ def still_the_same(pids: list[int], expected: dict[int, str]) -> list[int]:
     return out
 
 
-def kill_pids(pids: list[int], expected: dict[int, str] | None = None) -> int:
+def kill_pids(pids: list[int], expected: dict[int, str] | None = None, *,
+              dry_run: bool = False, outcomes: list[dict] | None = None) -> int:
     """SIGTERM, wait, then SIGKILL only what is still alive.
 
     The liveness re-check matters: the old code SIGKILLed every pid
@@ -298,15 +299,38 @@ def kill_pids(pids: list[int], expected: dict[int, str] | None = None) -> int:
     and been recycled by the OS could take an unrelated process with it. The
     same hazard applies to the opening SIGTERM, which is what `expected`
     guards — see still_the_same().
+
+    `dry_run` runs every check and reports what it would do without sending a
+    signal. `outcomes`, if given, is filled with one record per pid so the
+    caller can write them to the audit log; the reason a pid was spared is
+    part of the record, since "nothing happened" has several causes worth
+    telling apart.
     """
-    uniq = killable_pids(still_the_same(list(pids), expected or {}))
+    log = outcomes if outcomes is not None else []
+    asked = list(dict.fromkeys(p for p in pids if p))
+    survivors = still_the_same(asked, expected or {})
+    uniq = killable_pids(survivors)
+    for pid in asked:
+        if pid not in survivors:
+            log.append({"pid": pid, "signal": None, "result": "skipped-recycled"})
+        elif pid not in uniq:
+            log.append({"pid": pid, "signal": None, "result": "skipped-protected"})
+
+    if dry_run:
+        for pid in uniq:
+            log.append({"pid": pid, "signal": "SIGTERM", "result": "dry-run"})
+        return len(uniq)
+
     n = 0
     for pid in uniq:
         try:
             os.kill(pid, signal.SIGTERM)
             n += 1
-        except (ProcessLookupError, PermissionError):
-            pass
+            log.append({"pid": pid, "signal": "SIGTERM", "result": "sent"})
+        except ProcessLookupError:
+            log.append({"pid": pid, "signal": "SIGTERM", "result": "already-gone"})
+        except PermissionError:
+            log.append({"pid": pid, "signal": "SIGTERM", "result": "not-permitted"})
     if not uniq:
         return 0
     # Give them a moment to go quietly, then re-check before escalating.
@@ -320,6 +344,9 @@ def kill_pids(pids: list[int], expected: dict[int, str] | None = None) -> int:
             continue
         try:
             os.kill(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+            log.append({"pid": pid, "signal": "SIGKILL", "result": "sent"})
+        except ProcessLookupError:
+            log.append({"pid": pid, "signal": "SIGKILL", "result": "already-gone"})
+        except PermissionError:
+            log.append({"pid": pid, "signal": "SIGKILL", "result": "not-permitted"})
     return n

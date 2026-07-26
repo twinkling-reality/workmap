@@ -72,7 +72,9 @@ class KillTargeting(unittest.TestCase):
              mock.patch.object(actions, "build_projects",
                                side_effect=AssertionError("must not re-scan")):
             result = actions.kill_sessions(given)
-        kp.assert_called_once_with([11, 12, 13], {})
+        kp.assert_called_once()
+        self.assertEqual(kp.call_args.args[0], [11, 12, 13])
+        self.assertEqual(kp.call_args.args[1], {})
         self.assertEqual(result["sessions"], 2)
         self.assertEqual(result["mb"], 70)
 

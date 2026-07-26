@@ -185,7 +185,9 @@ class PidRecycling(unittest.TestCase):
                          cmds={9: "npm run dev"})]
         with mock.patch.object(actions, "kill_pids", return_value=1) as kp:
             actions.kill_sessions(given)
-        kp.assert_called_once_with([9], {9: "npm run dev"})
+        kp.assert_called_once()
+        self.assertEqual(kp.call_args.args[0], [9])
+        self.assertEqual(kp.call_args.args[1], {9: "npm run dev"})
 
 
 class UnreadableTerminalBuildsNoKillList(unittest.TestCase):
