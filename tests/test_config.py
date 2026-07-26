@@ -12,7 +12,7 @@ from unittest import mock
 
 from _helpers import proj
 
-from workmap import actions, config
+from workmap import actions, config, themes
 
 
 class Roots(unittest.TestCase):
@@ -52,6 +52,53 @@ class Roots(unittest.TestCase):
     def test_no_personal_path_is_baked_into_the_source(self):
         src = Path(config.__file__).read_text()
         self.assertNotIn("Technology", src)
+
+
+class ProfileAssignment(unittest.TestCase):
+    """Scanning is a read. It used to rewrite the config file on every
+    refresh, and persist every synthetic bucket name the scanner invented."""
+
+    def test_profile_for_never_writes(self):
+        with mock.patch.object(config, "save_config",
+                               side_effect=AssertionError("a read wrote to disk")):
+            config.profile_for("brand-new", {"profiles": {}})
+
+    def test_an_explicit_choice_always_wins(self):
+        cfg = {"profiles": {"seorak": "Homebrew"}}
+        self.assertEqual(config.profile_for("seorak", cfg), "Homebrew")
+
+    def test_the_derived_colour_is_stable_across_processes(self):
+        """Python's hash() is salted per process; this must not use it."""
+        import subprocess
+        import sys
+        code = ("import sys; sys.path.insert(0, %r);"
+                "from workmap.config import default_profile;"
+                "print(default_profile('seorak'), default_profile('1321'))"
+                % str(Path(config.__file__).resolve().parent.parent))
+        runs = {subprocess.run([sys.executable, "-c", code], text=True,
+                               capture_output=True).stdout.strip()
+                for _ in range(3)}
+        self.assertEqual(len(runs), 1, f"colour moved between runs: {runs}")
+
+    def test_the_derived_colour_does_not_depend_on_what_else_is_open(self):
+        """The old order-based assignment did, which is why it needed a file."""
+        alone = config.profile_for("api", {"profiles": {}})
+        crowded = config.profile_for("api", {"profiles": {
+            "a": "Ocean", "b": "Grass", "c": "Red Sands", "d": "Homebrew"}})
+        self.assertEqual(alone, crowded)
+
+    def test_every_derived_colour_is_a_real_profile(self):
+        for name in ("api", "web", "", "other", "home", "a" * 200, "é"):
+            self.assertIn(config.profile_for(name, {}), themes.PROFILE_ANSI)
+
+    def test_ensure_still_persists_when_the_user_means_it(self):
+        cfg = {"profiles": {}}
+        with mock.patch.object(config, "save_config") as save, \
+             mock.patch.object(config.terminal, "available_profile_names",
+                               return_value=set(themes.PROFILE_ANSI)):
+            got = config.ensure_project_profile("api", cfg)
+        save.assert_called_once()
+        self.assertEqual(cfg["profiles"]["api"], got)
 
 
 class OptionalDevstack(unittest.TestCase):

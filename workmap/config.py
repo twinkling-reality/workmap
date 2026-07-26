@@ -1,6 +1,7 @@
 """Where workmap keeps its settings, and which colour each project gets."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,12 +59,49 @@ def configured_roots() -> list[Path]:
 ROOTS = configured_roots()
 
 
+def default_profile(name: str) -> str:
+    """The colour a project gets when the user has not chosen one.
+
+    Derived from the name rather than handed out in first-seen order, so it is
+    the same on every scan, every machine, and whatever else is open at the
+    time. The order-based version had to be written to disk to be stable,
+    which meant a scan — something that happens on every keypress — rewrote
+    the config file, and every synthetic bucket name the scanner produced
+    ("other", "home", and once an empty string) was saved as if it were a
+    project the user cared about.
+
+    Two projects can land on the same colour. That is a much smaller problem
+    than colours moving around between refreshes.
+    """
+    if not name:
+        return "Basic"
+    # A stable hash: Python's is randomised per process, which would defeat
+    # the entire point.
+    digest = hashlib.sha256(name.encode("utf-8")).digest()
+    return ASSIGN_ORDER[digest[0] % len(ASSIGN_ORDER)]
+
+
+def profile_for(name: str, cfg: dict) -> str:
+    """The colour to draw this project in. Reads only; never writes.
+
+    An explicit choice always wins; everything else is derived. This is what
+    the scanner calls, so scanning cannot touch the disk.
+    """
+    chosen = cfg.get("profiles", {}).get(name)
+    return chosen if chosen else default_profile(name)
+
+
 def ensure_project_profile(name: str, cfg: dict) -> str:
+    """profile_for(), but remember the answer.
+
+    Only for paths where the user has expressed intent about this project —
+    painting it, organizing it, choosing its colour. Writing is the point
+    here, so unlike profile_for() this one is not safe to call from a scan.
+    """
     profiles = cfg.setdefault("profiles", {})
     if name in profiles:
         return profiles[name]
-    used = set(profiles.values())
-    pick = next((p for p in ASSIGN_ORDER if p not in used), "Basic")
+    pick = default_profile(name)
     available = terminal.available_profile_names()
     if pick not in available:
         pick = "Basic" if "Basic" in available else (next(iter(available), "Basic"))

@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import procs, terminal
-from .config import ROOTS, ensure_project_profile, load_config
+from .config import ROOTS, load_config, profile_for
 from .model import (Project, Session, _program_name, classify_cmd, clean_label,
                     is_gui_app, path_in_cmd, project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
@@ -93,7 +93,8 @@ def build_projects() -> list[Project]:
             projects[name] = Project(
                 name=name,
                 path=path,
-                profile=ensure_project_profile(name, cfg),
+                # profile_for, not ensure_: a scan must not write to disk.
+                profile=profile_for(name, cfg),
             )
         elif path and projects[name].path is None:
             projects[name].path = path
