@@ -110,11 +110,35 @@ def project_from_path(path: Path | None) -> tuple[str, Path | None]:
     return resolved.name, resolved
 
 
+def executable_of(cmd: str) -> str:
+    """Best-effort executable path: everything before the first flag.
+
+    Split on " -" rather than whitespace — macOS executable paths are full of
+    spaces ("Codex (Renderer)"), so splitting on space would truncate them.
+    """
+    return cmd.split(" -", 1)[0].strip()
+
+
+def is_gui_app(cmd: str) -> bool:
+    """Does this command's executable live inside a macOS .app bundle?
+
+    A GUI application's helper processes are never terminal leftovers. They
+    have a live parent that respawns them the instant they die, so "quitting"
+    them is useless *and* harmful — it force-quits pieces of a running app.
+
+    Checking only the executable matters: ChatGPT.app's renderer carries
+    `--user-data-dir=.../Application Support/Codex --standard-schemes=...`,
+    whose literal `codex --` fragment matched the agent patterns below and got
+    six of its processes SIGKILLed on a loop.
+    """
+    return ".app/Contents/" in executable_of(cmd)
+
+
 def classify_cmd(cmd: str) -> str | None:
     c = cmd.lower()
     if "workmap" in c:
         return None
-    if "/Applications/Cursor" in cmd or "Cursor Helper" in cmd:
+    if is_gui_app(cmd):  # subsumes the old per-app Cursor exclusion
         return None
     if "devstack" in c:
         return None

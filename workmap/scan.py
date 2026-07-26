@@ -11,7 +11,8 @@ from pathlib import Path
 
 from . import procs, terminal
 from .config import ROOTS, ensure_project_profile, load_config
-from .model import (Project, Session, classify_cmd, clean_label, path_in_cmd,
+from .model import (Project, Session, classify_cmd, clean_label, is_gui_app,
+                    path_in_cmd,
                     project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
                     process_snapshot, rss_tree_mb)
@@ -117,11 +118,28 @@ def build_projects() -> list[Project]:
             pids=sorted(session_pids),
         ))
 
+    # A leftover is a process nothing owns any more. Anything descended from a
+    # running GUI app still has an owner that will respawn it, so it is not a
+    # leftover no matter what its command line looks like.
+    gui_pids = {r["pid"] for r in rows if is_gui_app(r["cmd"])}
+    parent_of = {r["pid"]: r["ppid"] for r in rows}
+
+    def gui_owned(pid: int) -> bool:
+        seen: set[int] = set()
+        while pid and pid > 1 and pid not in seen:
+            if pid in gui_pids:
+                return True
+            seen.add(pid)
+            pid = parent_of.get(pid, 0)
+        return False
+
     for r in rows:
         if r["pid"] in claimed_pids:
             continue
         kind = classify_cmd(r["cmd"])
         if not kind:
+            continue
+        if gui_owned(r["pid"]):
             continue
         path = path_in_cmd(r["cmd"]) or cwd_for_pid(r["pid"])
         if path is None:
