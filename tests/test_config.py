@@ -101,6 +101,25 @@ class ProfileAssignment(unittest.TestCase):
         self.assertEqual(cfg["profiles"]["api"], got)
 
 
+class LeftoverFloor(unittest.TestCase):
+    """The threshold only means something next to how memory is measured."""
+
+    def test_the_floor_sits_below_the_smallest_real_dev_server(self):
+        """It used to sit above most of them, which hid a 1.6 GB leak."""
+        self.assertLess(config.LEFTOVER_FLOOR_MB,
+                        config.SMALLEST_REAL_DEV_SERVER_MB)
+
+    def test_the_old_rss_era_threshold_would_now_be_wrong(self):
+        """8 MB was tuned for ps RSS. Pinned so nobody quietly restores it."""
+        self.assertNotEqual(config.LEFTOVER_FLOOR_MB, 8)
+
+    def test_a_leftover_at_the_floor_is_reported(self):
+        from workmap import scan
+        self.assertGreaterEqual(
+            config.SMALLEST_REAL_DEV_SERVER_MB, scan.LEFTOVER_FLOOR_MB,
+            "scan must use the configured floor, not its own number")
+
+
 class OptionalDevstack(unittest.TestCase):
     """`s` must work for people who don't have the author's other tool."""
 

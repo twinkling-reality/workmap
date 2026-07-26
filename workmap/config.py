@@ -13,6 +13,24 @@ CONFIG_DIR = Path.home() / ".config" / "workmap"
 CONFIG_PATH = CONFIG_DIR / "projects.json"
 SESSION_VISIBLE = 3
 
+# Below this, a leftover tree is not worth a line on screen.
+#
+# The number only means something alongside how memory is measured. It was 8,
+# chosen against `ps` RSS, where it sat *above* most real leftovers: eleven
+# orphaned astro servers holding 1.6 GB reported 1-2 MB of RSS each and were
+# silently filtered out — the tool was blind to exactly the leak it exists to
+# find. Against phys_footprint the smallest genuine dev server on a real
+# machine is about 10 MB (a bare esbuild service), so this is set below that
+# on purpose. It excludes processes that are already effectively gone and
+# nothing else.
+#
+# Erring low is the right direction: a leftover is worth quitting because it
+# holds a port and a file watcher, not only because it holds memory.
+LEFTOVER_FLOOR_MB = 4
+# The smallest real dev-server footprint observed, which the floor must stay
+# under. Tested, so raising the floor past it fails loudly.
+SMALLEST_REAL_DEV_SERVER_MB = 10
+
 # Directories that commonly hold a developer's projects, tried in order when
 # nothing has been configured. Only used to guess; `roots` in the config file
 # is what actually decides.

@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import procs, terminal
-from .config import ROOTS, load_config, profile_for
+from .config import LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for
 from .model import (Project, Session, _program_name, classify_cmd, clean_label,
                     is_gui_app, path_in_cmd, project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
@@ -223,7 +223,7 @@ def build_projects() -> list[Project]:
         if pids & claimed_pids:
             continue
         mb = tree_mb(pids, rows, mem_sample)
-        if mb < 8:
+        if mb < LEFTOVER_FLOOR_MB:
             continue
         claimed_pids |= pids
         proj = ensure(name, proj_path)
