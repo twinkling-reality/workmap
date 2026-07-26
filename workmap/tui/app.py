@@ -444,7 +444,40 @@ class Desk:
         return [f" {chip('q', 3)} quit  {chip('r', 3)} refresh"]
 
     def draw(self) -> None:
+        """Paint one frame. Always paints something.
+
+        Composing the frame touches every formatting path in the package. If
+        one of them raises, a blank screen is the worst possible answer: the
+        user is left with a frozen desk and no way to tell whether the tool is
+        working. Show the error and keep the keys live instead.
+        """
         cols, rows = term_size()
+        try:
+            frame_lines = self._compose(cols, rows)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            frame_lines = self._error_frame(exc, cols)
+
+        out = [HOME, HIDE]
+        for r in range(rows):
+            out.append(f"\033[{r + 1};1H{CLEAR_LINE}")
+            if r < len(frame_lines):
+                out.append(pad_ansi(frame_lines[r], cols).rstrip() + RESET)
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+
+    def _error_frame(self, exc: Exception, cols: int) -> list[str]:
+        """The last-resort screen: plain strings, no layout helpers."""
+        return [
+            f"{AMBER}{BOLD}workmap hit an error drawing this screen{RESET}",
+            "",
+            f"{DIM}{type(exc).__name__}: {exc}{RESET}"[: cols + 20],
+            "",
+            f"{BOLD}r{RESET}{DIM} to rescan   {RESET}{BOLD}q{RESET}{DIM} to quit{RESET}",
+        ]
+
+    def _compose(self, cols: int, rows: int) -> list[str]:
         inner = inner_width(cols)
         narrow = not boxed(cols)
 
@@ -467,15 +500,7 @@ class Desk:
             [pad_ansi(ln, inner) for ln in window] if narrow
             else [box_row(inner, ln) for ln in window]
         )
-        frame_lines = header + rendered + close + footer
-
-        out = [HOME, HIDE]
-        for r in range(rows):
-            out.append(f"\033[{r + 1};1H{CLEAR_LINE}")
-            if r < len(frame_lines):
-                out.append(pad_ansi(frame_lines[r], cols).rstrip() + RESET)
-        sys.stdout.write("".join(out))
-        sys.stdout.flush()
+        return header + rendered + close + footer
 
     # ------------------------------------------------------------------ input
     def run(self) -> None:
@@ -487,23 +512,52 @@ class Desk:
             # Paint immediately so large windows aren't a blank void during scan.
             self.message = "Scanning Terminal…"
             self.draw()
-            self.refresh_data()
+            self._guard(self.refresh_data)
             if self.message == "Scanning Terminal…":
                 self.message = ""
             while True:
-                self.draw()
-                key = self._read_key()
-                if self.mode == "color":
-                    if not self._handle_color(key):
-                        break
-                else:
-                    if not self._handle_list(key):
-                        break
+                self._guard(self.draw)
+                try:
+                    key = self._read_key()
+                except (KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception:
+                    # No way left to read the keyboard, so there is no way for
+                    # the user to quit. Leaving is the only honest response.
+                    break
+                handle = (self._handle_color if self.mode == "color"
+                          else self._handle_list)
+                if not self._guard(handle, key, default=True):
+                    break
+        except KeyboardInterrupt:
+            pass
         finally:
             if self._old is not None:
                 termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old)
             sys.stdout.write(ALT_OFF + SHOW + RESET)
             sys.stdout.flush()
+
+    def _guard(self, fn, *args, default=None):
+        """Run one step of the loop; survive anything it raises.
+
+        Every refresh shells out to ps, lsof, top and AppleScript. A single
+        malformed line or an OS hiccup used to end the session with a
+        traceback, which for a tool you leave open all day is the difference
+        between a blip and losing your place. Errors become a message on the
+        bar; the loop keeps going so `r` and `q` still work.
+
+        SystemExit and KeyboardInterrupt are deliberately not caught: those
+        are someone asking to leave.
+        """
+        try:
+            return fn(*args)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as exc:  # noqa: BLE001 - a TUI must not die here
+            self.pending = None
+            self._armed_sessions = []
+            self.message = f"{type(exc).__name__}: {exc}"[:200] or "error"
+            return default
 
     def _read_key(self) -> str:
         ch = os.read(self._fd, 1)
@@ -762,10 +816,18 @@ class Desk:
 
 def run() -> int:
     """Interactive entry point. Falls back to a printed snapshot without a tty."""
+    from ..cli import print_list
     if not sys.stdin.isatty():
-        from ..cli import print_list
         print("workmap needs an interactive Terminal. Run: workmap")
         print_list()
         return 1
-    Desk().run()
+    try:
+        Desk().run()
+    except (termios.error, OSError) as exc:
+        # isatty() said yes but the terminal will not go raw: a pty that does
+        # not support it, a detached session, some CI shells. The snapshot is
+        # the whole point of the tool, so still print it.
+        print(f"workmap could not take over this terminal ({exc}).")
+        print_list()
+        return 1
     return 0

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""The desk stays up.
+
+Every refresh shells out to ps, lsof, top and AppleScript, and the TUI is
+something you leave open all day. Before this, one bad line from any of them
+ended the session with a traceback.
+"""
+from __future__ import annotations
+
+import io
+import sys
+import unittest
+from unittest import mock
+
+from _helpers import proj, sess
+
+from workmap.tui import app as tui
+from workmap.tui import text as T
+
+
+FAKE_TERMIOS = [0, 0, 0, 0, 0, 0, []]  # shape of termios.tcgetattr
+
+
+def desk():
+    d = tui.Desk.__new__(tui.Desk)
+    d.projects = [proj("seorak", "Basic", [sess("bg", "vite", 90, pids=[7])])]
+    d.mem = {"free_mb": 67, "swap_mb": "100"}
+    d.tracked, d.bg_all = 90, 1
+    d.profiles = ["Basic"]
+    d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+    d.expanded, d.mode = set(), "list"
+    d.message, d.pending, d.blocked = "", None, ""
+    d._armed_sessions = []
+    return d
+
+
+def painted(d, cols=80, rows=24):
+    buf = io.StringIO()
+    with mock.patch.object(tui, "term_size", return_value=(cols, rows)), \
+         mock.patch.object(sys, "stdout", buf):
+        d.draw()
+    return T.strip_ansi(buf.getvalue())
+
+
+class DrawAlwaysPaints(unittest.TestCase):
+    def test_a_render_failure_shows_the_error_instead_of_a_blank_desk(self):
+        d = desk()
+        with mock.patch.object(tui.Desk, "_compose",
+                               side_effect=ValueError("bad width")):
+            out = painted(d)
+        self.assertIn("workmap hit an error", out)
+        self.assertIn("bad width", out)
+        self.assertIn("q", out, "the way out must still be on screen")
+
+    def test_the_error_screen_uses_no_layout_helpers(self):
+        """It is the fallback for layout being broken, so it cannot need it."""
+        d = desk()
+        with mock.patch.object(tui, "inner_width",
+                               side_effect=ZeroDivisionError("nope")), \
+             mock.patch.object(tui.Desk, "_compose",
+                               side_effect=ZeroDivisionError("nope")):
+            out = painted(d)
+        self.assertIn("workmap hit an error", out)
+
+    def test_a_normal_frame_is_unaffected(self):
+        self.assertIn("seorak", painted(desk()))
+
+
+class GuardKeepsTheLoopAlive(unittest.TestCase):
+    def test_a_failing_action_becomes_a_message(self):
+        d = desk()
+        result = d._guard(lambda: (_ for _ in ()).throw(OSError("lsof died")),
+                          default="fallback")
+        self.assertEqual(result, "fallback")
+        self.assertIn("lsof died", d.message)
+
+    def test_a_failing_action_disarms_any_pending_kill(self):
+        """Never leave a confirm armed against a scan that failed to finish."""
+        d = desk()
+        d.pending = "kill_bg_all"
+        d._armed_sessions = [sess("bg", "vite", 90, pids=[7])]
+        d._guard(lambda: (_ for _ in ()).throw(RuntimeError("scan blew up")))
+        self.assertIsNone(d.pending)
+        self.assertEqual(d._armed_sessions, [])
+
+    def test_quitting_is_never_swallowed(self):
+        d = desk()
+        for exc in (KeyboardInterrupt, SystemExit):
+            with self.assertRaises(exc):
+                d._guard(lambda: (_ for _ in ()).throw(exc()))
+
+    def test_a_scan_that_throws_does_not_end_the_session(self):
+        d = desk()
+        with mock.patch.object(d, "refresh_data",
+                               side_effect=OSError("ps unavailable")):
+            still_running = d._guard(d.refresh_data, default=True)
+        self.assertTrue(still_running)
+        self.assertIn("ps unavailable", d.message)
+
+
+class RunLoopExits(unittest.TestCase):
+    def test_unreadable_input_ends_the_session_rather_than_spinning(self):
+        d = desk()
+        d._fd = 0
+        d._old = None
+        with mock.patch.object(tui.termios, "tcgetattr", return_value=FAKE_TERMIOS), \
+             mock.patch.object(tui.termios, "tcsetattr"), \
+             mock.patch.object(tui.tty, "setcbreak"), \
+             mock.patch.object(d, "refresh_data"), \
+             mock.patch.object(d, "draw"), \
+             mock.patch.object(d, "_read_key", side_effect=OSError("fd gone")), \
+             mock.patch.object(sys, "stdout", io.StringIO()):
+            d.run()  # must return, not loop forever
+
+    def test_ctrl_c_leaves_cleanly(self):
+        d = desk()
+        d._fd = 0
+        d._old = None
+        with mock.patch.object(tui.termios, "tcgetattr", return_value=FAKE_TERMIOS), \
+             mock.patch.object(tui.termios, "tcsetattr") as restore, \
+             mock.patch.object(tui.tty, "setcbreak"), \
+             mock.patch.object(d, "refresh_data"), \
+             mock.patch.object(d, "draw"), \
+             mock.patch.object(d, "_read_key", side_effect=KeyboardInterrupt), \
+             mock.patch.object(sys, "stdout", io.StringIO()):
+            d.run()
+        restore.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
