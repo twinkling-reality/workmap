@@ -192,16 +192,24 @@ def build_projects() -> list[Project]:
     if not terminal.terminal_status()["ok"]:
         return _finish(projects)
 
-    # A leftover is a process nothing owns any more. Anything descended from a
-    # running GUI app still has an owner that will respawn it, so it is not a
-    # leftover no matter what its command line looks like.
-    gui_pids = {r["pid"] for r in rows if is_gui_app(r["cmd"])}
+    # A leftover is a process nothing owns any more. Two things count as an
+    # owner, and they are different claims:
+    #
+    #   a running GUI app  — it will respawn whatever you kill, so killing is
+    #                        useless and force-quits part of a live app
+    #   the terminal       — the session is one somebody is sitting in
+    #
+    # The second used to be free: Terminal.app is a .app bundle, so the GUI
+    # rule covered it. That made the protection an accident of this driver
+    # rather than a property of the tool. terminal.owner_pids() states it.
+    owner_roots = {r["pid"] for r in rows if is_gui_app(r["cmd"])}
+    owner_roots |= terminal.owner_pids(rows)
     parent_of = {r["pid"]: r["ppid"] for r in rows}
 
-    def gui_owned(pid: int) -> bool:
+    def owned(pid: int) -> bool:
         seen: set[int] = set()
         while pid and pid > 1 and pid not in seen:
-            if pid in gui_pids:
+            if pid in owner_roots:
                 return True
             seen.add(pid)
             pid = parent_of.get(pid, 0)
@@ -216,7 +224,7 @@ def build_projects() -> list[Project]:
     for r in rows:
         if r["pid"] not in claimed_pids:
             kind = classify_cmd(r["cmd"])
-            if kind and not gui_owned(r["pid"]):
+            if kind and not owned(r["pid"]):
                 candidates[r["pid"]] = kind
 
     def has_candidate_ancestor(pid: int) -> bool:

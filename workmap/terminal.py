@@ -1,18 +1,43 @@
-"""The only module that speaks AppleScript.
+"""The only module that speaks AppleScript. The terminal driver.
 
-Everything macOS-and-Terminal.app-specific is behind this seam: queries about
-windows/tabs/profiles, and the four mutations (title, profile, bounds, close).
-A driver for another terminal emulator would reimplement this file and nothing
-else."""
+Everything macOS-and-Terminal.app-specific is behind this seam. A driver for
+another emulator reimplements this file and nothing else, so what counts as
+"this file" has to be written down:
+
+    list_terminal_tabs()  -> [{window_id, title, tty, profile}]
+    terminal_status()     -> {"ok": bool, "reason": str}
+    owner_pids(rows)      -> pids of the emulator itself
+    list_profiles()       -> [{name, swatch}]
+    available_profile_names() -> {str}
+    unsupported_host()    -> "" or why this driver cannot drive what you are in
+
+    set_window_titles / apply_profile / place_windows / close_windows
+    paint_front_window / set_front_title / focus_window / ensure_title_settings
+
+`owner_pids` is the one that is easy to leave out and expensive to get wrong.
+The leftover sweep decides a process is nobody's by walking its ancestry; the
+emulator is what makes a process somebody's. On this driver that happened to
+work for free, because Terminal.app is a .app bundle and the sweep already
+skips anything descended from one — so every process in every tab was
+protected by accident rather than by intent. A driver whose emulator is not an
+app bundle would have quietly lost that protection and started offering live
+sessions for killing. It is explicit now.
+"""
 from __future__ import annotations
 
 import fcntl
+import os
 import re
 import subprocess
 from pathlib import Path
 
 from .procs import run_safe
 from .themes import ASSIGN_ORDER, PROFILE_SWATCHES
+
+# What this driver drives.
+HOST_APP = "Terminal.app"
+HOST_EXECUTABLE = "Terminal.app/Contents/MacOS/Terminal"
+HOST_TERM_PROGRAM = "Apple_Terminal"   # what Terminal.app sets in the env
 
 
 # Serialize all Terminal AppleScript. Concurrent osascript calls + Shell/Window
@@ -31,6 +56,30 @@ _terminal_status: dict = {"ok": True, "reason": ""}
 
 def terminal_status() -> dict:
     return dict(_terminal_status)
+
+
+def owner_pids(rows: list[dict]) -> set[int]:
+    """The emulator's own processes, from a `ps` snapshot.
+
+    Anything descended from one of these is a live session someone is sitting
+    in, not a leftover. Part of the driver contract — see the module
+    docstring for why this must not be left to inference.
+    """
+    return {r["pid"] for r in rows if HOST_EXECUTABLE in r["cmd"]}
+
+
+def unsupported_host() -> str:
+    """Why this driver cannot drive the terminal you are actually in.
+
+    Running workmap inside iTerm2 or Ghostty is not an error, but it is not
+    what it looks like either: the AppleScript queries answer for Terminal.app
+    windows, so you get a map of a desk that is not the one in front of you.
+    Say so rather than showing an empty or misleading one.
+    """
+    current = os.environ.get("TERM_PROGRAM", "").strip()
+    if not current or current == HOST_TERM_PROGRAM:
+        return ""
+    return f"showing {HOST_APP} windows only: this looks like {current}"
 
 
 def _note_terminal(ok: bool, reason: str = "") -> None:

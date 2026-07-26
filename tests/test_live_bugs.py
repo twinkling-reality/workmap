@@ -8,6 +8,7 @@ already thought of.
 """
 from __future__ import annotations
 
+import os
 import unittest
 from unittest import mock
 
@@ -335,3 +336,65 @@ class TitleLabel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TerminalOwnershipIsDeclared(unittest.TestCase):
+    """The emulator's own processes are what make a session somebody's.
+
+    On the Terminal.app driver this worked for free, because Terminal.app is a
+    .app bundle and the GUI rule already covered it. That made the protection
+    an accident of one driver. terminal.owner_pids() states it, so a driver
+    whose emulator is not an app bundle keeps it.
+    """
+
+    def test_the_driver_recognises_its_own_processes(self):
+        from workmap import terminal
+        rows = [
+            {"pid": 1, "cmd": "/System/Applications/Utilities/Terminal.app"
+                              "/Contents/MacOS/Terminal"},
+            {"pid": 2, "cmd": "npm run dev"},
+        ]
+        self.assertEqual(terminal.owner_pids(rows), {1})
+
+    def test_ownership_holds_even_if_the_gui_rule_stops_covering_it(self):
+        """Simulate an emulator that is not an app bundle."""
+        from workmap import terminal
+        ps = ps_table([
+            dict(pid=100, cmd="/opt/homebrew/bin/some-terminal"),
+            dict(pid=200, ppid=100, cmd="npm run dev"),
+        ])
+        with mock.patch.object(terminal, "owner_pids", return_value={100}):
+            found = scan_with(ps)
+        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
+        self.assertEqual(bg, [], "a session in a live terminal is not a leftover")
+
+    def test_without_that_declaration_the_session_would_be_offered_for_killing(self):
+        """The failure this prevents, made visible."""
+        from workmap import terminal
+        ps = ps_table([
+            dict(pid=100, cmd="/opt/homebrew/bin/some-terminal"),
+            dict(pid=200, ppid=100, cmd="npm run dev"),
+        ])
+        with mock.patch.object(terminal, "owner_pids", return_value=set()):
+            found = scan_with(ps)
+        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
+        self.assertEqual([s.label for s in bg], ["npm dev"])
+
+
+class UnsupportedHost(unittest.TestCase):
+    def test_another_emulator_is_named_rather_than_shown_as_empty(self):
+        from workmap import terminal
+        with mock.patch.dict(os.environ, {"TERM_PROGRAM": "iTerm.app"}):
+            self.assertIn("iTerm.app", terminal.unsupported_host())
+
+    def test_the_supported_host_says_nothing(self):
+        from workmap import terminal
+        with mock.patch.dict(os.environ,
+                             {"TERM_PROGRAM": terminal.HOST_TERM_PROGRAM}):
+            self.assertEqual(terminal.unsupported_host(), "")
+
+    def test_an_unset_variable_is_not_treated_as_a_mismatch(self):
+        from workmap import terminal
+        env = {k: v for k, v in os.environ.items() if k != "TERM_PROGRAM"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(terminal.unsupported_host(), "")

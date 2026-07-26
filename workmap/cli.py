@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import sys
 
-from . import actions, audit, layout, scan
+from . import actions, audit, layout, scan, terminal
 from .config import roots_advice
 from .model import fmt_mb, fmt_mem
 
@@ -33,7 +33,7 @@ def print_list() -> None:
         f"tracked {fmt_mb(snap['tracked_mb'])}"
     )
     print("  " + "─" * 56)
-    advice = roots_advice()
+    advice = terminal.unsupported_host() or roots_advice()
     if advice:
         print(f"  {advice}")
         print()

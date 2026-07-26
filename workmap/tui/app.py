@@ -71,7 +71,7 @@ class Desk:
         # an empty desk and a desk with no roots configured, where nothing can
         # ever be a leftover.
         self.blocked = "" if status["ok"] else status["reason"]
-        self.advice = roots_advice()
+        self.advice = terminal.unsupported_host() or roots_advice()
         if cleared:
             self.cursor = -1
         elif keep is not None:
