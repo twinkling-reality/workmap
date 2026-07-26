@@ -25,3 +25,11 @@ jobs:
         run: python -m unittest discover -s tests -t tests -v
       - name: Check the CLI starts
         run: python -c "from workmap.cli import main; main(['--version'])"
+      - name: Check it installs and runs independently of the checkout
+        run: |
+          ./install.sh
+          # Move the source away: an install that still needs it is not one.
+          cd /
+          mv "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE-moved"
+          "$HOME/.local/bin/workmap" --version
+          mv "$GITHUB_WORKSPACE-moved" "$GITHUB_WORKSPACE"

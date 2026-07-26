@@ -50,7 +50,11 @@ uv tool install git+https://github.com/athledev-labs/workmap
 # or: pipx install git+https://github.com/athledev-labs/workmap
 ```
 
-From a checkout, `uv tool install .` does the same.
+From a checkout, `uv tool install .` does the same. With neither tool
+installed, `./install.sh` puts it in a private virtualenv under
+`~/.local/share/workmap` and links `~/.local/bin/workmap` — no dependencies to
+resolve, and nothing that points back at the checkout, so you can move or
+delete the source afterwards.
 
 Runs on the Python that ships with macOS (3.9) — no interpreter to install
 first. macOS and Terminal.app specifically; the first run asks for Automation
@@ -60,12 +64,19 @@ desk is empty.
 ## Use
 
 ```
-workmap              interactive desk map
-workmap list         one-shot text snapshot
-workmap kill [proj]  quit leftover background processes
-workmap titles       rename every tab to "project · what"
-workmap organize     lay a project out on screen
+workmap                 interactive desk map
+workmap list            one-shot text snapshot
+workmap kill [proj]     quit leftover background processes
+workmap kill -n [proj]  show what `kill` would quit, without signalling
+workmap log [n]         what workmap has signalled, and what happened
+workmap titles          rename every tab to "project · what"
+workmap organize        lay a project out on screen
 ```
+
+Every signal workmap sends is written to `~/.local/state/workmap/kills.jsonl`
+first, then the outcome for each pid — so a kill that surprises you can be
+read back afterwards. `workmap kill -n` runs every safety check and reports
+what it would do without sending anything.
 
 ## Configure
 
