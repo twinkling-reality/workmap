@@ -109,14 +109,14 @@ one-shot command, so you can pipe it or put it in a script.
 
   Getting set up
     workmap setup              say where your projects are, switch on `work`
-    workmap demo               try that first run on a pretend computer first
+    workmap demo               walk through setup on a pretend computer first
     workmap demo --keep        the same, but leave the pretend computer behind
 
   Seeing what you have open
     workmap                    the interactive map
     workmap list               the same thing as text
-    workmap log                every process workmap has signalled, and what
-                               happened to each one
+    workmap log                what workmap has signalled lately, and what
+                               happened to each one. `workmap log 100` for more
 
   Quitting what outlived its window
     workmap kill -n            show what would be signalled, signal nothing
@@ -126,7 +126,7 @@ one-shot command, so you can pipe it or put it in a script.
   Tidying the screen
     workmap {sample:<19}lay that project's windows out
     workmap organize-all       give every project its own region of the screen
-    workmap titles             rename every tab to "project · what"
+    workmap titles             rename every window to "project · what"
     workmap paint {sample:<13}put that project's colour on the front tab
 
   Starting work (the pieces `work` is built from)
@@ -436,9 +436,10 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "titles":
         n = actions.retitle_all()
         if not n:
-            print("No Terminal tabs to rename.")
+            print("No Terminal windows to rename.")
             return 0
-        print(f"Renamed {plural(n, 'tab')} to \"project · what\".")
+        print(f"Renamed {plural(n, 'Terminal window')} to "
+              f"\"project · what\".")
         return 0
 
     if cmd == "kill":

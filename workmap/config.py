@@ -121,8 +121,7 @@ def configured_roots() -> list[Path]:
 ROOTS = configured_roots()
 
 NO_ROOTS_ADVICE = (
-    'no project roots set: add {"roots": ["~/dev"]} to '
-    + str(CONFIG_PATH)
+    "workmap doesn't know where you keep your projects yet. Run: workmap setup"
 )
 
 

@@ -60,7 +60,11 @@ class NoRootsConfigured(unittest.TestCase):
         never find anything and never say why."""
         from workmap import config
         with mock.patch.object(config, "ROOTS", []):
-            self.assertIn("roots", config.roots_advice())
+            advice = config.roots_advice()
+        # It has to name the command that fixes it. The old wording asked the
+        # reader to hand-edit a JSON file and never mentioned `workmap setup`,
+        # which is the thing that exists to answer this.
+        self.assertIn("workmap setup", advice)
         with mock.patch.object(config, "ROOTS", [Path("/x")]):
             self.assertEqual(config.roots_advice(), "")
 

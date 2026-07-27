@@ -104,89 +104,89 @@
 <text x="18.00" y="412.00" fill="#585858" xml:space="preserve">╭</text>
 <text x="26.42" y="412.00" fill="#585858" xml:space="preserve">─</text>
 <text x="43.26" y="412.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">Always</text>
-<text x="102.20" y="412.00" fill="#585858" xml:space="preserve">─────────────────</text>
-<text x="245.34" y="412.00" fill="#585858" xml:space="preserve">─</text>
-<text x="253.76" y="412.00" fill="#585858" xml:space="preserve">╮</text>
-<text x="270.60" y="412.00" fill="#585858" xml:space="preserve">╭</text>
-<text x="279.02" y="412.00" fill="#585858" xml:space="preserve">─</text>
-<text x="295.86" y="412.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">For</text>
-<text x="329.54" y="412.00" fill="#00d700" font-weight="600" xml:space="preserve">acme-api</text>
-<text x="405.32" y="412.00" fill="#585858" xml:space="preserve">──────────────────</text>
+<text x="102.20" y="412.00" fill="#585858" xml:space="preserve">──────────────────</text>
+<text x="253.76" y="412.00" fill="#585858" xml:space="preserve">─</text>
+<text x="262.18" y="412.00" fill="#585858" xml:space="preserve">╮</text>
+<text x="279.02" y="412.00" fill="#585858" xml:space="preserve">╭</text>
+<text x="287.44" y="412.00" fill="#585858" xml:space="preserve">─</text>
+<text x="304.28" y="412.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">For</text>
+<text x="337.96" y="412.00" fill="#00d700" font-weight="600" xml:space="preserve">acme-api</text>
+<text x="413.74" y="412.00" fill="#585858" xml:space="preserve">─────────────────</text>
 <text x="556.88" y="412.00" fill="#585858" xml:space="preserve">─</text>
 <text x="565.30" y="412.00" fill="#585858" xml:space="preserve">╮</text>
 <rect x="21.87" y="420.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="34.84" y="420.50" width="25.26" height="19.00" fill="#444444"/>
 <text x="34.84" y="431.00" fill="#ffffff" font-weight="600" xml:space="preserve"> t </text>
-<text x="60.10" y="431.00" fill="#c8ccd4" xml:space="preserve">  rename all tabs      </text>
-<rect x="257.63" y="420.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="420.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="420.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="431.00" fill="#ffffff" font-weight="600" xml:space="preserve"> f </text>
-<text x="312.70" y="431.00" fill="#c8ccd4" xml:space="preserve">  bring to front              </text>
+<text x="60.10" y="431.00" fill="#c8ccd4" xml:space="preserve">  rename all windows    </text>
+<rect x="266.05" y="420.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="420.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="420.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="431.00" fill="#ffffff" font-weight="600" xml:space="preserve"> f </text>
+<text x="321.12" y="431.00" fill="#c8ccd4" xml:space="preserve">  bring to front             </text>
 <rect x="569.17" y="420.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="21.87" y="439.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="34.84" y="439.50" width="25.26" height="19.00" fill="#444444"/>
 <text x="34.84" y="450.00" fill="#ffffff" font-weight="600" xml:space="preserve"> O </text>
-<text x="60.10" y="450.00" fill="#c8ccd4" xml:space="preserve">  organize all         </text>
-<rect x="257.63" y="439.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="439.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="439.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="450.00" fill="#ffffff" font-weight="600" xml:space="preserve"> o </text>
-<text x="312.70" y="450.00" fill="#c8ccd4" xml:space="preserve">  organize windows            </text>
+<text x="60.10" y="450.00" fill="#c8ccd4" xml:space="preserve">  organize all          </text>
+<rect x="266.05" y="439.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="439.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="439.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="450.00" fill="#ffffff" font-weight="600" xml:space="preserve"> o </text>
+<text x="321.12" y="450.00" fill="#c8ccd4" xml:space="preserve">  organize windows           </text>
 <rect x="569.17" y="439.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="21.87" y="458.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="34.84" y="458.50" width="25.26" height="19.00" fill="#444444"/>
 <text x="34.84" y="469.00" fill="#ffffff" font-weight="600" xml:space="preserve"> r </text>
-<text x="60.10" y="469.00" fill="#c8ccd4" xml:space="preserve">  refresh              </text>
-<rect x="257.63" y="458.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="458.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="458.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="469.00" fill="#ffffff" font-weight="600" xml:space="preserve"> c </text>
-<text x="312.70" y="469.00" fill="#c8ccd4" xml:space="preserve">  change theme                </text>
+<text x="60.10" y="469.00" fill="#c8ccd4" xml:space="preserve">  refresh               </text>
+<rect x="266.05" y="458.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="458.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="458.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="469.00" fill="#ffffff" font-weight="600" xml:space="preserve"> c </text>
+<text x="321.12" y="469.00" fill="#c8ccd4" xml:space="preserve">  change theme               </text>
 <rect x="569.17" y="458.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="21.87" y="477.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="34.84" y="477.50" width="42.10" height="19.00" fill="#444444"/>
 <text x="34.84" y="488.00" fill="#ffffff" font-weight="600" xml:space="preserve"> Esc </text>
-<text x="76.94" y="488.00" fill="#c8ccd4" xml:space="preserve">clear selection      </text>
-<rect x="257.63" y="477.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="477.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="477.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="488.00" fill="#ffffff" font-weight="600" xml:space="preserve"> x </text>
-<text x="312.70" y="488.00" fill="#c8ccd4" xml:space="preserve">  expand sessions             </text>
+<text x="76.94" y="488.00" fill="#c8ccd4" xml:space="preserve">clear selection       </text>
+<rect x="266.05" y="477.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="477.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="477.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="488.00" fill="#ffffff" font-weight="600" xml:space="preserve"> x </text>
+<text x="321.12" y="488.00" fill="#c8ccd4" xml:space="preserve">  expand sessions            </text>
 <rect x="569.17" y="477.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="21.87" y="496.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="34.84" y="496.50" width="25.26" height="19.00" fill="#444444"/>
 <text x="34.84" y="507.00" fill="#ffffff" font-weight="600" xml:space="preserve"> q </text>
-<text x="60.10" y="507.00" fill="#c8ccd4" xml:space="preserve">  quit workmap         </text>
-<rect x="257.63" y="496.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="496.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="496.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="507.00" fill="#ffffff" font-weight="600" xml:space="preserve"> k </text>
-<text x="312.70" y="507.00" fill="#c8ccd4" xml:space="preserve">  quit orphans </text>
-<text x="439.00" y="507.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">·2</text>
+<text x="60.10" y="507.00" fill="#c8ccd4" xml:space="preserve">  quit workmap          </text>
+<rect x="266.05" y="496.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="496.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="496.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="507.00" fill="#ffffff" font-weight="600" xml:space="preserve"> k </text>
+<text x="321.12" y="507.00" fill="#c8ccd4" xml:space="preserve">  quit orphans </text>
+<text x="447.42" y="507.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">·2</text>
 <rect x="569.17" y="496.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="21.87" y="515.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="257.63" y="515.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="515.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="515.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="526.00" fill="#ffffff" font-weight="600" xml:space="preserve"> s </text>
-<text x="312.70" y="526.00" fill="#c8ccd4" xml:space="preserve">  stop servers + orphans      </text>
+<rect x="266.05" y="515.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="515.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="515.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="526.00" fill="#ffffff" font-weight="600" xml:space="preserve"> s </text>
+<text x="321.12" y="526.00" fill="#c8ccd4" xml:space="preserve">  stop servers + orphans     </text>
 <rect x="569.17" y="515.50" width="1.00" height="19.00" fill="#585858"/>
 <rect x="21.87" y="534.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="257.63" y="534.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="274.47" y="534.50" width="1.00" height="19.00" fill="#585858"/>
-<rect x="287.44" y="534.50" width="25.26" height="19.00" fill="#444444"/>
-<text x="287.44" y="545.00" fill="#ffffff" font-weight="600" xml:space="preserve"> w </text>
-<text x="312.70" y="545.00" fill="#c8ccd4" xml:space="preserve">  close windows               </text>
+<rect x="266.05" y="534.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="282.89" y="534.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="295.86" y="534.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="295.86" y="545.00" fill="#ffffff" font-weight="600" xml:space="preserve"> w </text>
+<text x="321.12" y="545.00" fill="#c8ccd4" xml:space="preserve">  close windows              </text>
 <rect x="569.17" y="534.50" width="1.00" height="19.00" fill="#585858"/>
 <text x="18.00" y="564.00" fill="#585858" xml:space="preserve">╰</text>
 <text x="26.42" y="564.00" fill="#585858" xml:space="preserve">─</text>
-<text x="34.84" y="564.00" fill="#585858" xml:space="preserve">─────────────────────────</text>
-<text x="245.34" y="564.00" fill="#585858" xml:space="preserve">─</text>
-<text x="253.76" y="564.00" fill="#585858" xml:space="preserve">╯</text>
-<text x="270.60" y="564.00" fill="#585858" xml:space="preserve">╰</text>
-<text x="279.02" y="564.00" fill="#585858" xml:space="preserve">─</text>
-<text x="287.44" y="564.00" fill="#585858" xml:space="preserve">────────────────────────────────</text>
+<text x="34.84" y="564.00" fill="#585858" xml:space="preserve">──────────────────────────</text>
+<text x="253.76" y="564.00" fill="#585858" xml:space="preserve">─</text>
+<text x="262.18" y="564.00" fill="#585858" xml:space="preserve">╯</text>
+<text x="279.02" y="564.00" fill="#585858" xml:space="preserve">╰</text>
+<text x="287.44" y="564.00" fill="#585858" xml:space="preserve">─</text>
+<text x="295.86" y="564.00" fill="#585858" xml:space="preserve">───────────────────────────────</text>
 <text x="556.88" y="564.00" fill="#585858" xml:space="preserve">─</text>
 <text x="565.30" y="564.00" fill="#585858" xml:space="preserve">╯</text>
 </svg>

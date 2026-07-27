@@ -107,7 +107,7 @@ class Desk:
     # --------------------------------------------------------------- commands
     def always_items(self) -> list[tuple[str, str, str]]:
         items = [
-            ("t", "rename all tabs", "rename tabs"),
+            ("t", "rename all windows", "rename windows"),
             ("O", "organize all", "organize all"),
             ("r", "refresh", "refresh"),
             ("q", "quit workmap", "quit"),
@@ -805,7 +805,8 @@ class Desk:
         if key == "t":
             n = actions.retitle_all(projects=self.projects)
             self.refresh_data()
-            self.message = f"Renamed {plural(n, 'tab')} to project + what"
+            self.message = (f"Renamed {plural(n, 'Terminal window')} to "
+                            f"project + what.")
             return True
 
         if key in ("k", "K"):

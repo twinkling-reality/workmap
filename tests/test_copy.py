@@ -220,7 +220,7 @@ class CommandsReportInWords(unittest.TestCase):
 
     def test_renaming_nothing_says_nothing_was_renamed(self):
         said = self.say(["titles"], retitle_all=mock.Mock(return_value=0))
-        self.assertIn("No Terminal tabs", said)
+        self.assertIn("No Terminal windows", said)
         self.assertNotIn("Renamed 0", said)
 
 
