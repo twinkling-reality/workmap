@@ -13,9 +13,15 @@ from . import demo as demo_mod
 from . import setup as setup_mod
 from .config import roots_advice
 from .model import clean_label, fmt_mb, fmt_mem, plural
-from .tui.text import cell
+from .tui.text import cell, disp_width
 
 UNNAMED = "unsorted"
+
+# One measure for `workmap list`: a project's name and a session's label are
+# indented differently but both end where the RAM column begins, so the sizes
+# line up under the heading whichever row they are on.
+PROJECT_W = 46
+SESSION_W = PROJECT_W - 2   # sessions are indented two further
 
 # Every word `main` answers to. Used to tell a mistyped command apart from a
 # project name, which is what a bare word otherwise means.
@@ -230,16 +236,23 @@ def print_list() -> None:
         print()
         return
 
-    print(f"  {cell('PROJECT', 46)}{'RAM':>6}  THEME")
+    print(f"  {cell('PROJECT', PROJECT_W)}{'RAM':>6}  THEME")
     orphans = 0
     orphan_total = 0
     for p in projects:
-        print(f"  {cell(p['name'] or UNNAMED, 46)}{fmt_mb(p['mb']):>6}"
+        print(f"  {cell(p['name'] or UNNAMED, PROJECT_W)}{fmt_mb(p['mb']):>6}"
               f"  {p['profile']}")
         for s in p["sessions"]:
-            tag = "orphaned" if s["kind"] == "bg" else ""
-            print(f"    {cell(clean_label(s['label']), 44)}"
-                  f"{tag:>9}{fmt_mb(s['mb']):>6}".rstrip())
+            # The tag rides with the label rather than in a column of its own.
+            # A separate nine-wide field pushed every session's RAM nine
+            # places right of the project's, and of the RAM heading above
+            # both, so the one column the eye follows down the page did not
+            # line up with itself. Truncate the label, never the tag that
+            # qualifies it, which is what the desk does too.
+            tag = " · orphaned" if s["kind"] == "bg" else ""
+            keep = max(1, SESSION_W - disp_width(tag))
+            print(f"    {cell(clean_label(s['label']), keep)}{tag}"
+                  f"{fmt_mb(s['mb']):>6}".rstrip())
         if p["hidden_count"]:
             print(f"    +{p['hidden_count']} more")
         for s in p["sessions"] + p["hidden_sessions"]:

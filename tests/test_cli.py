@@ -363,5 +363,55 @@ class NotAMac(unittest.TestCase):
             self.assertEqual(cli.unsupported_platform(), "")
 
 
+class TheTextViewLinesUpItsColumns(unittest.TestCase):
+    """`workmap list` put each session's RAM nine places right of its
+    project's, and of the RAM heading above both, because the "orphaned" tag
+    had a column of its own. The one column the eye follows down the page did
+    not line up with itself."""
+
+    SNAP = {
+        "mem": {"free_mb": 100, "swap_mb": "1000"},
+        "tracked_mb": 900, "profiles": [],
+        "terminal": {"ok": True, "reason": "", "fix": ""},
+        "projects": [{
+            "name": "seorak", "mb": 900, "profile": "Homebrew",
+            "hidden_count": 0, "hidden_sessions": [],
+            "sessions": [
+                {"kind": "window", "label": "Redesign the bottom bar", "mb": 700},
+                {"kind": "bg", "label": "npm dev:worker", "mb": 200},
+                {"kind": "bg", "label": "an orphan label long enough that it "
+                                        "has to be cut short", "mb": 1},
+            ]}]}
+
+    def printed(self):
+        out = io.StringIO()
+        with mock.patch.object(cli.scan, "snapshot", return_value=self.SNAP), \
+             mock.patch.object(cli.terminal, "unsupported_host", return_value=""), \
+             mock.patch.object(cli, "roots_advice", return_value=""), \
+             redirect_stdout(out):
+            cli.print_list()
+        return out.getvalue().splitlines()
+
+    def test_every_size_ends_in_the_same_column(self):
+        rows = [l for l in self.printed()
+                if l.rstrip().endswith(("M", "G")) and "swap" not in l]
+        ends = {len(l.rstrip()) for l in rows}
+        self.assertEqual(len(ends), 1, f"the RAM column drifted: {sorted(ends)}")
+
+    def test_the_heading_sits_over_it(self):
+        lines = self.printed()
+        head = next(l for l in lines if "RAM" in l and "PROJECT" in l)
+        row = next(l for l in lines if l.strip().startswith("npm dev:worker"))
+        self.assertEqual(head.index("RAM") + 3, len(row.rstrip()))
+
+    def test_the_tag_is_never_the_part_that_gets_cut(self):
+        long_row = next(l for l in self.printed() if "…" in l)
+        self.assertIn("· orphaned", long_row)
+
+    def test_a_window_row_carries_no_tag(self):
+        row = next(l for l in self.printed() if "Redesign" in l)
+        self.assertNotIn("orphaned", row)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
