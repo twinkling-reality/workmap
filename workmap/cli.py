@@ -323,11 +323,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "paint" and len(args) >= 2:
-        print(f"{args[1]} → {actions.paint_project(args[1])}")
+        colour = actions.paint_project(args[1])
+        print(f"Front tab is now {colour}, {args[1]}'s colour.")
         return 0
 
     if cmd == "titles":
-        print(f"renamed {actions.retitle_all()} terminal tabs → project · what")
+        n = actions.retitle_all()
+        if not n:
+            print("No Terminal tabs to rename.")
+            return 0
+        print(f"Renamed {plural(n, 'tab')} to \"project · what\".")
         return 0
 
     if cmd == "kill":
@@ -434,11 +439,27 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd in ("organize", "org") and len(args) >= 2:
-        print(actions.organize_project(args[1]))
+        # These used to print the result dict. A caller wants to know what
+        # moved, not what shape the return value is.
+        result = actions.organize_project(args[1])
+        if not result.get("ok"):
+            print(f"Nothing to lay out for {args[1]}: "
+                  f"{result.get('reason', 'no Terminal windows')}.",
+                  file=sys.stderr)
+            return 1
+        print(f"Laid {plural(result['windows'], 'window')} out on screen "
+              f"for {args[1]}.")
         return 0
 
     if cmd in ("organize-all", "org-all"):
-        print(actions.organize_all())
+        result = actions.organize_all()
+        if not result.get("ok"):
+            print(f"Nothing to lay out: "
+                  f"{result.get('reason', 'no Terminal windows')}.",
+                  file=sys.stderr)
+            return 1
+        print(f"Laid out {plural(result['projects'], 'project')}, each in "
+              f"its own region of the screen ({result['grid']} grid).")
         return 0
 
     if cmd == "title" and len(args) >= 2:
@@ -447,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
         # Cheap path for shell wrappers: title the front tab only, no
         # profile rewrite and no desk scan.
         terminal.set_front_title(f"{args[1]} · {what}")
-        print(f"{args[1]} · {what}")
+        print(f"Front tab is now \"{args[1]} · {what}\".")
         return 0
 
     # A bare word means a project: lay that project's windows out on screen.

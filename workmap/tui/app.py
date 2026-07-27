@@ -752,8 +752,8 @@ class Desk:
                 self.message = result.get("reason", "Could not lay that out")
             else:
                 self.message = (
-                    f"Gave {plural(result.get('projects', 0), 'project')} "
-                    f"its own region of the screen"
+                    f"Laid out {plural(result.get('projects', 0), 'project')}, "
+                    f"each in its own region of the screen"
                 )
             return True
 

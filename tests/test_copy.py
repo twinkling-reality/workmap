@@ -118,6 +118,56 @@ class EveryMessage(unittest.TestCase):
         self.assertIn("42141", preview)
 
 
+class CommandsReportInWords(unittest.TestCase):
+    """`organize` and `organize-all` printed their return value.
+
+    A raw dict on stdout tells the reader what shape the function returns,
+    which is not a thing anyone typing a command wanted to know.
+    """
+
+    def say(self, argv, **patched) -> str:
+        out, err = io.StringIO(), io.StringIO()
+        from contextlib import redirect_stderr
+        with mock.patch.multiple(cli.actions, **patched), \
+             redirect_stdout(out), redirect_stderr(err):
+            cli.main(list(argv))
+        return out.getvalue() + err.getvalue()
+
+    def test_organize_says_what_moved(self):
+        said = self.say(["organize", "acme"],
+                        organize_project=mock.Mock(
+                            return_value={"ok": True, "windows": 3}))
+        self.assertNotIn("{", said)
+        self.assertIn("3 windows", said)
+        self.assertIn("acme", said)
+
+    def test_organize_all_says_what_moved(self):
+        said = self.say(["organize-all"],
+                        organize_all=mock.Mock(
+                            return_value={"ok": True, "projects": 5,
+                                          "grid": "2x3"}))
+        self.assertNotIn("{", said)
+        self.assertIn("5 projects", said)
+
+    def test_nothing_to_organize_is_not_reported_as_success(self):
+        for argv, patch in ((["organize", "acme"],
+                             {"organize_project": mock.Mock(
+                                 return_value={"ok": False,
+                                               "reason": "no Terminal windows"})}),
+                            (["organize-all"],
+                             {"organize_all": mock.Mock(
+                                 return_value={"ok": False,
+                                               "reason": "no Terminal windows"})})):
+            with self.subTest(argv=argv):
+                said = self.say(argv, **patch)
+                self.assertIn("Nothing to lay out", said)
+
+    def test_renaming_nothing_says_nothing_was_renamed(self):
+        said = self.say(["titles"], retitle_all=mock.Mock(return_value=0))
+        self.assertIn("No Terminal tabs", said)
+        self.assertNotIn("Renamed 0", said)
+
+
 class Pluralisation(unittest.TestCase):
     def test_one_is_singular(self):
         self.assertEqual(model.plural(1, "leftover"), "1 leftover")

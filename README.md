@@ -245,7 +245,7 @@ on the way to a timeout.
 python3 -m unittest discover -s tests -t tests
 ```
 
-306 tests, about six seconds, no Terminal and no real processes: every OS call
+318 tests, about six seconds, no Terminal and no real processes: every OS call
 is stubbed. They cover the kill path (who gets signalled, and who is spared),
 the AppleScript the driver builds by hand (a name has to stay data and never
 become code), the display-width model (CJK and emoji in tab titles skew any
@@ -262,13 +262,16 @@ WORKMAP_LIVE_APPLESCRIPT=1 python3 -m unittest discover -s tests -t tests
 
 ## Known limits
 
-- `is_gui_app()` exempts anything under a `.app` bundle from the leftover
-  sweep. Homebrew's Python lives in `Python.framework/.../Python.app`, so a
-  Python dev server launched that way is never offered for quitting. Too
-  broad, but it fails safe.
 - `node .../bin/daemon.mjs` style processes are not classified. Naming them
   from their path is what once had workmap SIGKILLing ChatGPT.app's renderer
-  processes in a loop, so it is left alone.
+  processes in a loop, so it is left alone. The cost is a missed leftover; the
+  alternative cost was force-quitting a running app.
+- A process whose executable sits inside a `.app` bundle is taken to be part
+  of a running application and never swept, unless it is an interpreter (every
+  macOS Python is inside a `Python.app`). Helpers a real application launched
+  are protected by their ancestry rather than by that rule, which is what
+  makes the exception safe, but the rule itself is still a guess about what a
+  path means.
 - One terminal driver exists (Terminal.app via AppleScript). The contract a
   second one would have to meet is written at the top of `terminal.py`, but
   none has been written.
