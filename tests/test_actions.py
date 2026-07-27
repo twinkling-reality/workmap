@@ -126,7 +126,14 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
                 sess("window", "vite", 100, wid=12),
                 sess("bg", "npm dev", 90, pids=[901]),
             ]),
-            proj("api", "Ocean", [sess("window", "shell", 50, wid=21)]),
+            # A second project with an orphan of its own. Without one, every
+            # "act on this project" test passed just as well against code
+            # that acted on the whole desk, because there was nothing else on
+            # the desk to act on.
+            proj("api", "Ocean", [
+                sess("window", "shell", 50, wid=21),
+                sess("bg", "npm api", 80, pids=[902, 903]),
+            ]),
         ]
         self.driver = mock.MagicMock()
         self.driver.close_windows.return_value = 1
@@ -213,6 +220,85 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         with mock.patch.object(actions, "kill_pids", return_value=1) as killed:
             actions.kill_background("seorak", projects=self.desk)
         self.assertEqual(killed.call_args.args[0], [901])
+
+    def test_killing_one_project_signals_no_other_projects_processes(self):
+        """`workmap kill seorak` must not touch what `api` is running. The
+        desk used to hold one project with orphans, so code that ignored the
+        name entirely produced the same pid list and every test agreed."""
+        with mock.patch.object(actions, "kill_pids", return_value=1) as killed:
+            actions.kill_background("seorak", projects=self.desk)
+        sent = killed.call_args.args[0]
+        self.assertEqual(sent, [901])
+        for stranger in (902, 903):
+            self.assertNotIn(stranger, sent, "signalled another project")
+
+    def test_killing_with_no_project_named_reaches_every_project(self):
+        """The other half of the same rule: scoping to a project must not be
+        a no-op that happens to look right."""
+        with mock.patch.object(actions, "kill_pids", return_value=3) as killed:
+            actions.kill_background(None, projects=self.desk)
+        self.assertEqual(sorted(killed.call_args.args[0]), [901, 902, 903])
+
+    def test_the_record_says_which_project_the_kill_was_for(self):
+        """The audit log is read after something goes wrong, when the only
+        question is what this kill was supposed to cover."""
+        with mock.patch.object(actions, "kill_pids", return_value=1), \
+             mock.patch.object(actions.audit, "record_intent",
+                               return_value="e1") as intent:
+            actions.kill_background("seorak", projects=self.desk)
+        self.assertEqual(intent.call_args.args[0], "orphans:seorak")
+        with mock.patch.object(actions, "kill_pids", return_value=3), \
+             mock.patch.object(actions.audit, "record_intent",
+                               return_value="e2") as intent:
+            actions.kill_background(None, projects=self.desk)
+        self.assertEqual(intent.call_args.args[0], "orphans:all")
+
+    def test_the_record_names_every_process_not_just_the_first(self):
+        """One line per pid, because the record exists to say what was
+        signalled and a session can hold a whole tree."""
+        with mock.patch.object(actions, "kill_pids", return_value=2), \
+             mock.patch.object(actions.audit, "record_intent",
+                               return_value="e") as intent:
+            actions.kill_background("api", projects=self.desk)
+        targets = intent.call_args.args[1]
+        self.assertEqual(sorted(t["pid"] for t in targets), [902, 903])
+
+    def test_a_dry_run_is_recorded_as_one_and_a_real_kill_is_not(self):
+        """Inverting this makes the log say the opposite of what happened,
+        which is worse than having no log."""
+        for dry in (True, False):
+            with self.subTest(dry_run=dry):
+                with mock.patch.object(actions, "kill_pids", return_value=1), \
+                     mock.patch.object(actions.audit, "record_intent",
+                                       return_value="e") as intent:
+                    result = actions.kill_background("seorak",
+                                                     projects=self.desk,
+                                                     dry_run=dry)
+                self.assertIs(intent.call_args.kwargs["dry_run"], dry)
+                self.assertIs(result["dry_run"], dry)
+
+    def test_the_count_of_processes_is_not_the_count_of_sessions(self):
+        """`api` is one session holding two processes, so a prompt that reads
+        the wrong one is off by exactly the amount that matters."""
+        with mock.patch.object(actions, "kill_pids", return_value=2):
+            result = actions.kill_background("api", projects=self.desk)
+        self.assertEqual(result["sessions"], 1)
+        self.assertEqual(result["pids"], 2)
+
+    def test_stopping_one_stack_leaves_the_other_projects_running(self):
+        with mock.patch.object(actions.subprocess, "run",
+                               side_effect=FileNotFoundError), \
+             mock.patch.object(actions, "kill_pids", return_value=1) as killed:
+            result = actions.stop_project_stack("seorak", projects=self.desk)
+        self.assertEqual(killed.call_args.args[0], [901])
+        self.assertEqual(result["background"]["sessions"], 1)
+
+    def test_a_stack_is_stopped_for_the_project_it_was_asked_about(self):
+        with mock.patch.object(actions.subprocess, "run") as ran, \
+             mock.patch.object(actions, "kill_pids", return_value=1):
+            ran.return_value.returncode = 0
+            actions.stop_project_stack("api", projects=self.desk)
+        self.assertEqual(ran.call_args.args[0], ["devstack", "down", "api"])
 
     def test_stopping_a_stack_still_quits_the_orphans_without_devstack(self):
         with mock.patch.object(actions.subprocess, "run",
