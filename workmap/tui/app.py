@@ -226,7 +226,10 @@ class Desk:
             out.append(f"{DIM}{cell(f'{pid:>7}  {cmd}', inner)}{RESET}")
         hidden = len(rows) - self.PREVIEW_ROWS
         if hidden > 0:
-            out.append(f"{DIM}{cell('+' + str(hidden) + ' more', inner)}{RESET}")
+            # Say what the number counts, and where the whole list is. The
+            # footer cannot scroll, so this is the honest way to finish it.
+            more = f"+{hidden} more; `workmap kill -n` names them all"
+            out.append(f"{DIM}{cell(more, inner)}{RESET}")
         return out
 
     def _compact_block(self, cols: int) -> list[str]:
@@ -471,6 +474,14 @@ class Desk:
         """Full panels only when a real list still fits above them."""
         full = self._footer(cols)
         compact = self._compact_block(cols) if self.mode != "color" else []
+        # A confirmation is modal: _handle_list ignores every other key while
+        # one is up, so there is no list behind it worth keeping. Budgeting it
+        # like ordinary footer chrome meant that at Terminal's own default
+        # 80x24, arming "quit all 24 orphans" dropped the panel naming them and
+        # asked for a SIGKILL against a count and a size. That is precisely
+        # what _armed_preview exists to prevent.
+        if self.pending and chrome + len(full) + 1 <= rows:
+            return full
         min_body = min(10, max(3, body_n))
         if chrome + len(full) + min_body <= rows:
             return full
@@ -627,12 +638,35 @@ class Desk:
             self.cursor = (self.cursor + delta) % n
         self.pending = None
 
+    def _drop_what_was_typed_before_the_question(self) -> None:
+        """Throw away input that arrived before this prompt was on screen.
+
+        _read_key takes one byte at a time out of whatever the tty already
+        holds, so two adjacent bytes of a paste were a whole authorisation:
+        `s`, `w` or `k` arms, and the Return that ends any pasted command line
+        answers yes. Nobody read the prompt, because it had not been drawn
+        yet. Pasting `git status` and a newline into the desk was enough.
+
+        An answer has to be typed after the question, so anything already
+        queued when it goes up is not an answer to it.
+        """
+        fd = getattr(self, "_fd", None)
+        if fd is None:
+            return
+        try:
+            while select.select([fd], [], [], 0)[0]:
+                if not os.read(fd, 4096):
+                    break
+        except (OSError, ValueError):
+            pass
+
     def _arm(self, kind: str, message: str,
              sessions: list[Session] | None = None) -> None:
         # Pin the sessions now: `y` must kill what the prompt just quoted.
         self.pending = kind
         self.message = message
         self._armed_sessions = list(sessions or [])
+        self._drop_what_was_typed_before_the_question()
 
     def _cancel_pending(self) -> None:
         self.pending = None

@@ -272,6 +272,51 @@ class ContextSensitiveK(unittest.TestCase):
             d._handle_list("n")
         self.assertIsNone(d.pending)
 
+    def test_the_key_that_fires_the_kill_is_the_one_that_is_tested(self):
+        """Every other test called _confirm_pending() directly, so the routing
+        between the keystroke and the kill was executed by nothing. It is the
+        only keystroke in the tool that sends a signal."""
+        for key in ("y", "Y", "\r", "\n"):
+            with self.subTest(key=key):
+                d = self.desk()
+                d._handle_list("k")
+                armed = list(d._armed_sessions)
+                with mock.patch.object(
+                        actions, "kill_sessions",
+                        return_value={"sessions": 1, "pids": 1, "mb": 10}) as ks, \
+                     mock.patch.object(d, "refresh_data"):
+                    d._handle_list(key)
+                ks.assert_called_once()
+                self.assertEqual(ks.call_args.args[0], armed)
+
+    def test_no_other_key_answers_the_question(self):
+        """The prompt is modal. Anything that is not yes or no leaves it up
+        and signals nothing."""
+        for key in ("x", "t", "O", "q", "f", " ", "left"):
+            with self.subTest(key=key):
+                d = self.desk()
+                d._handle_list("k")
+                with mock.patch.object(
+                        actions, "kill_sessions",
+                        side_effect=AssertionError(f"{key!r} killed")):
+                    d._handle_list(key)
+                self.assertEqual(d.pending, "kill_bg", f"{key!r} cleared it")
+
+    def test_what_was_typed_before_the_question_is_not_an_answer(self):
+        """A paste is one burst of bytes: `s` arms and the Return that ends
+        any pasted command line says yes, with nobody having read the
+        prompt."""
+        import os
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        d = self.desk()
+        d._fd = read_fd
+        os.write(write_fd, b"y\n")
+        os.close(write_fd)
+        d._handle_list("k")
+        self.assertEqual(os.read(read_fd, 16), b"",
+                         "the queued answer survived the prompt going up")
+
     def test_never_offers_both_meanings_of_k_at_once(self):
         d = self.desk()
         for cursor in (0, -1):
