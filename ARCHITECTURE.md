@@ -89,7 +89,7 @@ Considered and rejected:
   `ttys010`, and after closing the master, and again a second later, it still
   read `ttys010`. A closed tab and a closed pane are exactly that shape, so a
   tty says nothing about whether anybody can reach a process, and a tool that
-  believed otherwise would go blind to the leftovers it exists to find. The tty
+  believed otherwise would go blind to the orphans it exists to find. The tty
   is used in one narrow place where it does mean something, below.
 - **Give the multiplexer its own `sessions/` package with a contract.**
   Rejected for now: there is one question with one answer shape, and only tmux

@@ -70,7 +70,7 @@ way to do it.
 ### Order matters, and it is not the obvious one
 
 Windows are closed *first*, while their shells are still alive, and only then
-are the leftovers quit.
+are the orphans quit.
 
 Terminal will not close a window whose foreground process has already exited.
 `close` returns without error and does nothing, and the window sits there
@@ -101,7 +101,7 @@ about twelve seconds:
 
 ```
 workmap            the desk draws, projects with their RAM
-↓ ↓                land on a project that has leftovers
+↓ ↓                land on a project that has orphans
 k                  the prompt names the processes it will signal
 y                  they go, the tracked figure drops
 q

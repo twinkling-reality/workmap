@@ -42,7 +42,7 @@ master open it read ttys010, and after closing the master, and again a second
 later, it still read ttys010. A closed Terminal tab and a closed tmux pane are
 exactly that shape, so a tty proves nothing about whether anybody can reach a
 process, and a tool that believed otherwise would go blind to the very
-leftovers it exists to find. tmux naming a pane is evidence. A tty is not.
+orphans it exists to find. tmux naming a pane is evidence. A tty is not.
 
 Measured on this machine: `live_panes()` over ~1000 processes takes 1.8ms and
 starts no subprocess when no multiplexer is running, and 28.6ms when one is
