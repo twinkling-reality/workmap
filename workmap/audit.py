@@ -33,9 +33,16 @@ def log_path() -> Path:
 
 
 # Keep the file bounded without needing logrotate. Trimming happens on write
-# and keeps the newest lines.
+# and keeps the newest records.
+#
+# Bounded by bytes, not by a line count times a guessed line length. One
+# record holds every target's command line, so on this machine they average
+# 3.4 KB and the old 200-byte guess put the "is it worth reading?" gate at
+# about 600 records instead of the 10000 it was aiming for. Past that, every
+# kill read and split the whole file before deciding it had nothing to do.
+MAX_BYTES = 4 * 1024 * 1024
+KEEP_BYTES = MAX_BYTES // 2
 MAX_LINES = 5000
-_TRIM_AT = MAX_LINES * 2
 
 
 def _write(record: dict) -> None:
@@ -52,13 +59,24 @@ def _write(record: dict) -> None:
 
 
 def _trim_if_huge(path: Path) -> None:
+    """Drop the oldest records once the file gets large.
+
+    Cut back to half the ceiling rather than to just under it, so this runs
+    rarely instead of on every write from the moment the limit is first
+    reached.
+    """
     try:
-        if not path.exists() or path.stat().st_size < _TRIM_AT * 200:
+        if not path.exists() or path.stat().st_size < MAX_BYTES:
             return
         lines = path.read_text(encoding="utf-8").splitlines()
-        if len(lines) <= _TRIM_AT:
-            return
-        keep = lines[-MAX_LINES:]
+        keep: list[str] = []
+        total = 0
+        for line in reversed(lines):
+            total += len(line.encode("utf-8")) + 1
+            if keep and (total > KEEP_BYTES or len(keep) >= MAX_LINES):
+                break
+            keep.append(line)
+        keep.reverse()
         tmp = path.with_suffix(".jsonl.tmp")
         tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
         os.replace(tmp, path)

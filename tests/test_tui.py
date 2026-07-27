@@ -152,18 +152,15 @@ class FrameAssembly(unittest.TestCase):
         return d
 
     def render(self, d, cols, rows):
-        inner = W.inner_width(cols)
-        narrow = not W.boxed(cols)
-        header = d._header_lines(cols)
-        body, spans = d._build_body(cols)
-        close = [] if narrow else [W.box_bot(inner)]
-        footer = d._fit_footer(cols, rows, len(header) + len(close), len(body))
-        view = max(1, rows - len(header) - len(close) - len(footer))
-        d.scroll = d._scroll_for(len(body), view, spans)
-        win = body[d.scroll:d.scroll + view]
-        win = ([T.pad_ansi(x, inner) for x in win] if narrow
-               else [W.box_row(inner, x) for x in win])
-        return header + win + close + footer
+        """The frame draw() would paint, from the code that paints it.
+
+        This used to assemble the frame itself out of the same parts in the
+        same order. A copy of the thing under test measures the copy: it had
+        already drifted, missing the scroll hint _compose() puts on the bottom
+        edge, so "every state fits every size" was checked against a screen
+        the tool does not draw.
+        """
+        return d._compose(cols, rows)
 
     def in_state(self, state):
         d = self.desk()
