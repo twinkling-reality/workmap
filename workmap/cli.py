@@ -1,5 +1,6 @@
 """Command line entry point.
 
+    workmap setup        first run: roots, agent, and the `work` command
     workmap              interactive desk map (default)
     workmap list         one-shot text snapshot
     workmap <project>    gather that project's windows on screen
@@ -25,6 +26,7 @@ from __future__ import annotations
 import sys
 
 from . import actions, audit, config, layout, scan, shell, terminal
+from . import setup as setup_mod
 from .config import roots_advice
 from .model import fmt_mb, fmt_mem
 
@@ -145,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
         from . import __version__
         print(f"workmap {__version__}")
         return 0
+
+    if cmd == "setup":
+        return setup_mod.run(args[1:])
 
     if cmd == "list":
         print_list()

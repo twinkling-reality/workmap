@@ -195,3 +195,82 @@ class GeneratedShellSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class Onboarding(unittest.TestCase):
+    """`workmap setup`: the three things nobody can guess for you.
+
+    Where projects live, which agent to launch, and whether the shell has been
+    told `work` exists. Before this, all three were README-only — you could
+    install workmap and never learn the half you would use every day.
+    """
+
+    def setUp(self):
+        from workmap import setup
+        self.setup = setup
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+
+    def test_only_agents_present_on_the_machine_are_detected(self):
+        found = self.setup.detect_agents(
+            {"real": "sh", "imaginary": "definitely-not-a-binary"})
+        self.assertEqual(list(found), ["real"])
+
+    def test_a_candidate_name_that_is_wrong_costs_nothing(self):
+        """The list only decides what gets offered, never what gets run."""
+        found = self.setup.detect_agents({"nonsense": "no-such-command-xyz"})
+        self.assertEqual(found, {})
+
+    def test_the_shell_comes_from_the_environment(self):
+        for shell_path, expected in (("/bin/zsh", "zsh"), ("/bin/bash", "bash"),
+                                     ("/usr/bin/fish", "zsh"), ("", "zsh")):
+            with mock.patch.dict(os.environ, {"SHELL": shell_path}):
+                self.assertEqual(self.setup.current_shell(), expected)
+
+    def test_the_init_line_matches_the_shell(self):
+        self.assertEqual(self.setup.init_line("bash"),
+                         'eval "$(workmap shell-init bash)"')
+        self.assertIn("--name proj", self.setup.init_line("zsh", name="proj"))
+
+    def test_wiring_the_rc_file_is_idempotent(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("# existing setup\nexport FOO=1\n")
+        line = self.setup.init_line("zsh")
+        self.assertTrue(self.setup.append_init(rc, line))
+        self.assertFalse(self.setup.append_init(rc, line),
+                         "re-running setup must not append twice")
+        self.assertEqual(rc.read_text().count("workmap shell-init"), 1)
+
+    def test_it_never_clobbers_what_is_already_in_the_rc_file(self):
+        rc = self.home / ".zshrc"
+        rc.write_text("export PATH=/custom:$PATH\n")
+        self.setup.append_init(rc, self.setup.init_line("zsh"))
+        self.assertIn("export PATH=/custom:$PATH", rc.read_text())
+
+    def test_a_missing_rc_file_is_created(self):
+        rc = self.home / ".bashrc"
+        self.assertTrue(self.setup.append_init(rc, self.setup.init_line("bash")))
+        self.assertIn("workmap shell-init bash", rc.read_text())
+
+    def test_an_unwritable_rc_file_is_reported_not_raised(self):
+        rc = Path("/definitely/not/writable/.zshrc")
+        self.assertFalse(self.setup.append_init(rc, "eval x"))
+
+    def test_a_rewired_rc_is_recognised_even_if_renamed(self):
+        """`--name proj` still counts as already set up."""
+        rc = self.home / ".zshrc"
+        rc.write_text('eval "$(workmap shell-init zsh --name proj)"\n')
+        self.assertTrue(self.setup.already_wired(rc, self.setup.init_line("zsh")))
+
+    def test_setup_without_a_terminal_changes_nothing(self):
+        """Piping into it must not silently rewrite someone's config."""
+        import io
+        cfg_before = object()
+        with mock.patch.object(self.setup.config, "save_config",
+                               side_effect=AssertionError("wrote config")), \
+             mock.patch.object(self.setup.sys, "stdin", io.StringIO()), \
+             mock.patch.object(self.setup, "append_init",
+                               side_effect=AssertionError("wrote rc file")), \
+             mock.patch("builtins.print"):
+            self.assertEqual(self.setup.run([]), 0)

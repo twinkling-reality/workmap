@@ -162,6 +162,11 @@ AGENT_DEFAULTS = {
     "claude": "claude",
     "codex": "codex",
     "cursor": "cursor-agent",
+    "aider": "aider",
+    "gemini": "gemini",
+    "opencode": "opencode",
+    "goose": "goose",
+    "amp": "amp",
 }
 
 

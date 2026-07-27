@@ -41,10 +41,12 @@ else
 fi
 
 say ""
-say "workmap needs to know where your projects live. If they are not directly"
-say "under ~/dev, ~/code, ~/src, ~/projects, ~/work or ~/Developer, set roots:"
+say "Next, run:"
 say ""
-say "    mkdir -p ~/.config/workmap"
-say "    echo '{\"roots\": [\"~/dev/YourCompany\"]}' > ~/.config/workmap/projects.json"
+say "    workmap setup"
+say ""
+say "It asks where your projects live, which agent you want \`work\` to launch,"
+say "and offers to add the one line your shell needs for \`work\` to exist."
+say "Nothing is written without asking, and it is safe to re-run."
 say ""
 say "macOS will ask to allow controlling Terminal the first time you run it."

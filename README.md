@@ -56,6 +56,16 @@ installed, `./install.sh` puts it in a private virtualenv under
 resolve, and nothing that points back at the checkout, so you can move or
 delete the source afterwards.
 
+Then:
+
+```sh
+workmap setup
+```
+
+It asks where your projects live, shows which agents you actually have
+installed, and offers to add the one line your shell needs for `work` to
+exist. Nothing is written without asking, and it is safe to re-run.
+
 Runs on the Python that ships with macOS (3.9) — no interpreter to install
 first. macOS and Terminal.app specifically; the first run asks for Automation
 permission, and if you decline, workmap says so rather than pretending your
