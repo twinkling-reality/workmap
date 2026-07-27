@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _helpers import REPO, ps_table
+from _helpers import REPO, TEST_STATE_DIR, ps_table
 
 from workmap import model, procs
 
@@ -153,6 +153,57 @@ class Formatting(unittest.TestCase):
         self.assertEqual(model.fmt_mem("12347.06"), "12.1G")
         self.assertEqual(model.fmt_mem(512), "512M")
         self.assertEqual(model.fmt_mem("?"), "?")
+
+
+class TheSuiteTidiesUpAfterItself(unittest.TestCase):
+    """Every run redirects state and settings into two scratch directories.
+
+    They were never removed, so a machine that runs the suite accumulates two
+    per run forever: four thousand of them had built up here, which is nothing
+    in bytes and is still four thousand directories somebody has to look past.
+    """
+
+    def test_a_run_leaves_no_scratch_directory_behind(self):
+        """Run a real interpreter rather than calling the cleanup by hand: an
+        `atexit` hook registered wrongly still passes a direct call.
+
+        The subprocess writes to both directories first, because that is what
+        a real run does and it is what tells the two failures apart. Removing
+        them at import time also leaves an empty machine at the end of *this*
+        check, right up until something writes a settings file afterwards and
+        leaks the directory it recreated.
+        """
+        import subprocess
+        import sys
+        code = (
+            "import sys; sys.path.insert(0, %r)\n"
+            "import _helpers\n"
+            "from workmap import audit, config\n"
+            "audit.record_intent('audit self-check', [], dry_run=True)\n"
+            "config.save_config({'roots': []})\n"
+            "assert audit.log_path().exists(), 'nothing was written'\n"
+            "assert _helpers._config.CONFIG_PATH.exists(), 'nothing was written'\n"
+            "print(_helpers.TEST_STATE_DIR)\n"
+            "print(_helpers._config.CONFIG_DIR)\n"
+        ) % str(REPO / "tests")
+        done = subprocess.run([sys.executable, "-c", code],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        made = [Path(line) for line in done.stdout.split("\n") if line.strip()]
+        self.assertEqual(len(made), 2, done.stdout)
+        for path in made:
+            self.assertFalse(path.exists(),
+                             f"{path} is still there after the run that made it")
+
+    def test_the_scratch_directories_are_still_outside_the_repository(self):
+        """Cleaning them up must not turn into deleting part of the checkout."""
+        from _helpers import _CONFIG
+        for path in (TEST_STATE_DIR, _CONFIG):
+            self.assertNotIn(REPO, Path(path).resolve().parents)
+
+    def test_removing_one_that_is_already_gone_is_not_an_error(self):
+        from _helpers import _remove
+        _remove([REPO / "no-such-scratch-directory"])
 
 
 class EveryTestInAFileActuallyRuns(unittest.TestCase):

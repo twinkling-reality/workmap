@@ -1,7 +1,9 @@
 """Shared fixtures. Nothing here touches Terminal, AppleScript or real pids."""
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -31,6 +33,25 @@ from workmap.model import Project, Session  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 TEST_STATE_DIR = Path(_STATE)
+
+
+def _remove(paths) -> None:
+    """Take the scratch directories away again.
+
+    Two per run, and the suite runs on every commit and every push, so they
+    had reached four thousand of them here. They are small, and none of them
+    is ever read again after the run that made it.
+
+    `ignore_errors` because this is the last thing that happens and there is
+    nobody left to tell: a directory already gone is the normal case when the
+    suite is re-run, and a directory that will not go is not worth a
+    traceback printed after the results.
+    """
+    for path in paths:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+atexit.register(_remove, [_STATE, _CONFIG])
 
 
 def bare_desk():
