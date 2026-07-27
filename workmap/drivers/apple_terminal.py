@@ -15,7 +15,7 @@ another emulator reimplements this file and nothing else, so what counts as
     paint_front_window / set_front_title / focus_window / ensure_title_settings
 
 `owner_pids` is the one that is easy to leave out and expensive to get wrong.
-The leftover sweep decides a process is nobody's by walking its ancestry; the
+The orphan sweep decides a process is nobody's by walking its ancestry; the
 emulator is what makes a process somebody's. On this driver that happened to
 work for free, because Terminal.app is a .app bundle and the sweep already
 skips anything descended from one, so every process in every tab was
@@ -62,7 +62,7 @@ def owner_pids(rows: list[dict]) -> set[int]:
     """The emulator's own processes, from a `ps` snapshot.
 
     Anything descended from one of these is a live session someone is sitting
-    in, not a leftover. Part of the driver contract. See the module
+    in, not an orphan. Part of the driver contract. See the module
     docstring for why this must not be left to inference.
     """
     return {r["pid"] for r in rows if HOST_EXECUTABLE in r["cmd"]}

@@ -38,7 +38,7 @@ class Desk:
         self.projects: list[Project] = []
         self.mem: dict = {}
         self.tracked = 0
-        self.bg_all = 0  # leftover bg count from last refresh (render must not rescan)
+        self.bg_all = 0  # orphan count from the last refresh (render must not rescan)
         self.profiles: list[str] = []
         self.cursor = 0  # index into projects, or -1 if nothing selected
         self.scroll = 0  # first body line index into full body buffer
@@ -645,7 +645,7 @@ class Desk:
         p = self.current()
         if kind == "kill_bg_all":
             result = actions.kill_sessions(self._armed_sessions,
-                                           reason="tui:leftovers:all")
+                                           reason="orphans:all")
             self.refresh_data()
             self.message = (
                 f"Quit {plural(result['sessions'], 'orphan')} across every "
@@ -654,7 +654,7 @@ class Desk:
             return
         if kind == "kill_bg" and p:
             result = actions.kill_sessions(self._armed_sessions,
-                                           reason=f"tui:leftovers:{p.name}")
+                                           reason=f"orphans:{p.name}")
             self.refresh_data()
             self.message = (
                 f"Quit {plural(result['sessions'], 'orphan')} on "
@@ -830,7 +830,7 @@ class Desk:
             self._arm(
                 "stop",
                 f"Stop {self.label_of(p)}'s servers and quit its "
-                f"{plural(n, 'leftover')}?",
+                f"{plural(n, 'orphan')}?",
                 [s for s in p.sessions if s.kind == "bg"],
             )
             return True

@@ -183,8 +183,8 @@ def print_list() -> None:
         return
 
     print(f"  {cell('PROJECT', 46)}{'RAM':>6}  THEME")
-    leftovers = 0
-    leftover_mb = 0
+    orphans = 0
+    orphan_total = 0
     for p in projects:
         print(f"  {cell(p['name'] or UNNAMED, 46)}{fmt_mb(p['mb']):>6}"
               f"  {p['profile']}")
@@ -196,14 +196,14 @@ def print_list() -> None:
             print(f"    +{p['hidden_count']} more")
         for s in p["sessions"] + p["hidden_sessions"]:
             if s["kind"] == "bg":
-                leftovers += 1
-                leftover_mb += s["mb"]
+                orphans += 1
+                orphan_total += s["mb"]
         print()
 
     print(f"  {plural(len(projects), 'project')} open.")
-    if leftovers:
-        print(f"  {plural(leftovers, 'orphan')} holding "
-              f"{fmt_mb(leftover_mb)}: dev servers and agents with no")
+    if orphans:
+        print(f"  {plural(orphans, 'orphan')} holding "
+              f"{fmt_mb(orphan_total)}: dev servers and agents with no")
         print("  Terminal window left to close.")
         print("  See what quitting them would signal:  workmap kill -n")
         print("  Quit them:                            workmap kill")
@@ -228,7 +228,7 @@ def print_log(limit: int = 20) -> None:
     for event_id, intent in list(intents.items())[-limit:]:
         done = outcomes.get(event_id)
         tag = "dry run" if intent.get("dry_run") else "quit"
-        print(f"  {intent['at']}  {tag}  {intent['reason']}  "
+        print(f"  {intent['at']}  {tag}  {reason_words(intent['reason'])}  "
               f"({plural(intent['count'], 'process')})")
         if done is None:
             # The intent is written before anything is signalled precisely so
@@ -261,6 +261,20 @@ OUTCOME_WORDS = {
 def outcome_words(outcome: dict) -> str:
     words = OUTCOME_WORDS.get(outcome["result"], outcome["result"])
     return words.format(signal=outcome.get("signal") or "")
+
+
+def reason_words(reason: str) -> str:
+    """What a kill was for, in words. The stored token is data.
+
+    `orphans:seorak` is a record, not a sentence, and this is the one place a
+    person reads it. The log used to print the token itself, which is how the
+    word the tool stopped using stayed on the screen the README sells as the
+    audit trail.
+    """
+    kind, _, where = reason.partition(":")
+    if kind != "orphans":
+        return reason
+    return "orphans everywhere" if where in ("", "all") else f"orphans on {where}"
 
 
 def pick_agent() -> str:

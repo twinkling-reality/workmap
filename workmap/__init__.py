@@ -1,6 +1,6 @@
 """workmap: a desk map for the Terminal windows you already have.
 
-Groups live Terminal.app windows and leftover background processes by project,
+Groups live Terminal.app windows and orphaned background processes by project,
 attributes RAM to each, and gives you one key to clean up.
 
 Layer order (each imports only from the ones above it):

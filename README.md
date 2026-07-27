@@ -57,7 +57,7 @@ you an empty desk.
 ```sh
 workmap                 # the map above
 workmap list            # the same thing as text
-workmap kill -n         # name what quitting the leftovers would signal
+workmap kill -n         # name what quitting the orphans would signal
 workmap kill            # quit them
 workmap log             # everything workmap has ever signalled
 ```
@@ -123,7 +123,7 @@ colour derived from its name. Set an agent to `""` to take it off the list.
 - Some background processes are not classified, `node .../bin/daemon.mjs`
   among them. Naming them from their path is what once had workmap SIGKILLing
   a running app's helpers in a loop, so it's deliberately left alone. The cost
-  is a missed leftover.
+  is a missed orphan.
 - A process whose executable is inside a `.app` bundle is assumed to belong to
   a running application and is never swept, unless it's an interpreter (every
   macOS Python lives inside a `Python.app`).

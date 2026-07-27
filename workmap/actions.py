@@ -209,13 +209,13 @@ def kill_background(
     project_name: str | None = None, *, projects: list[Project] | None = None,
     dry_run: bool = False,
 ) -> dict:
-    """Kill leftover processes that have no Terminal window.
+    """Kill orphaned processes that have no Terminal window.
 
     project_name=None → all projects. Pass `projects` to act on a scan you
     already have instead of paying for (and diverging from) a fresh one.
     """
     found = background_sessions(project_name, projects=projects)
-    reason = f"leftovers:{project_name}" if project_name else "leftovers:all"
+    reason = f"orphans:{project_name}" if project_name else "orphans:all"
     return kill_sessions([s for _, s in found], reason=reason, dry_run=dry_run)
 
 
@@ -224,7 +224,7 @@ def stop_project_stack(name: str, *, projects: list[Project] | None = None,
     """Bring a project's servers down, then quit whatever it left behind.
 
     Servers are stopped by shelling out to `devstack`, which is optional. If
-    it isn't installed we still quit the leftovers, and say which half ran
+    it isn't installed we still quit the orphans, and say which half ran
     rather than reporting success for something that never happened.
     """
     stopped, reason = False, ""

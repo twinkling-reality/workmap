@@ -73,7 +73,7 @@ the conformance suite reads those keys, so adding a capability and forgetting
 to check for it is not possible.
 
 **`owner_pids` is the one that is easy to leave out and expensive to get
-wrong.** The leftover sweep decides a process is nobody's by walking its
+wrong.** The orphan sweep decides a process is nobody's by walking its
 ancestry, and the emulator is what makes a process somebody's. On the
 Terminal.app driver that worked for free, because Terminal.app is a `.app`
 bundle and the sweep already skips anything descended from one, so every

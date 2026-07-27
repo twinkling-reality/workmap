@@ -30,7 +30,7 @@ CONTRACT = {
         "can say so instead of drawing an empty desk and implying the machine "
         "is idle.",
     "owner_pids":
-        "(ps rows) -> pids of the emulator itself. The leftover sweep decides "
+        "(ps rows) -> pids of the emulator itself. The orphan sweep decides "
         "a process is nobody's by walking its ancestry, and this is what "
         "makes a live session somebody's. The one that is easy to leave out "
         "and expensive to get wrong.",
@@ -74,7 +74,7 @@ def for_host(term_program: str | None = None):
     Falling back rather than failing is deliberate. Running workmap from
     inside another emulator is not an error, it just means the desk you are
     shown is not the desk in front of you, and `unsupported_host()` is what
-    says so. Refusing to start would be worse: the leftovers are still real.
+    says so. Refusing to start would be worse: the orphans are still real.
     """
     if term_program is None:
         term_program = os.environ.get("TERM_PROGRAM", "")

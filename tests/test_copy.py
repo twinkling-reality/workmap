@@ -87,6 +87,13 @@ class EveryMessage(unittest.TestCase):
         for key, text in self.said.items():
             self.assertNotIn("—", text, f"{key}: {text}")
 
+    def test_none_of_them_say_leftover(self):
+        """A word this tool made up, which the first person shown the screen
+        did not understand. It is "orphaned", and the desk defines it inline.
+        The `s` prompt kept saying it long after everything else stopped."""
+        for key, text in self.said.items():
+            self.assertNotIn("leftover", text.lower(), f"{key}: {text}")
+
     def test_they_are_sentences_not_log_lines(self):
         for key, text in self.said.items():
             self.assertTrue(text[0].isupper(), f"{key} starts lowercase: {text}")
