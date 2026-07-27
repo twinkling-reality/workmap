@@ -26,7 +26,6 @@ sys.path.insert(0, str(REPO))
 from workmap.model import Project, Session          # noqa: E402
 from workmap.tui import app as tui                  # noqa: E402
 from workmap.tui import text as T                   # noqa: E402
-from workmap.tui import widgets as W                # noqa: E402
 
 # ------------------------------------------------------------------ palette
 # xterm-256. A terminal's own theme decides these, so the choice here is a
@@ -267,16 +266,16 @@ def desk() -> tui.Desk:
 
 
 def frame(d: tui.Desk, cols: int, rows: int) -> list[str]:
-    """One composed frame, through the same path draw() uses."""
-    inner = W.inner_width(cols)
-    header = d._header_lines(cols)
-    body, spans = d._build_body(cols)
-    close = [W.box_bot(inner)]
-    footer = d._fit_footer(cols, rows, len(header) + len(close), len(body))
-    view = max(1, rows - len(header) - len(close) - len(footer))
-    d.scroll = d._scroll_for(len(body), view, spans)
-    window = body[d.scroll:d.scroll + view]
-    return (header + [W.box_row(inner, ln) for ln in window] + close + footer)
+    """One composed frame: literally the one draw() would paint.
+
+    This used to be a copy of Desk._compose(), assembled from the same parts
+    in the same order. A copy is exactly as good as a picture drawn by hand
+    the moment the original changes, which is the thing these tools exist to
+    avoid: it had already lost the "↓ more" hint _compose() puts on the
+    bottom edge when the list overflows. Calling the real one means the
+    picture cannot show a frame the tool would not.
+    """
+    return d._compose(cols, rows)
 
 
 def main() -> int:
