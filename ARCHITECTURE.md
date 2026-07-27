@@ -106,6 +106,43 @@ it is what a second driver gets written against instead of somebody's memory
 of what the first one did. Checked by writing a deliberately broken driver:
 six of its checks bit, including `owner_pids`.
 
+## Known gaps, left on purpose
+
+Each of these was found, reproduced, and then not fixed. The reason matters as
+much as the gap.
+
+**Orphans inside a multiplexer are never found.** `scan.build_projects` counts a
+running `tmux` or `screen` as owning everything under it, which is what stops it
+offering a pane you are sitting in. The cost is the other half: a dev server
+left behind inside a pane is invisible too. Telling those apart means asking the
+multiplexer which panes are attached, which is a driver for tmux, not a rule.
+
+**`_is_self` still swallows one shape.** `npm run dev --prefix ~/dev/workmap`
+names us in an argument, and `_is_self` reads every token, so it is never
+classified. That rule is deliberately the loose one: a false positive costs a
+missed orphan, a false negative costs the tool killing its own process tree.
+The window-drop decision, where being wrong costs a live window, uses the tight
+`is_self_process` instead.
+
+**Nested roots are ambiguous.** With both `~/dev` and `~/dev/Company`
+configured, `config.project_dirs()` offers names from each and
+`model.project_from_path()` resolves by first match, so an orphan under the
+inner root is filed under the outer root's name. The README says a root is the
+directory that *contains* your projects; nesting them is the configuration that
+sentence exists to prevent, and unpicking it would mean a project having two
+names.
+
+**A project that is a symlink out of its root is half-supported.** It appears in
+`workmap projects` and `work` lands in it, because `project_dirs()` follows the
+link; its orphans are dropped, because `under_a_root()` resolves the path first
+and lands outside. That errs toward not killing, which is the right direction to
+be wrong in.
+
+**A collapsed project's orphans still count toward the total.** The header sums
+every orphan; the rows show three sessions per project until you press `x`. The
+`+N more` row says so, and expanding is one key, so the number is right and the
+disclosure is on screen.
+
 ## Tests
 
 ```sh
