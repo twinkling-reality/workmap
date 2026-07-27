@@ -257,9 +257,15 @@ def build_projects() -> list[Project]:
         return False
 
     by_pid = {r["pid"]: r for r in rows}
-    for pid, kind in candidates.items():
-        if has_candidate_ancestor(pid):
-            continue
+    # One lsof for every candidate, the way the tab loop above already does
+    # it. Asking per candidate is a subprocess each, with a 6s timeout each,
+    # on the hot path of every keypress that refreshes.
+    roots_of_candidates = [pid for pid in candidates
+                           if not has_candidate_ancestor(pid)]
+    cwd_by_candidate = cwd_for_pids(roots_of_candidates)
+
+    for pid in roots_of_candidates:
+        kind = candidates[pid]
         cmd = by_pid[pid]["cmd"]
         # Where it is running first, what its arguments say second. The other
         # order let any flag value that happened to contain a configured root
@@ -268,7 +274,7 @@ def build_projects() -> list[Project]:
         # directory would have placed outside every root. Reading a project
         # out of an argument is the mistake this codebase keeps finding; it
         # stays only as the fallback for a process whose cwd cannot be read.
-        path = cwd_for_pid(pid) or path_in_cmd(cmd)
+        path = cwd_by_candidate.get(pid) or path_in_cmd(cmd)
         if path is None:
             continue
         if not under_a_root(path):

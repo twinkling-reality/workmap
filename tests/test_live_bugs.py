@@ -61,7 +61,8 @@ def scan_with(ps_output: str, *, terminal_ok: bool = True):
                            return_value={"ok": terminal_ok, "reason": ""}), \
          mock.patch.object(scan.procs, "run_safe", return_value=ps_output), \
          mock.patch.object(scan, "footprint_by_pid", return_value={}), \
-         mock.patch.object(scan, "cwd_for_pids", return_value={}), \
+         mock.patch.object(scan, "cwd_for_pids",
+                           side_effect=lambda pids: {p: FAKE_CWD for p in pids}), \
          mock.patch.object(scan, "cwd_for_pid", return_value=FAKE_CWD), \
          mock.patch.object(scan, "profile_for", return_value="Basic"):
         return scan.build_projects()
