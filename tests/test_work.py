@@ -229,9 +229,40 @@ class GeneratedShellSource(unittest.TestCase):
             shell.shell_init("fish")
 
     def test_a_name_that_is_not_an_identifier_is_refused(self):
-        for bad in ("rm -rf /", "two words", ""):
+        for bad in ("rm -rf /", "two words", "", "1st", "has-dash", "a;b"):
             with self.assertRaises(ValueError):
                 shell.shell_init("zsh", name=bad)
+
+    def test_a_shell_keyword_is_refused(self):
+        """`if() { ... }` is a parse error, not a function definition, and the
+        generated source is evaluated from the user's rc file — so accepting
+        one of these costs a shell that will not start. str.isidentifier(),
+        which used to be the whole test, says yes to every one of them."""
+        for word in ("if", "for", "while", "done", "function", "case", "in"):
+            self.assertTrue(word.isidentifier(), "premise of this test")
+            with self.assertRaises(ValueError, msg=word):
+                shell.shell_init("zsh", name=word)
+
+    def test_a_non_ascii_name_is_refused(self):
+        """Python calls it an identifier; bash will not define it."""
+        self.assertTrue("工作".isidentifier(), "premise of this test")
+        with self.assertRaises(ValueError):
+            shell.shell_init("bash", name="工作")
+
+    def test_a_renamed_function_still_parses(self):
+        for sh in ("zsh", "bash"):
+            binary = shutil.which(sh)
+            if not binary:
+                continue
+            src = shell.shell_init(sh, name="wm_renamed")
+            with tempfile.NamedTemporaryFile("w", suffix=f".{sh}",
+                                             delete=False) as fh:
+                fh.write(src)
+                path = fh.name
+            self.addCleanup(os.unlink, path)
+            proc = subprocess.run([binary, "-n", path], capture_output=True,
+                                  text=True)
+            self.assertEqual(proc.returncode, 0, f"{sh}: {proc.stderr}")
 
     def test_it_only_calls_commands_workmap_ships(self):
         """The generated source is the one place that could reintroduce a
@@ -242,10 +273,6 @@ class GeneratedShellSource(unittest.TestCase):
             if "devstack" in code:
                 self.assertIn("command -v devstack", code,
                               "devstack must be guarded by a presence check")
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class Onboarding(unittest.TestCase):
@@ -328,3 +355,7 @@ class Onboarding(unittest.TestCase):
              mock.patch.object(ui.sys, "stdout", io.StringIO()), \
              mock.patch("builtins.print"):
             self.assertEqual(self.setup.run([]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

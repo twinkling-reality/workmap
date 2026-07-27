@@ -17,6 +17,17 @@ from __future__ import annotations
 
 SUPPORTED_SHELLS = ("zsh", "bash")
 
+# Words that are already syntax. `if() { ... }` is not a function definition in
+# either shell, it is a parse error, and the generated source is evaluated from
+# the user's rc file — so the cost of accepting one of these is a shell that
+# will not start. str.isidentifier() says yes to all of them, because it is
+# answering a question about Python.
+SHELL_KEYWORDS = frozenset({
+    "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done",
+    "case", "esac", "select", "function", "in", "time", "coproc", "foreach",
+    "end", "repeat", "nocorrect", "declare", "local", "return", "exit",
+})
+
 # Written to run identically under zsh and bash: POSIX parameter expansion,
 # `read -r`, no arrays, no [[ ]]. One function, two shells, no divergence to
 # keep in step.
@@ -81,6 +92,26 @@ def shell_init(shell: str = "zsh", *, name: str = "work") -> str:
             f"unsupported shell {shell!r}; expected one of "
             + ", ".join(SUPPORTED_SHELLS)
         )
-    if not name.isidentifier():
-        raise ValueError(f"{name!r} is not a usable shell function name")
+    if not _usable_function_name(name):
+        raise ValueError(
+            f"{name!r} is not a usable shell function name; use letters, "
+            "digits and underscores, starting with a letter or underscore"
+        )
+    if name in SHELL_KEYWORDS:
+        raise ValueError(f"{name!r} is a shell keyword, so it cannot name a "
+                         "function; try something like 'proj'")
     return _TEMPLATE.format(name=name).lstrip("\n")
+
+
+def _usable_function_name(name: str) -> bool:
+    """ASCII identifier, which is what both shells will reliably parse.
+
+    isidentifier() was the old test and it is the wrong question twice over:
+    it accepts shell keywords, and it accepts every non-ASCII letter Python
+    allows. bash will not define a function whose name is not a valid name in
+    the POSIX sense, so a name that works here and fails there is worse than a
+    name refused in both.
+    """
+    if not name or name[0].isdigit():
+        return False
+    return all(c.isascii() and (c.isalnum() or c == "_") for c in name)

@@ -35,6 +35,28 @@ from .model import fmt_mb, fmt_mem
 
 UNNAMED = "unsorted"
 
+# Every word `main` answers to. Used to tell a mistyped command apart from a
+# project name, which is what a bare word otherwise means.
+COMMANDS = (
+    "setup", "demo", "list", "kill", "log", "titles", "title", "paint",
+    "organize", "organize-all", "projects", "path", "agent", "shell-init",
+    "help", "version",
+)
+
+
+def flag_value(args: list[str], flag: str, default: str = "") -> str:
+    """The argument after `flag`, or `default` if there isn't one.
+
+    `args[args.index(flag) + 1]` reads past the end whenever the flag is last,
+    which is the ordinary way to find out what a flag wants: type it and press
+    enter. That printed a traceback.
+    """
+    try:
+        i = args.index(flag)
+    except ValueError:
+        return default
+    return args[i + 1] if i + 1 < len(args) else default
+
 
 def print_list() -> None:
     snap = scan.snapshot()
@@ -242,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
             print(pick_agent())
             return 0
         if "--command" in args:
-            key = args[args.index("--command") + 1] if len(args) > 2 else ""
+            key = flag_value(args, "--command")
             agents = config.available_agents()
             if key in agents:
                 print(agents[key])
@@ -258,10 +280,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "shell-init":
-        rest = [a for a in args[1:] if not a.startswith("--")]
-        name = "work"
-        if "--name" in args:
-            name = args[args.index("--name") + 1]
+        name = flag_value(args, "--name", "work")
+        skip = {"--name", name}
+        rest = [a for a in args[1:] if not a.startswith("--") and a not in skip]
         try:
             print(shell.shell_init(rest[0] if rest else "zsh", name=name))
         except (ValueError, IndexError) as exc:
@@ -286,12 +307,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args[1]} · {what}")
         return 0
 
-    # Bare name: gather that project's windows.
+    # A bare word means a project: lay that project's windows out on screen.
+    # Before paying a second for a desk scan, rule out the likelier reading —
+    # that it was meant to be one of the commands above and got mistyped.
+    mistyped = difflib.get_close_matches(cmd, COMMANDS, n=1, cutoff=0.7)
+    if cmd.startswith("-") or (mistyped and config.project_path(cmd) is None):
+        if mistyped:
+            print(f"workmap has no {cmd!r} command. Did you mean "
+                  f"`workmap {mistyped[0]}`?", file=sys.stderr)
+        else:
+            print(f"workmap has no {cmd!r} option. Run `workmap --help` to "
+                  "see what it does understand.", file=sys.stderr)
+        return 1
+
     hit = next((p for p in scan.build_projects() if p.name == cmd), None)
-    if not hit:
-        print(f"no project '{cmd}' with sessions right now", file=sys.stderr)
+    if not hit or not hit.window_ids:
+        if config.project_path(cmd) is None:
+            print(print_no_such_project(cmd), file=sys.stderr)
+        else:
+            print(f"{cmd} has no Terminal windows open, so there is nothing "
+                  f"to lay out. Start one with `work {cmd}`.", file=sys.stderr)
         return 1
     layout.gather_windows(hit.window_ids)
+    print(f"laid out {len(hit.window_ids)} window(s) for {cmd}")
     return 0
 
 
