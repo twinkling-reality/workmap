@@ -270,6 +270,20 @@ class MemoryIsFootprintNotRss(unittest.TestCase):
     def test_rss_alone_hides_the_leak(self):
         self.assertLess(procs.tree_mb({1, 2}, self.ROWS), 8)
 
+    def test_the_floor_is_not_applied_to_a_number_it_does_not_describe(self):
+        """`top` is the longest thing in a scan and the likeliest to fail.
+
+        When it does, sizes fall back to `ps` RSS, and the floor was measured
+        against phys_footprint: against RSS it sits above most real dev
+        servers, so applying it there filters out exactly what the tool exists
+        to find, silently. Not filtering is the lesser wrong.
+        """
+        ps = ps_table([dict(pid=700, ppid=1, rss_kb=448,
+                            cmd="node /Users/x/dev/app/node_modules/.bin/vite")])
+        found = scan_with(ps)
+        self.assertEqual([s.label for p in found for s in p.sessions
+                          if s.kind == "bg"], ["vite"])
+
     def test_footprint_shows_it(self):
         self.assertEqual(procs.tree_mb({1, 2}, self.ROWS, self.FOOTPRINT), 144)
 

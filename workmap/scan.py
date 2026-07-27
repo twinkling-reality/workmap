@@ -308,7 +308,14 @@ def build_projects() -> list[Project]:
         if pids & claimed_pids:
             continue
         mb = tree_mb(pids, rows, mem_sample)
-        if mb < LEFTOVER_FLOOR_MB:
+        # The floor is calibrated against phys_footprint, which is what `top`
+        # gives. Without that sample tree_mb falls back to `ps` RSS, and the
+        # floor sat *above* most real dev servers when it was measured against
+        # RSS: eleven orphaned astro servers holding 1.6 GB reported 1-2 MB
+        # each. So when the sample did not arrive the floor is not applied at
+        # all, because filtering on a number it does not describe is worse
+        # than not filtering. See config.LEFTOVER_FLOOR_MB.
+        if mem_sample and mb < LEFTOVER_FLOOR_MB:
             continue
         claimed_pids |= pids
         proj = ensure(name, proj_path)
