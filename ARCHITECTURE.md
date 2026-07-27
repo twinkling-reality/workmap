@@ -297,7 +297,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-540 tests, about eight seconds, no Terminal and no real processes and no tmux:
+541 tests, about eight seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -349,6 +349,13 @@ and ffmpeg, whose output is not byte-stable, so they are checked for existence
 and re-run by hand. They are rasterised at twice their layout size, because the
 README shows them at that size and a browser scaling a GIF up interpolates
 every glyph.
+
+Of the two SVGs, only `confirm.svg` is in the README. `desk.svg` is drawn and
+compared anyway, because it is the one picture of the desk that can be read as
+text: the checks that the screen still says "orphaned" and still defines the
+word run against it, and a GIF cannot be asked what words are on it. It is a
+fixture that happens to live in `docs/`, which a test says out loud so that
+the next person does not delete it as an asset nobody links.
 
 `tools/stage_desk.py` is the other half: it builds a real desk out of a
 sandbox root, for when you want to record an actual screen rather than
