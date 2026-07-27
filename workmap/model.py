@@ -274,7 +274,12 @@ def _is_self(cmd: str) -> bool:
     """
     for token in cmd.split():
         for part in token.split("/"):
-            if _program_name(part) in SELF:
+            name = _program_name(part)
+            # `python3 -m workmap.cli` names the module, not a file, so the
+            # dotted head counts too. A directory called "workmap.dev" would
+            # match as well, and that is the right way to be wrong here: it
+            # costs a missed leftover, not a tool that kills its own tree.
+            if name in SELF or name.split(".", 1)[0] in SELF:
                 return True
     return False
 

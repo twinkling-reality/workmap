@@ -398,3 +398,64 @@ class UnsupportedHost(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "TERM_PROGRAM"}
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(terminal.unsupported_host(), "")
+
+
+class WindowsAreNotSkippedForHavingOurNameInThem(unittest.TestCase):
+    """A Terminal window vanished off the desk if "workmap" appeared anywhere
+    in what was running on it.
+
+    Found by building a staging script for the README screenshots: it puts its
+    fake projects under a directory called `workmap-staged-desk`, so every dev
+    server it launched carried that string in argv, and every one of their
+    windows was silently dropped as though it were the workmap desk itself.
+
+    It is the same substring-matching mistake that once had ChatGPT.app's
+    renderer classified as codex and SIGKILLed on a loop, still living in the
+    scanner after it had been fixed in the classifier. `_is_self` reads path
+    segments, which is why it is the thing to ask.
+    """
+
+    def window(self, cmd: str):
+        """One Terminal window with `cmd` running on its tty."""
+        ps = ps_table([
+            dict(pid=900, ppid=1, rss_kb=4096, tty="ttys001",
+                 cmd="login -pf someone"),
+            dict(pid=901, ppid=900, rss_kb=200000, tty="ttys001", cmd=cmd),
+        ])
+        tabs = [{"window_id": 5, "title": "proj", "tty": "/dev/ttys001",
+                 "busy": False, "procs": "", "profile": "Basic"}]
+        with mock.patch.object(model, "ROOTS", [FAKE_ROOT]), \
+             mock.patch.object(scan, "ROOTS", [FAKE_ROOT]), \
+             mock.patch.object(scan.terminal, "list_terminal_tabs",
+                               return_value=tabs), \
+             mock.patch.object(scan.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}), \
+             mock.patch.object(scan.procs, "run_safe", return_value=ps), \
+             mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+             mock.patch.object(scan, "cwd_for_pids",
+                               return_value={901: FAKE_CWD}), \
+             mock.patch.object(scan, "cwd_for_pid", return_value=FAKE_CWD), \
+             mock.patch.object(scan, "profile_for", return_value="Basic"):
+            projects = scan.build_projects()
+        return [s for p in projects for s in p.sessions if s.kind == "window"]
+
+    def test_a_dev_server_under_a_path_containing_workmap(self):
+        windows = self.window(
+            "/usr/bin/python3 /tmp/workmap-staged-desk/acme-web/"
+            "node_modules/.bin/astro")
+        self.assertEqual(len(windows), 1,
+                         "the window was dropped for having our name in a path")
+
+    def test_a_project_of_your_own_called_workmap_ui(self):
+        windows = self.window(
+            "node /Users/someone/dev/workmap-ui/node_modules/.bin/vite")
+        self.assertEqual(len(windows), 1)
+
+    def test_the_desk_window_itself_is_still_skipped(self):
+        """The other half. This is what the check is for."""
+        for cmd in ("/Users/someone/.local/bin/workmap",
+                    "/opt/homebrew/bin/python3 -m workmap.cli",
+                    "python3 share/workmap/tui.py"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.window(cmd), [],
+                                 "workmap put its own desk on the desk")
