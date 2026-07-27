@@ -67,12 +67,19 @@ def init_line(shell_name: str, *, name: str = "work") -> str:
 
 
 def already_wired(rc: Path, line: str) -> bool:
-    """Is the init line already in this rc file? Setup must be re-runnable."""
+    """Is the init line already live in this rc file? Setup must be re-runnable.
+
+    Live, not merely present. A substring test over the whole file counted a
+    commented-out line, so someone who had switched `work` off by putting a
+    `#` in front of it was told "Already done" and could never switch it back
+    on from here.
+    """
     try:
         body = rc.read_text(encoding="utf-8")
     except OSError:
         return False
-    return "workmap shell-init" in body
+    return any("workmap shell-init" in ln
+               for ln in body.splitlines() if not ln.lstrip().startswith("#"))
 
 
 def append_init(rc: Path, line: str) -> bool:
@@ -162,7 +169,12 @@ def _setup_agents(interactive: bool) -> tuple[dict, str]:
                        step=2, total=3))
 
     keys = list(found) + ["none"]
-    default = keys[0] if keys else "none"
+    # Whatever they picked last time, if it is still installed. This used to
+    # be "the first agent that happens to be on PATH", so re-running setup and
+    # pressing Enter, which the screen invites, silently replaced a choice the
+    # user had already made.
+    chosen = config.default_agent()
+    default = chosen if chosen in keys else (keys[0] if keys else "none")
     if not interactive:
         return {}, default
     answer = ui.ask("Which one?", enter_does=default, default=default)
@@ -181,8 +193,39 @@ def _setup_agents(interactive: bool) -> tuple[dict, str]:
     return agents, answer
 
 
-def _setup_shell(interactive: bool) -> tuple[bool, Path]:
-    """Returns (needs_a_new_tab, rc_path)."""
+def _a_project_under(roots: list[str]) -> str:
+    """A project name from the roots just chosen.
+
+    Not config.project_dirs(): config.ROOTS is read once at import, so it
+    still holds whatever this process started with, and the closing screen
+    would offer a project from the roots the reader had just replaced.
+    """
+    candidates = roots or [str(r) for r in config.ROOTS]
+    for root in candidates:
+        try:
+            entries = sorted(Path(root).expanduser().iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if (not entry.name.startswith(".") and config.addressable(entry.name)
+                    and entry.is_dir()):
+                return entry.name
+    return ""
+
+
+def _setup_shell(interactive: bool) -> tuple[str, Path]:
+    """Returns (what happened, rc_path).
+
+    Three answers, not two. This used to return "needs a new tab" for every
+    path including the one where the user declined, and Enter is the decline:
+    the prompt is `enter_does="skip"`. So the likeliest first run ended on a
+    card headed "you're all set" telling the reader to open a new tab and run
+    `work`, a command that had just not been installed.
+
+        wired    it is in the rc file, this shell has not read it yet
+        already  it was in the rc file before we got here
+        skipped  the reader said no, or we could not write
+    """
     print()
     shell_name = current_shell()
     rc = rc_path(shell_name)
@@ -194,7 +237,7 @@ def _setup_shell(interactive: bool) -> tuple[bool, Path]:
             "",
             ui.note("Nothing to do here."),
         ], step=3, total=3))
-        return False, rc
+        return "already", rc
 
     ui.render(ui.panel("Last thing: switching on `work`", [
         ui.note("`work` moves you into a project folder, and only your"),
@@ -206,16 +249,16 @@ def _setup_shell(interactive: bool) -> tuple[bool, Path]:
         ui.note(f"We can add it to {ui.path_label(rc)} for you."),
     ], step=3, total=3))
     if not interactive:
-        return False, rc
+        return "skipped", rc
     if ui.ask("Add it for you?",
               enter_does="skip", default="n").lower().startswith("y"):
         if append_init(rc, line):
             ui.say("    " + ui.listing("Added.", ok=True))
-            return True, rc
+            return "wired", rc
         ui.say("    " + ui.warn(
             f"Couldn't write {ui.path_label(rc)}. Add the line by hand."))
-        return True, rc
-    return True, rc
+        return "skipped", rc
+    return "skipped", rc
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -243,14 +286,16 @@ def run(argv: list[str] | None = None) -> int:
         cfg["default_agent"] = default_agent
         config.save_config(cfg)
         ui.say("    " + ui.listing(f"Saved to {ui.path_label(config.CONFIG_PATH)}", ok=True))
-    needs_tab, rc = _setup_shell(interactive)
+    shell_state, rc = _setup_shell(interactive)
 
     print()
-    # Show a project they actually have. A made-up placeholder is the reason
-    # people type the placeholder.
-    sample = next((n for n, _ in config.project_dirs()), "")
+    # Show a project they actually have, read after the roots were saved: the
+    # module-level ROOTS is frozen at import, so asking config directly would
+    # answer for the roots this process started with rather than the ones the
+    # reader just chose.
+    sample = _a_project_under(roots)
     rows = []
-    if needs_tab:
+    if shell_state == "wired":
         # Nothing below works in this tab until the shell reloads, so this
         # goes first and is the only amber thing on the screen.
         rows += [
@@ -258,6 +303,24 @@ def run(argv: list[str] | None = None) -> int:
             ui.note(f"Or run:  source {ui.path_label(rc)}"),
             "",
         ]
+    if shell_state == "skipped":
+        # `work` was not switched on, so nothing below may suggest typing it.
+        rows += [
+            ui.note("`work` is not switched on. To do it yourself, add"),
+            ui.note(f"this line to {ui.path_label(rc)}:"),
+            "",
+            ui.bullet(init_line(current_shell())),
+            "",
+            ui.note("Then open a new terminal tab. In the meantime:"),
+            "",
+            ui.command("workmap"),
+            ui.command_note("see everything you have open"),
+            "",
+            ui.note("Run `workmap setup` again any time to change this."),
+        ]
+        ui.render(ui.done_card(rows, "one thing left"), stagger=False)
+        print()
+        return 0
     rows.append(ui.note("Then try:"))
     rows.append("")
     rows.append(ui.command("work"))

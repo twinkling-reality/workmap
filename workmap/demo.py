@@ -80,7 +80,12 @@ def run(argv: list[str] | None = None) -> int:
         if keep:
             print()
             print(f"  The pretend computer is still here: {home}")
-            print(f"  Look around it with:  HOME={home} workmap projects")
+            # HOME alone is not the environment the demo ran in: roots are
+            # read from WORKMAP_ROOTS and DEVSTACK_ROOTS first, so this
+            # command used to show the real machine's projects.
+            print("  Look around it with:")
+            print(f"    env -u WORKMAP_ROOTS -u DEVSTACK_ROOTS "
+                  f"-u WORKMAP_STATE_DIR HOME={home} workmap projects")
         else:
             shutil.rmtree(base, ignore_errors=True)
             print()

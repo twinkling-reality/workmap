@@ -245,7 +245,8 @@ def print_log(limit: int = 20) -> None:
         print()
         return
     print()
-    for event_id, intent in list(intents.items())[-limit:]:
+    for event_id, intent in (list(intents.items())[-limit:] if limit > 0
+                             else []):
         done = outcomes.get(event_id)
         tag = "dry run" if intent.get("dry_run") else "quit"
         print(f"  {intent['at']}  {tag}  {reason_words(intent['reason'])}  "

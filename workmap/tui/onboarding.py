@@ -248,10 +248,12 @@ def title_card(steps: list[str]) -> list[str]:
     return out
 
 
-def done_card(lines: list[str]) -> list[str]:
+def done_card(lines: list[str], title: str = "you're all set") -> list[str]:
+    """The last screen. `title` because a run where a step was skipped is not
+    one where you are all set, and saying so anyway is the kind of small lie
+    that makes the rest of the screen worth less."""
     inner = width() - 4
-    head = (fg(ACCENT) + BOLD + "you're all set" + RESET if colour()
-            else "you're all set")
+    head = (fg(ACCENT) + BOLD + title + RESET if colour() else title)
     out = [box_top(inner, title=head), box_row(inner)]
     for line in lines:
         out.append(box_row(inner, "  " + line if line else ""))

@@ -103,6 +103,10 @@ def record_outcome(event_id: str, outcomes: list[dict]) -> None:
 
 def read_recent(limit: int = 20) -> list[dict]:
     """The most recent records, newest last. For `workmap log`."""
+    if limit <= 0:
+        # `lines[-0:]` is the whole list, so `workmap log 0` printed every
+        # record it had rather than none.
+        return []
     try:
         lines = log_path().read_text(encoding="utf-8").splitlines()
     except OSError:

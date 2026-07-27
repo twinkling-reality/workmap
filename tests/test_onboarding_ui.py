@@ -260,14 +260,16 @@ class TellsYouWhatToType(unittest.TestCase):
     list.
     """
 
-    def finish_card(self, *, wired: bool, projects):
+    def finish_card(self, *, shell_state: str, projects):
         import io
         from workmap import config, setup
         buf = io.StringIO()
         with mock.patch.object(setup, "_setup_roots", return_value=[]), \
              mock.patch.object(setup, "_setup_agents", return_value=({}, "claude")), \
              mock.patch.object(setup, "_setup_shell",
-                               return_value=(wired, Path("~/.zshrc"))), \
+                               return_value=(shell_state, Path("~/.zshrc"))), \
+             mock.patch.object(setup, "_a_project_under",
+                               return_value=projects[0] if projects else ""), \
              mock.patch.object(config, "project_dirs",
                                return_value=[(n, Path(n)) for n in projects]), \
              mock.patch.object(setup.sys.stdin, "isatty", return_value=False), \
@@ -278,35 +280,48 @@ class TellsYouWhatToType(unittest.TestCase):
         return T.strip_ansi(buf.getvalue())
 
     def test_it_shows_the_command_takes_a_project_name(self):
-        text = self.finish_card(wired=False, projects=["acme-api", "acme-web"])
+        text = self.finish_card(shell_state="already", projects=["acme-api", "acme-web"])
         self.assertIn("work acme-api", text,
                       "the shape `work <project>` must be shown, not implied")
 
     def test_the_example_uses_a_project_you_actually_have(self):
         """A placeholder is the reason people type the placeholder."""
-        text = self.finish_card(wired=False, projects=["zebra-service"])
+        text = self.finish_card(shell_state="already", projects=["zebra-service"])
         self.assertIn("work zebra-service", text)
         self.assertNotIn("my-app", text)
 
     def test_bare_work_is_explained_too(self):
-        text = self.finish_card(wired=False, projects=["acme-api"])
+        text = self.finish_card(shell_state="already", projects=["acme-api"])
         self.assertIn("pick one by number", text)
 
     def test_a_fresh_shell_is_demanded_before_anything_else(self):
         """Nothing on that card works in the tab that just ran setup."""
-        text = self.finish_card(wired=True, projects=["acme-api"])
+        text = self.finish_card(shell_state="wired", projects=["acme-api"])
         self.assertIn("open a new terminal tab", text.lower())
         self.assertLess(text.lower().index("open a new terminal tab"),
                         text.index("work acme-api"),
                         "the blocker has to come before the instructions")
 
     def test_no_new_tab_needed_when_the_shell_was_already_wired(self):
-        text = self.finish_card(wired=False, projects=["acme-api"])
+        text = self.finish_card(shell_state="already", projects=["acme-api"])
         self.assertNotIn("open a new terminal tab", text.lower())
 
     def test_it_survives_having_no_projects_at_all(self):
-        text = self.finish_card(wired=False, projects=[])
+        text = self.finish_card(shell_state="already", projects=[])
         self.assertIn("work", text)
+
+    def test_declining_does_not_end_by_telling_you_to_run_work(self):
+        """Enter is the decline, so this is the likeliest first run. It used
+        to finish on a card headed "you're all set" telling the reader to open
+        a new tab and run a command that had just not been installed."""
+        text = self.finish_card(shell_state="skipped", projects=["acme-api"])
+        self.assertNotIn("work acme-api", text)
+        self.assertNotIn("you're all set", text.lower(),
+                         "a run where a step was skipped is not all set")
+        # It has to leave them able to finish the job by hand.
+        self.assertIn("workmap shell-init", text)
+        self.assertIn(".zshrc", text)
+        self.assertIn("workmap", text, "the half that does work is still there")
 
 
 class WrongProjectName(unittest.TestCase):
