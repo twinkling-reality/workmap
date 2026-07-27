@@ -110,8 +110,10 @@ def as_string(value: str) -> str:
     newline in it is not a title anyone wanted, and leaving them in means
     every caller has to reason about a second way to end a line.
     """
-    cleaned = "".join(" " if ch in "\t\n\r" else ch
-                      for ch in value if ch >= " " or ch in "\t\n\r")
+    cleaned = "".join(
+        " " if ch in "\t\n\r" else ch
+        for ch in value if (ch >= " " and ch != "\x7f") or ch in "\t\n\r"
+    )
     return cleaned.replace("\\", "\\\\").replace('"', '\\"')
 
 

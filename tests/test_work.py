@@ -76,6 +76,57 @@ class ProjectCatalog(unittest.TestCase):
             self.assertEqual(config.project_dirs(), [])
 
 
+class NamesThatCannotBeTyped(unittest.TestCase):
+    """A directory whose name carries a control character is not a project.
+
+    `workmap projects` prints one name per line and `work` picks by line
+    number, so a newline in a name is two entries in the list and neither is a
+    directory. An escape character is worse: the name is printed unquoted into
+    the picker and into the tab title, where it can repaint the screen.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def make(self, name):
+        (self.root / name).mkdir()
+
+    def names(self):
+        with mock.patch.object(config, "ROOTS", [self.root]):
+            return [n for n, _ in config.project_dirs()]
+
+    def test_shell_metacharacters_are_ordinary_names(self):
+        """Quoting is the shell function's job and it does it. These are
+        legal directory names and must stay usable."""
+        wanted = ['sub$(touch X)', 'bt`touch X`', 'semi;touch X', 'dq"name',
+                  "sq'name", 'sp ace', 'back\\slash', 'star*glob', 'trail\\']
+        for name in wanted:
+            self.make(name)
+        self.assertEqual(sorted(self.names()), sorted(wanted))
+
+    def test_a_newline_in_a_name_takes_it_off_the_list(self):
+        self.make("two\nlines")
+        self.make("fine")
+        self.assertEqual(self.names(), ["fine"])
+
+    def test_an_escape_character_takes_it_off_the_list(self):
+        self.make("red\x1b[31m")
+        self.make("bell\x07")
+        self.make("delete\x7f")
+        self.make("fine")
+        self.assertEqual(self.names(), ["fine"])
+
+    def test_the_rule_itself(self):
+        self.assertTrue(config.addressable("acme-api"))
+        self.assertTrue(config.addressable('quote"and$dollar'))
+        self.assertFalse(config.addressable(""))
+        self.assertFalse(config.addressable("a\nb"))
+        self.assertFalse(config.addressable("a\x1bb"))
+        self.assertFalse(config.addressable("a\x7fb"))
+
+
 class Agents(unittest.TestCase):
     """Resolution must not depend on what happens to be installed here.
 

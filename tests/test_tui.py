@@ -31,6 +31,21 @@ class WidthModel(unittest.TestCase):
     def test_cell_right_aligns(self):
         self.assertEqual(T.cell("1.2G", 7, align="right"), "   1.2G")
 
+    def test_cell_drops_control_characters(self):
+        """A cell is dropped into a screen the caller has already laid out.
+        Escapes measure zero columns and still move the cursor, and both
+        project names and session labels come off the machine, not from here.
+        """
+        for text in ["red\x1b[31m", "bell\x07", "del\x7f", "nul\x00"]:
+            with self.subTest(text=text):
+                out = T.cell(text, 12)
+                self.assertNotIn("\x1b", out)
+                self.assertEqual([c for c in out if c < " " or c == "\x7f"], [])
+                self.assertEqual(T.disp_width(out), 12)
+
+    def test_cell_turns_line_breaks_into_spaces(self):
+        self.assertEqual(T.cell("a\nb\tc\rd", 8), "a b c d ")
+
     def test_pad_ansi_ignores_escapes_when_measuring(self):
         self.assertEqual(T.visible_len(T.pad_ansi(f"{T.BOLD}hi{T.RESET}", 10)), 10)
 

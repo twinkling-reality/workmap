@@ -126,6 +126,23 @@ def profile_for(name: str, cfg: dict) -> str:
     return chosen if chosen else default_profile(name)
 
 
+def addressable(name: str) -> bool:
+    """Can this directory name be used as a project name?
+
+    Everything a project name touches is line-oriented or goes straight to a
+    terminal. `workmap projects` prints one per line and the `work` function
+    picks by line number, so a name containing a newline is two entries in the
+    list and neither of them is a directory. A name containing an escape
+    character is worse than useless: it is printed unquoted into the picker and
+    into the tab title, where it can move the cursor and repaint the screen.
+
+    Refusing is better than rewriting. A sanitised name no longer matches the
+    directory it came from, so `work` would land somewhere else or nowhere;
+    a name that cannot be typed safely is one the tool should not offer.
+    """
+    return bool(name) and all(ch >= " " and ch != "\x7f" for ch in name)
+
+
 def project_dirs() -> list[tuple[str, Path]]:
     """Every project that exists on disk, whether or not anything is running.
 
@@ -141,7 +158,9 @@ def project_dirs() -> list[tuple[str, Path]]:
         except OSError:
             continue
         for entry in entries:
-            if entry.name.startswith(".") or not entry.is_dir():
+            if entry.name.startswith(".") or not addressable(entry.name):
+                continue
+            if not entry.is_dir():
                 continue
             seen.setdefault(entry.name, entry)
     return sorted(seen.items())

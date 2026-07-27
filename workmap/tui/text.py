@@ -79,8 +79,17 @@ def visible_len(s: str) -> int:
 
 
 def cell(text: str, width: int, *, align: str = "left") -> str:
-    """Exact-width PLAIN cell. Truncate/pad before any ANSI is applied."""
-    text = text.replace("\n", " ")
+    """Exact-width PLAIN cell. Truncate/pad before any ANSI is applied.
+
+    Control characters are dropped rather than measured. They are zero columns
+    wide, so the arithmetic here was always right, but a cell is composed into
+    a screen the caller has already laid out and an escape character carries no
+    width while still moving the cursor. Project names come from directory
+    names and session labels from window titles, so this is the last point
+    where either can still be text rather than instructions.
+    """
+    text = "".join(" " if ch in "\t\n\r" else ch
+                   for ch in text if (ch >= " " and ch != "\x7f") or ch in "\t\n\r")
     if width <= 0:
         return ""
     w = disp_width(text)
