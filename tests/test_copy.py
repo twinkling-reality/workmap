@@ -36,6 +36,26 @@ SKIP_DIRS = frozenset({"tests", "__pycache__"})
 BINARY_SUFFIXES = frozenset({".gif", ".png", ".jpg", ".ico", ".pyc"})
 
 
+def package_literals():
+    """(path, node) for every string literal in the package that is not a
+    docstring. Docstrings are for whoever reads the source, not the user."""
+    import ast
+    for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docs = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                                 ast.AsyncFunctionDef)):
+                doc = ast.get_docstring(node, clean=False)
+                if doc is not None:
+                    docs.add(doc)
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and node.value not in docs):
+                yield path, node
+
+
 def gif_seconds(path: Path) -> float:
     """How long a GIF plays, by summing the delay on each of its frames.
 
@@ -185,6 +205,106 @@ def answers() -> dict:
         if d.message:
             out[f"{key} failed"] = strip_ansi(d.message)
     return out
+
+
+def screens() -> dict:
+    """Every other surface the tool prints, by what it is.
+
+    `messages()` reaches what `_handle_list` puts on the status bar, and for a
+    long time that was the whole of what the copy rules were held against. The
+    bar is one line that appears after you press a key. The help text, the
+    desk's own command strips and the footer, and all three setup screens are
+    on screen far longer and were checked by nothing.
+    """
+    out = {"help text": cli.help_text()}
+
+    # The widths that change what the desk draws, in the modes that change
+    # what it says. The command strips and the footer live in here.
+    for cols, rows in ((100, 40), (72, 24), (46, 14)):
+        for name, key in (("desk", None), ("desk confirming", "k"),
+                          ("desk colours", "c")):
+            d = desk()
+            if key:
+                with mock.patch.object(d, "refresh_data"):
+                    d._handle_list(key)
+            out[f"{name} at {cols}x{rows}"] = "\n".join(
+                strip_ansi(line) for line in d._compose(cols, rows))
+
+    from workmap import setup
+    buf = io.StringIO()
+    with mock.patch.object(setup.ui, "ask",
+                           lambda q, *, enter_does, default="": default), \
+         mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+         mock.patch.object(setup.config, "save_config"), \
+         mock.patch.object(setup, "append_init", return_value=True), \
+         mock.patch.object(ui.sys, "stdout", buf), \
+         redirect_stdout(buf):
+        setup.run([])
+    out["setup"] = strip_ansi(buf.getvalue())
+    return out
+
+
+class EveryOtherSurface(unittest.TestCase):
+    """The same rules as EveryMessage, against the rest of the words.
+
+    Splitting them is deliberate: a message is a sentence and is held to
+    starting like one, while a command strip is a list of labels and is not.
+    What both have to obey is the vocabulary.
+    """
+
+    def setUp(self):
+        self.shown = screens()
+        self.assertTrue(self.shown, "nothing was rendered at all")
+        for what, text in self.shown.items():
+            self.assertTrue(text.strip(), f"{what} rendered blank")
+
+    def test_none_of_them_say_leftover(self):
+        for what, text in self.shown.items():
+            self.assertNotIn("leftover", text.lower(), what)
+
+    def test_none_of_them_make_the_reader_do_the_agreement(self):
+        for what, text in self.shown.items():
+            self.assertNotIn("(s)", text, what)
+
+    def test_none_of_them_contain_an_em_dash(self):
+        for what, text in self.shown.items():
+            self.assertNotIn("—", text, what)
+
+    def test_the_desk_legend_and_the_setup_screens_are_really_in_here(self):
+        """A gathering function that quietly stops gathering passes forever,
+        which is how this whole surface went unchecked in the first place."""
+        joined = "\n".join(self.shown.values())
+        for expected in ("close windows", "workmap kill", "Let's get you set up."):
+            self.assertIn(expected, joined)
+
+
+class NoBannedWordAnywhereInThePackage(unittest.TestCase):
+    """The rendering checks above only reach what a fixture can make happen.
+
+    This reads the source instead, so a string that only shows up on a machine
+    with a tmux server on it, or in a branch no fixture reaches, is still held
+    to the vocabulary. Docstrings are excluded: they are for whoever is
+    reading the code, same as the em dash rule above.
+    """
+
+    def test_no_string_a_user_can_see_says_leftover(self):
+        offenders = []
+        for path, node in package_literals():
+            if "leftover" in node.value.lower():
+                offenders.append(f"{path.name}:{node.lineno}: {node.value[:60]}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_no_string_a_user_can_see_makes_them_pick_an_ending(self):
+        """model.plural() exists so nobody writes "3 window(s)"."""
+        offenders = []
+        for path, node in package_literals():
+            if "(s)" in node.value:
+                offenders.append(f"{path.name}:{node.lineno}: {node.value[:60]}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_it_is_reading_a_realistic_number_of_strings(self):
+        """If the walk breaks, both checks above pass on an empty list."""
+        self.assertGreater(len(list(package_literals())), 200)
 
 
 class EveryMessage(unittest.TestCase):
