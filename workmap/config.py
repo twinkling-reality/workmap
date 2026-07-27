@@ -47,9 +47,53 @@ def load_config() -> dict:
         return {"profiles": {}}
 
 
+# Where an unreadable settings file is kept rather than thrown away.
+KEPT_SUFFIX = ".unreadable"
+
+
+def kept_path() -> Path:
+    return CONFIG_PATH.with_name(CONFIG_PATH.name + KEPT_SUFFIX)
+
+
+def _keep_anything_unreadable() -> None:
+    """Move a settings file we cannot parse aside instead of over-writing it.
+
+    load_config() turns any parse failure into an empty default and says
+    nothing, and every write path here is a read-modify-write built on it. So
+    one stray comma in projects.json cost the user their roots, their agents
+    and every colour they had chosen, permanently and silently, at the next
+    thing that happened to write: `workmap paint`, `workmap agent`, or the
+    `work` function, which writes twice per invocation.
+
+    Failing to parse is not the same as having nothing to say. Keep it.
+    """
+    if not CONFIG_PATH.exists():
+        return
+    try:
+        json.loads(CONFIG_PATH.read_text())
+        return
+    except (OSError, ValueError):
+        pass
+    try:
+        os.replace(CONFIG_PATH, kept_path())
+    except OSError:
+        pass
+
+
 def save_config(cfg: dict) -> None:
+    """Write the settings file in one step, keeping anything unreadable.
+
+    write_text() truncates and then writes, so the file is empty for the gap
+    between the two and a crash in it leaves nothing. A reader that catches
+    that moment sees no settings and, being a read-modify-write itself, makes
+    it permanent. Writing beside it and renaming is atomic: a reader gets the
+    old file or the new one, never half of either.
+    """
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps(cfg, indent=2) + "\n")
+    _keep_anything_unreadable()
+    tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n")
+    os.replace(tmp, CONFIG_PATH)
 
 
 def detect_roots() -> list[Path]:

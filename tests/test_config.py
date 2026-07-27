@@ -125,6 +125,49 @@ class ProfileAssignment(unittest.TestCase):
         self.assertIn(got, {"Ocean", "Basic"})
 
 
+class AnUnreadableSettingsFileIsKept(unittest.TestCase):
+    """load_config() turns a parse failure into an empty default and says
+    nothing, and every write is a read-modify-write on top of that. One stray
+    comma used to cost the user their roots, their agents and every colour
+    they had chosen, silently, at the next thing that wrote."""
+
+    BROKEN = '{\n  "roots": ["~/dev/Company"],\n  "default_agent": "claude",\n}\n'
+
+    def setUp(self):
+        import tempfile
+        from workmap import config
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.path = self.dir / "projects.json"
+        self.config = config
+        for name, value in (("CONFIG_DIR", self.dir), ("CONFIG_PATH", self.path)):
+            patch = mock.patch.object(config, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_writing_over_a_broken_file_keeps_it(self):
+        self.path.write_text(self.BROKEN)
+        self.config.save_config({"profiles": {"x": "Pro"}})
+        self.assertEqual(self.config.kept_path().read_text(), self.BROKEN)
+
+    def test_and_the_new_file_is_the_one_that_was_asked_for(self):
+        self.path.write_text(self.BROKEN)
+        self.config.save_config({"profiles": {"x": "Pro"}})
+        self.assertEqual(self.config.load_config(), {"profiles": {"x": "Pro"}})
+
+    def test_a_readable_file_is_not_copied_aside(self):
+        self.path.write_text('{"profiles": {"a": "Ocean"}}')
+        self.config.save_config({"profiles": {"a": "Grass"}})
+        self.assertFalse(self.config.kept_path().exists())
+
+    def test_a_write_leaves_no_half_file_behind(self):
+        """Written beside and renamed, so a reader never sees a truncated one."""
+        self.config.save_config({"profiles": {"a": "Ocean"}})
+        leftovers = [p.name for p in self.dir.iterdir() if p.suffix == ".tmp"]
+        self.assertEqual(leftovers, [])
+
+
 class LeftoverFloor(unittest.TestCase):
     """The threshold only means something next to how memory is measured."""
 
