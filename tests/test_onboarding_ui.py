@@ -251,3 +251,95 @@ class SpeaksToTheUser(unittest.TestCase):
         for phrase in ("it cannot", "it can't", "cannot guess"):
             self.assertNotIn(phrase, text.lower(),
                              f"talks about itself instead of to you: {phrase!r}")
+
+
+class TellsYouWhatToType(unittest.TestCase):
+    """Naming a command is not teaching it.
+
+    The finish card said `work — pick a project and start working`, and the
+    first person to read it typed `work ` and stopped, because nothing on
+    screen showed that it takes a project name or that bare `work` offers a
+    list.
+    """
+
+    def finish_card(self, *, wired: bool, projects):
+        import io
+        from workmap import config, setup
+        buf = io.StringIO()
+        with mock.patch.object(setup, "_setup_roots", return_value=[]), \
+             mock.patch.object(setup, "_setup_agents", return_value=({}, "claude")), \
+             mock.patch.object(setup, "_setup_shell",
+                               return_value=(wired, Path("~/.zshrc"))), \
+             mock.patch.object(config, "project_dirs",
+                               return_value=[(n, Path(n)) for n in projects]), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=False), \
+             mock.patch.object(ui.sys, "stdout", buf), \
+             mock.patch("builtins.print", lambda *a, **k:
+                        buf.write(" ".join(str(x) for x in a) + "\n")):
+            setup.run([])
+        return T.strip_ansi(buf.getvalue())
+
+    def test_it_shows_the_command_takes_a_project_name(self):
+        text = self.finish_card(wired=False, projects=["acme-api", "acme-web"])
+        self.assertIn("work acme-api", text,
+                      "the shape `work <project>` must be shown, not implied")
+
+    def test_the_example_uses_a_project_you_actually_have(self):
+        """A placeholder is the reason people type the placeholder."""
+        text = self.finish_card(wired=False, projects=["zebra-service"])
+        self.assertIn("work zebra-service", text)
+        self.assertNotIn("my-app", text)
+
+    def test_bare_work_is_explained_too(self):
+        text = self.finish_card(wired=False, projects=["acme-api"])
+        self.assertIn("pick one by number", text)
+
+    def test_a_fresh_shell_is_demanded_before_anything_else(self):
+        """Nothing on that card works in the tab that just ran setup."""
+        text = self.finish_card(wired=True, projects=["acme-api"])
+        self.assertIn("open a new terminal tab", text.lower())
+        self.assertLess(text.lower().index("open a new terminal tab"),
+                        text.index("work acme-api"),
+                        "the blocker has to come before the instructions")
+
+    def test_no_new_tab_needed_when_the_shell_was_already_wired(self):
+        text = self.finish_card(wired=False, projects=["acme-api"])
+        self.assertNotIn("open a new terminal tab", text.lower())
+
+    def test_it_survives_having_no_projects_at_all(self):
+        text = self.finish_card(wired=False, projects=[])
+        self.assertIn("work", text)
+
+
+class WrongProjectName(unittest.TestCase):
+    """A dead end is where a CLI stops feeling friendly."""
+
+    def message(self, name, known):
+        from workmap import cli, config
+        with mock.patch.object(config, "project_dirs",
+                               return_value=[(n, Path(n)) for n in known]):
+            return cli.print_no_such_project(name)
+
+    def test_a_typo_is_matched_to_the_real_name(self):
+        text = self.message("seorack", ["seorak", "yourworld"])
+        self.assertIn("Did you mean: seorak?", text)
+
+    def test_a_fragment_matches_too(self):
+        text = self.message("chess", ["chesstinker", "yourworld"])
+        self.assertIn("chesstinker", text)
+
+    def test_an_unrecognisable_name_gets_the_list_instead(self):
+        text = self.message("zzzz", ["alpha", "beta"])
+        self.assertIn("You have: alpha, beta", text)
+
+    def test_a_long_list_is_summarised_not_dumped(self):
+        text = self.message("zzzz", [f"p{i}" for i in range(30)])
+        self.assertIn("and 22 more", text)
+
+    def test_it_always_says_how_to_get_a_list(self):
+        for known in ([], ["alpha"], ["seorak"]):
+            self.assertIn("no project called", self.message("nope", known))
+
+    def test_no_projects_at_all_points_at_the_roots_setting(self):
+        text = self.message("nope", [])
+        self.assertIn("roots", text.lower())

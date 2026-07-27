@@ -35,7 +35,7 @@ _TEMPLATE = r"""
       return 1
     fi
     workmap projects | nl -w4 -s') '
-    printf 'Project (number or name): '
+    printf 'Which project? (number or name)  '
     read -r pick || return 1
     case "$pick" in
       '')        return 1 ;;

@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import sys
 
 from . import actions, audit, config, layout, scan, shell, terminal
@@ -117,6 +118,30 @@ def pick_agent() -> str:
     return choice
 
 
+def print_no_such_project(name: str) -> str:
+    """Why that name did not work, and what would."""
+    known = [n for n, _ in config.project_dirs()]
+    if not known:
+        return (f"There's no project called \"{name}\".\n"
+                + (config.roots_advice() or
+                   "In fact there are no projects yet — check your roots."))
+    lower = name.lower()
+    # Substring first (typing a fragment is deliberate), then edit distance
+    # for actual typos — "seorack" is not a substring of "seorak".
+    close = [n for n in known if lower in n.lower() or n.lower() in lower]
+    close += [n for n in difflib.get_close_matches(name, known, n=3, cutoff=0.6)
+              if n not in close]
+    lines = [f"There's no project called \"{name}\"."]
+    if close:
+        lines.append("Did you mean: " + ", ".join(close[:5]) + "?")
+    else:
+        shown = ", ".join(known[:8])
+        more = f", and {len(known) - 8} more" if len(known) > 8 else ""
+        lines.append(f"You have: {shown}{more}")
+    lines.append("Run `work` with no name to pick from a list.")
+    return "\n".join(lines)
+
+
 def print_agents() -> None:
     agents = config.configured_agents()
     available = config.available_agents()
@@ -205,7 +230,9 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "path" and len(args) >= 2:
         path = config.project_path(args[1])
         if path is None:
-            print(f"no project '{args[1]}'", file=sys.stderr)
+            # A dead end is where a CLI feels unfriendly: say what went wrong
+            # and what to type instead, in the same breath.
+            print(print_no_such_project(args[1]), file=sys.stderr)
             return 1
         print(path)
         return 0

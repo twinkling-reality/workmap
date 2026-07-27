@@ -181,7 +181,8 @@ def _setup_agents(interactive: bool) -> tuple[dict, str]:
     return agents, answer
 
 
-def _setup_shell(interactive: bool) -> None:
+def _setup_shell(interactive: bool) -> tuple[bool, Path]:
+    """Returns (needs_a_new_tab, rc_path)."""
     print()
     shell_name = current_shell()
     rc = rc_path(shell_name)
@@ -193,7 +194,7 @@ def _setup_shell(interactive: bool) -> None:
             "",
             ui.note("Nothing to do here."),
         ], step=3, total=3))
-        return
+        return False, rc
 
     ui.render(ui.panel("Last thing: switching on `work`", [
         ui.note("`work` moves you into a project folder, and only your"),
@@ -205,13 +206,16 @@ def _setup_shell(interactive: bool) -> None:
         ui.note(f"We can add it to {ui.path_label(rc)} for you."),
     ], step=3, total=3))
     if not interactive:
-        return
+        return False, rc
     if ui.ask("Add it for you?",
               enter_does="skip", default="n").lower().startswith("y"):
         if append_init(rc, line):
-            ui.say("    " + ui.listing(f"Done. Open a new tab, or run: source {ui.path_label(rc)}", ok=True))
-        else:
-            ui.say("    " + ui.warn(f"Couldn't write {ui.path_label(rc)} — add the line by hand."))
+            ui.say("    " + ui.listing("Added.", ok=True))
+            return True, rc
+        ui.say("    " + ui.warn(
+            f"Couldn't write {ui.path_label(rc)} — add the line by hand."))
+        return True, rc
+    return True, rc
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -239,16 +243,34 @@ def run(argv: list[str] | None = None) -> int:
         cfg["default_agent"] = default_agent
         config.save_config(cfg)
         ui.say("    " + ui.listing(f"Saved to {ui.path_label(config.CONFIG_PATH)}", ok=True))
-    _setup_shell(interactive)
+    needs_tab, rc = _setup_shell(interactive)
 
     print()
-    ui.render(ui.done_card([
-        ui.note("Try these:"),
-        "",
-        f"{ui.bullet('work')}      pick a project and start working",
-        f"{ui.bullet('workmap')}   see everything you have open",
-        "",
-        ui.note("Run `workmap setup` again any time to change this."),
-    ]), stagger=False)
+    # Show a project they actually have. A made-up placeholder is the reason
+    # people type the placeholder.
+    sample = next((n for n, _ in config.project_dirs()), "")
+    rows = []
+    if needs_tab:
+        # Nothing below works in this tab until the shell reloads, so this
+        # goes first and is the only amber thing on the screen.
+        rows += [
+            ui.warn("First, open a new terminal tab."),
+            ui.note(f"Or run:  source {ui.path_label(rc)}"),
+            "",
+        ]
+    rows.append(ui.note("Then try:"))
+    rows.append("")
+    rows.append(ui.command("work"))
+    rows.append(ui.command_note("lists your projects — pick one by number"))
+    rows.append("")
+    if sample:
+        rows.append(ui.command(f"work {sample}"))
+        rows.append(ui.command_note("go straight to that one"))
+        rows.append("")
+    rows.append(ui.command("workmap"))
+    rows.append(ui.command_note("see everything you have open"))
+    rows.append("")
+    rows.append(ui.note("Run `workmap setup` again any time to change this."))
+    ui.render(ui.done_card(rows), stagger=False)
     print()
     return 0

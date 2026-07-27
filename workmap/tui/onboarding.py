@@ -145,6 +145,21 @@ def path_label(path) -> str:
     return text
 
 
+def command(cmd: str) -> str:
+    """Something you can literally type, on its own line.
+
+    Paired with command_note() underneath rather than a description beside
+    it: `work acme-api` plus a sentence does not fit across a panel, and a
+    command that wraps is a command you cannot copy.
+    """
+    return f"{_style(RAIL_ON, fg(ACCENT))} {_style(cmd, BOLD)}"
+
+
+def command_note(what: str) -> str:
+    """What the command above does."""
+    return f"  {_style(what, DIM)}"
+
+
 def note(text: str) -> str:
     return _style(text, DIM)
 
