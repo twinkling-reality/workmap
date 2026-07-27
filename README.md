@@ -112,8 +112,14 @@ colour derived from its name. Set an agent to `""` to take it off the list.
 
 ## Known limits
 
-- Terminal.app only. Drivers are pluggable and the contract is checked by a
-  conformance suite, but only one driver exists, so the seam is untested.
+- **macOS only, and not by accident.** Three separate dependencies: the
+  AppleScript that reads Terminal, the memory figures (`top -l 1` for
+  phys_footprint, `vm_stat`, `sysctl vm.swapusage`), and the `.app` bundle
+  rule that stops the sweep force-quitting a running application. Only the
+  first is behind a seam. Elsewhere, workmap says so and exits rather than
+  reporting an empty desk.
+- Terminal.app only, within macOS. Drivers are pluggable and the contract has
+  a conformance suite, but one driver exists, so the seam is untested.
 - Some background processes are not classified, `node .../bin/daemon.mjs`
   among them. Naming them from their path is what once had workmap SIGKILLing
   a running app's helpers in a loop, so it's deliberately left alone. The cost

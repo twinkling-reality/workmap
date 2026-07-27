@@ -230,3 +230,58 @@ class HelpAndVersion(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class NotAMac(unittest.TestCase):
+    """macOS is three dependencies, not a packaging label.
+
+    The driver seam makes the terminal half pluggable, but procs.py measures
+    memory with `top -l 1` for phys_footprint, `vm_stat` and
+    `sysctl vm.swapusage`, and is_gui_app() is a statement about `.app`
+    bundles. None of those mean anything elsewhere.
+
+    Before this, every command degraded quietly to an empty desk and told the
+    reader to open System Settings > Privacy & Security > Automation, which
+    does not exist on their computer, and exited 0.
+    """
+
+    def elsewhere(self, argv):
+        with mock.patch.object(cli.sys, "platform", "linux"):
+            return run(*argv)
+
+    def test_it_says_so_plainly(self):
+        code, out, err = self.elsewhere(["list"])
+        self.assertEqual(code, 1)
+        self.assertIn("only runs on macOS", err)
+        self.assertIn("linux", err, "name the platform they are actually on")
+
+    def test_it_does_not_send_them_to_a_settings_pane_they_do_not_have(self):
+        for argv in (["list"], ["kill"], ["kill", "-n"], ["titles"],
+                     ["organize-all"], ["projects"], []):
+            with self.subTest(argv=argv):
+                _, out, err = self.elsewhere(argv)
+                said = out + err
+                self.assertNotIn("System Settings", said)
+                self.assertNotIn("Automation", said)
+
+    def test_nothing_is_read_and_nothing_is_signalled(self):
+        with mock.patch.object(cli.sys, "platform", "linux"), \
+             mock.patch.object(cli.scan, "build_projects",
+                               side_effect=AssertionError("scanned")), \
+             mock.patch.object(cli.actions, "kill_background",
+                               side_effect=AssertionError("signalled")):
+            for argv in (["list"], ["kill"], ["kill", "-n"], []):
+                self.assertEqual(run(*argv)[0], 1, argv)
+
+    def test_help_and_version_still_answer_anywhere(self):
+        """Someone who has just installed the wrong thing should be able to
+        find out what it was."""
+        for argv in (["--help"], ["--version"]):
+            with self.subTest(argv=argv):
+                code, out, _ = self.elsewhere(argv)
+                self.assertEqual(code, 0)
+                self.assertTrue(out.strip())
+
+    def test_on_a_mac_it_gets_out_of_the_way(self):
+        with mock.patch.object(cli.sys, "platform", "darwin"):
+            self.assertEqual(cli.unsupported_platform(), "")

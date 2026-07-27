@@ -26,6 +26,38 @@ COMMANDS = (
 )
 
 
+def unsupported_platform() -> str:
+    """Why workmap cannot read this machine, if it cannot.
+
+    macOS is not a packaging accident here, it is three separate dependencies
+    and only one of them is behind the driver seam:
+
+      drivers/apple_terminal.py  AppleScript. Pluggable: another emulator is a
+                                 new module and nothing else.
+      procs.py                   `top -l 1` for phys_footprint, `vm_stat`,
+                                 `sysctl vm.swapusage`, `lstart` from BSD ps.
+                                 Not syntax. phys_footprint is a macOS idea,
+                                 and the reason the memory numbers are worth
+                                 reading at all.
+      model.is_gui_app           ".app bundle" is a macOS concept, and it is
+                                 what stops the sweep force-quitting a running
+                                 application.
+
+    Without this check the failure was worse than useless: every command
+    degraded quietly to an empty desk and advised the reader to go to System
+    Settings > Privacy & Security > Automation, which does not exist on their
+    computer, and exited 0 as though nothing were wrong.
+    """
+    if sys.platform == "darwin":
+        return ""
+    return (
+        f"workmap only runs on macOS, and this is {sys.platform}.\n"
+        "It reads Terminal.app through AppleScript and measures memory with "
+        "tools that are macOS's own,\nso there is nothing useful it can tell "
+        "you here. Nothing was read and nothing was changed."
+    )
+
+
 def sample_project(fallback: str = "acme-api") -> str:
     """A project of the user's own to write the examples against.
 
@@ -298,6 +330,10 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
     if not args:
+        wrong_machine = unsupported_platform()
+        if wrong_machine:
+            print(wrong_machine, file=sys.stderr)
+            return 1
         from .tui.app import run
         return run()
 
@@ -311,6 +347,14 @@ def main(argv: list[str] | None = None) -> int:
         from . import __version__
         print(f"workmap {__version__}")
         return 0
+
+    # Everything below this reads the machine. --help and --version are above
+    # it on purpose: they answer for themselves anywhere, and someone who has
+    # just installed the wrong thing deserves to be able to ask what it was.
+    wrong_machine = unsupported_platform()
+    if wrong_machine:
+        print(wrong_machine, file=sys.stderr)
+        return 1
 
     if cmd == "setup":
         return setup_mod.run(args[1:])
