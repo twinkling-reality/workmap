@@ -101,61 +101,71 @@ def _ask(prompt: str, default: str = "") -> str:
 
 def _setup_roots(interactive: bool) -> list[str]:
     """Confirm or ask where projects live."""
-    current = ui.spin("looking for project directories", config.configured_roots)
+    current = ui.spin("Looking for your projects", config.configured_roots)
+    shown = current or config.detect_roots()
     body = []
-    if current:
-        body += [ui.bullet(ui.path_label(root)) for root in current]
+    if shown:
+        body.append(ui.note("Looks like you keep them here:"))
         body.append("")
-        body.append(ui.note("a project is any directory directly inside one"))
+        body += [ui.bullet(ui.path_label(root)) for root in shown]
+        body.append("")
+        body.append(ui.note("Every folder directly inside becomes a project,"))
+        example = ui.path_label(Path(str(shown[0])) / "my-app")
+        body.append(ui.note(f"so {example} shows up as \u201cmy-app\u201d."))
     else:
-        body.append(ui.warn("none set, so nothing can be a project yet"))
-        guesses = config.detect_roots()
-        if guesses:
-            body.append("")
-            body += [ui.bullet(ui.path_label(g)) for g in guesses]
-            body.append(ui.note("found these — press enter to use them"))
-    ui.render(ui.panel("Where your projects live", body, step=1, total=3))
+        body.append(ui.warn("We couldn't find a projects folder."))
+        body.append("")
+        body.append(ui.note("Tell us where you keep your code and we'll"))
+        body.append(ui.note("remember it. Something like ~/dev or ~/code."))
+    ui.render(ui.panel("Where do you keep your projects?", body,
+                       step=1, total=3))
 
     if not interactive:
-        return [str(r) for r in (current or config.detect_roots())]
+        return [str(r) for r in shown]
 
-    if current:
-        answer = ui.ask("change them? colon-separated paths", "keep")
-        if answer == "keep":
-            return [str(r) for r in current]
+    if shown:
+        default = ":".join(str(r) for r in shown)
+        answer = ui.ask("Use these?",
+                        enter_does="yes", default=default)
     else:
-        default = ":".join(str(g) for g in config.detect_roots())
-        answer = ui.ask("where do your projects live?", default)
+        answer = ui.ask("Where are they?",
+                        enter_does="skip for now", default="")
 
     chosen = [p for p in answer.split(":") if p]
     for path in chosen:
         if not Path(path).expanduser().is_dir():
-            ui.say("    " + ui.warn(f"{path} does not exist yet"))
+            ui.say("    " + ui.warn(f"Heads up: {path} doesn't exist yet."))
     return chosen
 
 
 def _setup_agents(interactive: bool) -> tuple[dict, str]:
     """Offer what's installed, and let anything else be typed in."""
     print()
-    found = ui.spin("looking for installed agents", detect_agents)
+    found = ui.spin("Checking what you have installed", detect_agents)
     missing = [k for k in AGENT_CANDIDATES if k not in found]
 
     body = []
     if found:
+        body.append(ui.note("You already have these:"))
+        body.append("")
         body += [ui.found(key, command) for key, command in found.items()]
     else:
-        body.append(ui.warn("none of the ones workmap knows about are here"))
+        body.append(ui.warn("We didn't find any of the agents we know about."))
     if missing:
-        body.append(ui.listing("not installed: " + ", ".join(missing)))
+        body.append("")
+        body.append(ui.listing("Not found: " + ", ".join(missing)))
     body.append("")
-    body.append(ui.note("anything else works too — type the command to run"))
-    ui.render(ui.panel("Which agent `work` launches", body, step=2, total=3))
+    body.append(ui.note("Use something else? Type its command instead,"))
+    body.append(ui.note("like \u201caider --model sonnet\u201d. Type \u201cnone\u201d to"))
+    body.append(ui.note("just open the folder without starting anything."))
+    ui.render(ui.panel("Which one should `work` start for you?", body,
+                       step=2, total=3))
 
     keys = list(found) + ["none"]
     default = keys[0] if keys else "none"
     if not interactive:
         return {}, default
-    answer = ui.ask("default agent", default)
+    answer = ui.ask("Which one?", enter_does=default, default=default)
 
     agents = {}
     if answer not in keys and answer != "none":
@@ -164,7 +174,8 @@ def _setup_agents(interactive: bool) -> tuple[dict, str]:
         key = Path(words[0]).name if words else answer
         if words and not shutil.which(words[0]):
             ui.say("    " + ui.warn(
-                f"{words[0]} is not on your PATH yet, so `work` falls back"))
+                f"Heads up: {words[0]} isn't installed yet, so `work` will"
+                f" use something else until it is."))
         agents[key] = answer
         return agents, key
     return agents, answer
@@ -177,35 +188,44 @@ def _setup_shell(interactive: bool) -> None:
     line = init_line(shell_name)
 
     if already_wired(rc, line):
-        ui.render(ui.panel("The `work` command", [
-            ui.listing(f"already set up in {ui.path_label(rc)}", ok=True),
+        ui.render(ui.panel("Switching on the `work` command", [
+            ui.listing(f"Already done — it's in {ui.path_label(rc)}.", ok=True),
+            "",
+            ui.note("Nothing to do here."),
         ], step=3, total=3))
         return
 
-    ui.render(ui.panel("The `work` command", [
-        ui.note("changing directory is something only your own shell can do"),
-        ui.note("to itself, so `work` is a function your shell evaluates."),
+    ui.render(ui.panel("Last thing: switching on `work`", [
+        ui.note("`work` moves you into a project folder, and only your"),
+        ui.note("own shell can do that — so it lives in your shell,"),
+        ui.note("not in workmap. It needs this one line:"),
         "",
         ui.bullet(line),
-        ui.note(f"   goes in {ui.path_label(rc)}"),
+        "",
+        ui.note(f"We can add it to {ui.path_label(rc)} for you."),
     ], step=3, total=3))
     if not interactive:
         return
-    if ui.ask("add it now? y/N", "n").lower().startswith("y"):
+    if ui.ask("Add it for you?",
+              enter_does="skip", default="n").lower().startswith("y"):
         if append_init(rc, line):
-            ui.say("    " + ui.listing(f"added — open a new tab, or: source {ui.path_label(rc)}", ok=True))
+            ui.say("    " + ui.listing(f"Done. Open a new tab, or run: source {ui.path_label(rc)}", ok=True))
         else:
-            ui.say("    " + ui.warn(f"could not write {rc}; add the line by hand"))
+            ui.say("    " + ui.warn(f"Couldn't write {ui.path_label(rc)} — add the line by hand."))
 
 
 def run(argv: list[str] | None = None) -> int:
     """Walk through everything workmap needs to know."""
     interactive = sys.stdin.isatty()
     print()
-    ui.render(ui.title_card(), stagger=False)
+    ui.render(ui.title_card([
+        "Where you keep your projects",
+        "Which agent you want to start",
+        "Switching on the `work` command",
+    ]), stagger=False)
     if not interactive:
-        ui.say(ui.note("  not a terminal: showing what setup would ask, "
-                       "changing nothing"))
+        ui.say(ui.note("  (Not a terminal, so this is only a preview — "
+                       "nothing will be saved.)"))
     print()
 
     roots = _setup_roots(interactive)
@@ -218,13 +238,17 @@ def run(argv: list[str] | None = None) -> int:
             cfg.setdefault("agents", {}).update(agents)
         cfg["default_agent"] = default_agent
         config.save_config(cfg)
-        ui.say("    " + ui.listing(f"saved to {ui.path_label(config.CONFIG_PATH)}", ok=True))
+        ui.say("    " + ui.listing(f"Saved to {ui.path_label(config.CONFIG_PATH)}", ok=True))
     _setup_shell(interactive)
 
     print()
     ui.render(ui.done_card([
-        f"{ui.bullet('work')}      pick a project and start on it",
-        f"{ui.bullet('workmap')}   the desk map",
+        ui.note("Try these:"),
+        "",
+        f"{ui.bullet('work')}      pick a project and start working",
+        f"{ui.bullet('workmap')}   see everything you have open",
+        "",
+        ui.note("Run `workmap setup` again any time to change this."),
     ]), stagger=False)
     print()
     return 0

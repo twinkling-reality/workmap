@@ -190,34 +190,54 @@ def spin(label: str, work):
     return box.get("value")
 
 
-def ask(label: str, default: str = "") -> str:
-    """A prompt that looks like it belongs to the panel above it."""
-    hint = f"  {_style('[' + default + ']', DIM)}" if default else ""
+def ask(question: str, *, enter_does: str, default: str = "") -> str:
+    """A question, and what the Enter key will do about it.
+
+    `enter_does` is not optional on purpose. The first version of this screen
+    rendered "change them? colon-separated paths [keep]" and the first person
+    to use it did not know that pressing Enter would move on — a prompt that
+    does not name its own default is a prompt you have to guess at.
+    """
     arrow = _style("›", fg(ACCENT))
+    hint = _style(f"(Enter = {enter_does})", DIM)
     try:
-        answer = input(f"  {arrow} {label}{hint}  ").strip()
+        answer = input(f"  {arrow} {question}  {hint}  ").strip()
     except (EOFError, KeyboardInterrupt):
         print()
         return default
     return answer or default
 
 
-def title_card() -> list[str]:
+def title_card(steps: list[str]) -> list[str]:
+    """What is about to happen, and how to get through it.
+
+    Listing the steps up front costs four lines and buys the thing every
+    setup screen is missing: knowing how long this is and what it wants.
+    """
     inner = width() - 4
-    return [
+    out = [
         box_top(inner, title=_style("workmap", BOLD)),
         box_row(inner),
-        box_row(inner, "  " + _style("Three things it cannot guess for you.", DIM)),
+        box_row(inner, "  " + _style("Let's get you set up.", BOLD)),
         box_row(inner),
-        box_bot(inner),
     ]
+    for i, step in enumerate(steps, 1):
+        out.append(box_row(inner, f"  {_style(str(i), fg(ACCENT), BOLD)}  {step}"))
+    out.append(box_row(inner))
+    out.append(box_row(inner, "  " + _style(
+        "Each question suggests an answer in grey.", DIM)))
+    out.append(box_row(inner, "  " + _style(
+        "Press Enter to take it, or type your own.", DIM)))
+    out.append(box_row(inner))
+    out.append(box_bot(inner))
+    return out
 
 
 def done_card(lines: list[str]) -> list[str]:
     inner = width() - 4
-    out = [box_top(inner, title=_style("ready", BOLD) if not colour()
-                   else fg(ACCENT) + BOLD + "ready" + RESET)]
-    out.append(box_row(inner))
+    head = (fg(ACCENT) + BOLD + "you're all set" + RESET if colour()
+            else "you're all set")
+    out = [box_top(inner, title=head), box_row(inner)]
     for line in lines:
         out.append(box_row(inner, "  " + line if line else ""))
     out.append(box_row(inner))

@@ -60,8 +60,9 @@ def run(argv: list[str] | None = None) -> int:
     home = build_home(base)
 
     print()
-    print(f"  demo machine: {home}")
-    print("  your own config, state and shell files are not touched.")
+    print("  This is a practice run on a pretend computer.")
+    print("  Answer anything you like — your real settings, shell files")
+    print("  and projects are not touched.")
     print()
     # The child writes straight to this terminal; flush first or the header
     # lands after the screens it introduces.
@@ -78,10 +79,11 @@ def run(argv: list[str] | None = None) -> int:
     finally:
         if keep:
             print()
-            print(f"  kept: {base}")
-            print(f"  poke at it with:  HOME={home} workmap projects")
+            print(f"  The pretend computer is still here: {home}")
+            print(f"  Look around it with:  HOME={home} workmap projects")
         else:
             shutil.rmtree(base, ignore_errors=True)
             print()
-            print("  demo machine deleted. --keep leaves it in place.")
+            print("  That was a practice run, so nothing was saved.")
+            print("  Run `workmap setup` when you want to do it for real.")
     return proc.returncode

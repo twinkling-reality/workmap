@@ -181,3 +181,73 @@ class DemoSandbox(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class SpeaksToTheUser(unittest.TestCase):
+    """Copy, held to the standard the first version failed.
+
+    That version opened with "Three things it cannot guess for you." — third
+    person, about the tool, telling you nothing — and prompted with
+    "change them? colon-separated paths [keep]", which never mentions that
+    Enter is what moves you on. The first person to use it did not know.
+    """
+
+    def prompts(self) -> list[str]:
+        """Every question setup can ask, as rendered."""
+        import io
+        from workmap import setup
+        asked = []
+
+        def record(question, *, enter_does, default=""):
+            asked.append(f"{question}  (Enter = {enter_does})")
+            return default
+
+        with mock.patch.object(setup.ui, "ask", record), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup.config, "save_config"), \
+             mock.patch.object(setup, "append_init", return_value=True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            setup.run([])
+        return asked
+
+    def test_every_question_says_what_enter_will_do(self):
+        found = self.prompts()
+        self.assertTrue(found, "setup asked nothing at all")
+        for question in found:
+            self.assertIn("Enter =", question,
+                          f"this prompt leaves you guessing: {question!r}")
+
+    def test_every_question_is_addressed_to_a_person(self):
+        for question in self.prompts():
+            self.assertTrue(question[0].isupper(),
+                            f"reads like a log line, not a question: {question!r}")
+            self.assertTrue(question.split("(")[0].strip().endswith("?"),
+                            f"not actually a question: {question!r}")
+
+    def test_ask_cannot_be_called_without_naming_the_default(self):
+        """The signature is what stops this regressing."""
+        with self.assertRaises(TypeError):
+            ui.ask("Where?")
+
+    def test_the_opening_card_says_what_is_about_to_happen(self):
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
+            text = " ".join(ui.title_card(["First thing", "Second thing"]))
+        self.assertIn("Let's get you set up", text)
+        self.assertIn("First thing", text)
+        self.assertIn("Second thing", text)
+        self.assertIn("Press Enter", text, "the key affordance must be stated")
+
+    def test_no_screen_talks_about_the_tool_in_the_third_person(self):
+        import io
+        from workmap import setup
+        buf = io.StringIO()
+        with mock.patch.object(setup.sys.stdin, "isatty", return_value=False), \
+             mock.patch.object(ui.sys, "stdout", buf), \
+             mock.patch("builtins.print", lambda *a, **k:
+                        buf.write(" ".join(str(x) for x in a) + "\n")):
+            setup.run([])
+        text = T.strip_ansi(buf.getvalue())
+        for phrase in ("it cannot", "it can't", "cannot guess"):
+            self.assertNotIn(phrase, text.lower(),
+                             f"talks about itself instead of to you: {phrase!r}")
