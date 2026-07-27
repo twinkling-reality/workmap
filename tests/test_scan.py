@@ -109,8 +109,8 @@ class Layering(unittest.TestCase):
     """
 
     # Each may import only from the ones above it.
-    LAYERS = ["themes", "config", "model", "procs", "terminal", "scan",
-              "layout", "actions", "tui"]
+    LAYERS = ["themes", "config", "model", "procs", "drivers", "terminal",
+              "scan", "layout", "actions", "tui"]
 
     @staticmethod
     def local_imports(path: Path) -> set:
@@ -130,8 +130,11 @@ class Layering(unittest.TestCase):
         rank = {name: i for i, name in enumerate(self.LAYERS)}
         offenders = []
         for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
-            name = "tui" if path.parent.name == "tui" else path.stem
-            if name not in rank or path.stem == "__init__":
+            name = (path.parent.name if path.parent.name in ("tui", "drivers")
+                    else path.stem)
+            if name not in rank:
+                continue
+            if path.stem == "__init__" and name not in ("tui", "drivers"):
                 continue
             for dep in sorted(self.local_imports(path)):
                 if dep in rank and rank[dep] >= rank[name]:
@@ -142,27 +145,29 @@ class Layering(unittest.TestCase):
         """A layer nobody kept up to date would let anything through."""
         on_disk = {p.stem for p in REPO.joinpath("workmap").glob("*.py")
                    if p.stem != "__init__"}
-        on_disk.add("tui")
+        on_disk.update(("tui", "drivers"))
         # Entry points and leaves that sit outside the stack, by design.
         outside = {"cli", "setup", "demo", "shell", "audit"}
         self.assertEqual(sorted(on_disk - outside), sorted(self.LAYERS),
                          "a module appeared or moved without the layer list "
                          "or the README being updated")
 
-    def test_only_terminal_py_speaks_applescript(self):
+    def test_only_a_driver_speaks_applescript(self):
+        """The seam that makes a second emulator a new file rather than a
+        diff. Nothing outside drivers/ may talk to an application."""
         offenders = []
         for path in REPO.joinpath("workmap").rglob("*.py"):
-            if path.name == "terminal.py":
+            if path.parent.name == "drivers":
                 continue
             body = path.read_text()
             if "tell application" in body or "osascript" in body:
-                offenders.append(path.name)
+                offenders.append(str(path.relative_to(REPO)))
         self.assertEqual(offenders, [])
 
     def test_the_applescript_check_can_actually_fail(self):
         """The grep above is only worth having if it catches something. This
         is the same check run against a file that does speak AppleScript."""
-        body = REPO.joinpath("workmap", "terminal.py").read_text()
+        body = REPO.joinpath("workmap", "drivers", "apple_terminal.py").read_text()
         self.assertTrue("tell application" in body or "osascript" in body)
 
     def test_the_rules_cannot_run_or_signal_anything(self):

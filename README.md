@@ -112,8 +112,8 @@ colour derived from its name. Set an agent to `""` to take it off the list.
 
 ## Known limits
 
-- Terminal.app only. A second driver reimplements one file and the contract is
-  written down, but none has been written, so that seam is untested.
+- Terminal.app only. Drivers are pluggable and the contract is checked by a
+  conformance suite, but only one driver exists, so the seam is untested.
 - Some background processes are not classified, `node .../bin/daemon.mjs`
   among them. Naming them from their path is what once had workmap SIGKILLing
   a running app's helpers in a loop, so it's deliberately left alone. The cost

@@ -12,7 +12,8 @@ Each imports only from the ones above it:
 | `config.py` | settings file, colour assignment |
 | `model.py` | dataclasses and the classification rules |
 | `procs.py` | `ps` / `lsof` / `vm_stat` / signals |
-| `terminal.py` | **the only AppleScript in the codebase** |
+| `drivers/` | one module per terminal emulator, **the only AppleScript** |
+| `terminal.py` | picks a driver from `$TERM_PROGRAM` and re-exports it |
 | `scan.py` | build the map |
 | `layout.py` | screen geometry for `organize` |
 | `actions.py` | everything that changes the world |
@@ -54,32 +55,43 @@ would run it.
 
 ## Writing another terminal driver
 
-Only one exists: Terminal.app, via AppleScript. A second one reimplements
-`terminal.py` and nothing else, so what counts as "this file" is written down
-at the top of it. The contract:
+Three steps:
 
-```
-list_terminal_tabs()      -> [{window_id, title, tty, profile}]
-terminal_status()         -> {"ok": bool, "reason": str}
-owner_pids(rows)          -> pids of the emulator itself
-list_profiles()           -> [{name, swatch}]
-available_profile_names() -> {str}
-unsupported_host()        -> "" or why this driver cannot drive what you are in
+1. Write `drivers/<name>.py` defining everything in `drivers.CONTRACT`. There
+   is no base class, because two drivers talking to two different applications
+   have no implementation in common, only a shape.
+2. Add it to `drivers.BY_TERM_PROGRAM`.
+3. Make it pass `tests/test_driver_contract.py`, which runs against every
+   module in the package. Adding a driver adds a column, not a file.
 
-set_window_titles / apply_profile / place_windows / close_windows
-paint_front_window / set_front_title / focus_window / ensure_title_settings
-```
+Nothing else in the codebase should need to know it exists. `terminal.py`
+picks one at import and re-exports the contract, so consumers never name a
+driver.
 
-`owner_pids` is the one that is easy to leave out and expensive to get wrong.
-The leftover sweep decides a process is nobody's by walking its ancestry, and
-the emulator is what makes a process somebody's. On the Terminal.app driver
-that happened to work for free, because Terminal.app is a `.app` bundle and the
-sweep already skips anything descended from one, so every session was
-protected by accident rather than by intent. A driver whose emulator is not an
-app bundle would quietly lose that protection and start offering live sessions
-for killing.
+The contract lives in `drivers/__init__.py` as a dict of name to purpose, and
+the conformance suite reads those keys, so adding a capability and forgetting
+to check for it is not possible.
 
-No second driver has been written, so the seam is an assertion, not a fact.
+**`owner_pids` is the one that is easy to leave out and expensive to get
+wrong.** The leftover sweep decides a process is nobody's by walking its
+ancestry, and the emulator is what makes a process somebody's. On the
+Terminal.app driver that worked for free, because Terminal.app is a `.app`
+bundle and the sweep already skips anything descended from one, so every
+session was protected by accident rather than by intent. A driver whose
+emulator is a plain Homebrew binary has no such luck: get this wrong and
+workmap offers every live session on the machine for killing.
+
+That is worth knowing when picking which emulator to support next. iTerm2 maps
+onto this contract almost one to one and has by far the most users, but it is
+also a `.app`, so it would inherit the same accident and prove nothing about
+whether the contract is load-bearing. WezTerm and kitty install as plain
+binaries, which makes them a real test of the seam and a smaller audience.
+
+One driver exists, so the suite is currently one module passing its own exam.
+It is still worth having: it turns a paragraph into something that fails, and
+it is what a second driver gets written against instead of somebody's memory
+of what the first one did. Checked by writing a deliberately broken driver:
+six of its checks bit, including `owner_pids`.
 
 ## Tests
 
@@ -87,7 +99,7 @@ No second driver has been written, so the seam is an assertion, not a fact.
 python3 -m unittest discover -s tests -t tests
 ```
 
-322 tests, about six seconds, no Terminal and no real processes: every OS call
+351 tests, about six seconds, no Terminal and no real processes: every OS call
 is stubbed. They cover the kill path (who gets signalled, and who is spared),
 the AppleScript the driver builds by hand, the display-width model (CJK and
 emoji in tab titles skew any `len()`-based layout), a whole-screen render at

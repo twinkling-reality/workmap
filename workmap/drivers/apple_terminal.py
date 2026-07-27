@@ -1,0 +1,445 @@
+"""The only module that speaks AppleScript. The terminal driver.
+
+Everything macOS-and-Terminal.app-specific is behind this seam. A driver for
+another emulator reimplements this file and nothing else, so what counts as
+"this file" has to be written down:
+
+    list_terminal_tabs()  -> [{window_id, title, tty, profile}]
+    terminal_status()     -> {"ok": bool, "reason": str}
+    owner_pids(rows)      -> pids of the emulator itself
+    list_profiles()       -> [{name, swatch}]
+    available_profile_names() -> {str}
+    unsupported_host()    -> "" or why this driver cannot drive what you are in
+
+    set_window_titles / apply_profile / place_windows / close_windows
+    paint_front_window / set_front_title / focus_window / ensure_title_settings
+
+`owner_pids` is the one that is easy to leave out and expensive to get wrong.
+The leftover sweep decides a process is nobody's by walking its ancestry; the
+emulator is what makes a process somebody's. On this driver that happened to
+work for free, because Terminal.app is a .app bundle and the sweep already
+skips anything descended from one, so every process in every tab was
+protected by accident rather than by intent. A driver whose emulator is not an
+app bundle would have quietly lost that protection and started offering live
+sessions for killing. It is explicit now.
+"""
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from ..procs import run_safe
+from ..themes import ASSIGN_ORDER, PROFILE_SWATCHES
+
+# What this driver drives.
+HOST_APP = "Terminal.app"
+HOST_EXECUTABLE = "Terminal.app/Contents/MacOS/Terminal"
+HOST_TERM_PROGRAM = "Apple_Terminal"   # what Terminal.app sets in the env
+
+
+# Serialize all Terminal AppleScript. Concurrent osascript calls + Shell/Window
+# menus = Terminal UI freeze (dropdown stuck open until force-quit).
+# Runtime state, deliberately not inside the source tree: every copy of
+# workmap (checkout, pipx, uv tool) must contend for the *same* lock, and a
+# pip-installed package has no business writing into site-packages.
+_TERMINAL_LOCK = Path.home() / ".local" / "state" / "workmap" / "terminal.lock"
+
+_titles_simplified = False
+
+# Why the last Terminal query failed, so the UI can say so instead of
+# rendering an empty desk and implying nothing is open.
+_terminal_status: dict = {"ok": True, "reason": ""}
+
+
+def terminal_status() -> dict:
+    return dict(_terminal_status)
+
+
+def owner_pids(rows: list[dict]) -> set[int]:
+    """The emulator's own processes, from a `ps` snapshot.
+
+    Anything descended from one of these is a live session someone is sitting
+    in, not a leftover. Part of the driver contract. See the module
+    docstring for why this must not be left to inference.
+    """
+    return {r["pid"] for r in rows if HOST_EXECUTABLE in r["cmd"]}
+
+
+def unsupported_host() -> str:
+    """Why this driver cannot drive the terminal you are actually in.
+
+    Running workmap inside iTerm2 or Ghostty is not an error, but it is not
+    what it looks like either: the AppleScript queries answer for Terminal.app
+    windows, so you get a map of a desk that is not the one in front of you.
+    Say so rather than showing an empty or misleading one.
+    """
+    current = os.environ.get("TERM_PROGRAM", "").strip()
+    if not current or current == HOST_TERM_PROGRAM:
+        return ""
+    return f"showing {HOST_APP} windows only: this looks like {current}"
+
+
+def _note_terminal(ok: bool, reason: str = "") -> None:
+    _terminal_status["ok"] = ok
+    _terminal_status["reason"] = reason
+
+
+def as_string(value: str) -> str:
+    """A Python string as the body of an AppleScript string literal.
+
+    Backslash first, then quote. The other order is not a style preference:
+    it escapes the quote, then escapes the backslash it just wrote, and the
+    literal reopens. Any function here that builds a script by concatenation
+    has to go through this.
+
+    The bug this closes was real and reachable. Escaping only quotes left a
+    name ending in a backslash able to close the literal early, after which
+    the rest of the name was parsed as AppleScript rather than data:
+
+        profile = 'Basic\\" & (do shell script "...") --'
+
+    ran the shell command. Profile names come from the config file and from
+    Terminal's own settings sets, so this is not attacker-facing on a healthy
+    machine, but it is arbitrary code execution from a string this module
+    treats as untrusted everywhere else.
+
+    Control characters are dropped rather than escaped. A tab title with a
+    newline in it is not a title anyone wanted, and leaving them in means
+    every caller has to reason about a second way to end a line.
+    """
+    cleaned = "".join(
+        " " if ch in "\t\n\r" else ch
+        for ch in value if (ch >= " " and ch != "\x7f") or ch in "\t\n\r"
+    )
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _osascript(script: str, *, timeout: float = 8.0) -> str:
+    """Run AppleScript against Terminal under a process lock + timeout.
+
+    Without this, paint/refresh/organize pile up Apple Events on Terminal's
+    main thread and menus (Shell → New Tab, etc.) freeze mid-open.
+    """
+    _TERMINAL_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(_TERMINAL_LOCK, "a+", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            out = subprocess.check_output(
+                ["osascript"],
+                input=script,
+                text=True,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+            )
+            _note_terminal(True)
+            return out
+        except subprocess.TimeoutExpired:
+            _note_terminal(False, "Terminal isn't responding")
+        except subprocess.CalledProcessError as exc:
+            err = (exc.stderr or "").strip()
+            if "-1743" in err or "not allowed" in err.lower():
+                reason = "macOS hasn't authorised Terminal automation"
+            elif "-600" in err or "not running" in err.lower():
+                reason = "Terminal isn't running"
+            else:
+                reason = "Terminal automation failed"
+            _note_terminal(False, reason)
+        except OSError:
+            _note_terminal(False, "could not run osascript")
+        return ""
+
+_profiles_cache: list[dict] | None = None
+
+
+def list_profiles(*, refresh: bool = False) -> list[dict]:
+    """Terminal's settings sets, cached. Otherwise it is an osascript
+    round-trip per redraw for a list that only changes when you edit
+    Terminal's preferences."""
+    global _profiles_cache
+    if _profiles_cache is not None and not refresh:
+        return list(_profiles_cache)
+    script = '''
+tell application "Terminal"
+  set out to ""
+  repeat with s in settings sets
+    set out to out & (name of s) & linefeed
+  end repeat
+  return out
+end tell
+'''
+    raw = _osascript(script, timeout=4.0)
+    if not raw.strip():
+        raw = "\n".join(PROFILE_SWATCHES.keys())
+    names = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    out = []
+    for name in names:
+        sw = PROFILE_SWATCHES.get(name, {"bg": "#333", "fg": "#eee", "rail": "#666"})
+        out.append({"name": name, "swatch": sw})
+    # stable order: assign order first, then the rest
+    order = {n: i for i, n in enumerate(ASSIGN_ORDER)}
+    out.sort(key=lambda p: (order.get(p["name"], 100), p["name"]))
+    _profiles_cache = out
+    return list(out)
+
+_available_profiles: set[str] | None = None
+
+
+def available_profile_names() -> set[str]:
+    global _available_profiles
+    if _available_profiles is None:
+        _available_profiles = {p["name"] for p in list_profiles()}
+    return _available_profiles
+
+
+def list_terminal_tabs() -> list[dict]:
+    """List Terminal windows/tabs with a light, race-safe AppleScript.
+
+    Snapshot window ids first (don't iterate a live `windows` list, that
+    throws -1728 when tabs open/close mid-scan and blocks Shell menus).
+    Skip `busy` and `processes`: ps already has that, and those queries are
+    the expensive main-thread work.
+
+    Properties are read for every tab at once rather than a tab at a time.
+    Each property access is an Apple Event onto Terminal's main thread and
+    they cost about 5ms each, so asking per tab made the whole scan scale with
+    the number of tabs open: measured on a real desk, 9 tabs took 0.57s and 49
+    took 3.7s, heading for the timeout below at somewhere under a hundred.
+    `tty of every tab` is one event for the lot, which leaves the cost
+    proportional to windows instead. Same output, verified against the
+    per-tab version on a live desk.
+    """
+    script = r'''
+tell application "Terminal"
+  set out to ""
+  set widList to {}
+  try
+    set widList to id of every window
+  end try
+  repeat with wid in widList
+    try
+      set w to window id wid
+      set out to out & "WINDOW|" & wid & "|" & (name of w) & linefeed
+      set ttys to tty of every tab of w
+      set sets to name of current settings of every tab of w
+      repeat with i from 1 to (count of ttys)
+        set tn to item i of ttys
+        set sn to item i of sets
+        if tn is missing value then set tn to ""
+        if sn is missing value then set sn to ""
+        set out to out & "TAB|" & wid & "|" & tn & "|profile=" & sn & linefeed
+      end repeat
+    end try
+  end repeat
+  return out
+end tell
+'''
+    # Generous, because the honest reason this takes a while is usually a big
+    # desk rather than a wedged Terminal, and reporting "Terminal isn't
+    # responding" to someone with sixty tabs open would be a lie.
+    raw = _osascript(script, timeout=20.0)
+    if not raw.strip():
+        return []
+    windows: dict[int, str] = {}
+    tabs: list[dict] = []
+    # Both record types put the free-text field last and split up to it, so a
+    # window title or a profile name containing the separator stays whole. A
+    # line whose id is not a number is not one of ours: window titles are
+    # written by whatever is running in the tab, and a newline in one would
+    # otherwise turn the rest of that title into a record of its own.
+    for line in raw.splitlines():
+        try:
+            if line.startswith("WINDOW|"):
+                _, wid_s, name = line.split("|", 2)
+                windows[int(wid_s)] = name
+                continue
+            if not line.startswith("TAB|"):
+                continue
+            _, wid_s, tty, rest = line.split("|", 3)
+            wid = int(wid_s)
+        except ValueError:
+            continue
+        profile = rest[len("profile="):] if rest.startswith("profile=") else ""
+        tabs.append({
+                "window_id": wid,
+                "title": windows.get(wid, ""),
+                "tty": tty,
+                "busy": False,
+                "procs": "",
+                "profile": profile,
+            })
+    return tabs
+
+
+def desktop_bounds() -> tuple[int, int, int, int]:
+    raw = run_safe([
+        "osascript", "-e",
+        'tell application "Finder" to get bounds of window of desktop'
+    ], timeout=5.0).strip()
+    nums = [int(x) for x in re.findall(r"\d+", raw)]
+    if len(nums) >= 4:
+        return nums[0], nums[1], nums[2], nums[3]
+    return 0, 0, 1440, 900
+
+
+def paint_front_window(profile: str) -> None:
+    safe = as_string(profile)
+    script = f'''
+tell application "Terminal"
+  set current settings of selected tab of front window to settings set "{safe}"
+end tell
+'''
+    _osascript(script, timeout=3.0)
+
+
+def apply_profile(window_ids: list[int], profile: str) -> None:
+    if not window_ids:
+        return
+    safe = as_string(profile)
+    lines = ['tell application "Terminal"']
+    for wid in window_ids:
+        lines.append(f"set w to first window whose id is {wid}")
+        lines.append("repeat with t in tabs of w")
+        lines.append(f'set current settings of t to settings set "{safe}"')
+        lines.append("end repeat")
+    lines.append("end tell")
+    _osascript("\n".join(lines), timeout=6.0)
+
+
+def set_window_title(window_id: int, title: str) -> None:
+    set_window_titles({window_id: title})
+
+
+def set_window_titles(titles: dict[int, str]) -> None:
+    """Batch custom titles into one AppleScript (avoids N main-thread hits)."""
+    if not titles:
+        return
+    lines = ['tell application "Terminal"']
+    for wid, title in titles.items():
+        safe = as_string(title)
+        lines.append("try")
+        lines.append(f"  set w to first window whose id is {wid}")
+        lines.append("  repeat with t in tabs of w")
+        lines.append(f'    set custom title of t to "{safe}"')
+        lines.append("  end repeat")
+        lines.append("end try")
+    lines.append("end tell")
+    _osascript("\n".join(lines), timeout=6.0)
+
+
+def set_front_title(title: str) -> None:
+    safe = as_string(title)
+    script = f'''
+tell application "Terminal"
+  set custom title of selected tab of front window to "{safe}"
+end tell
+'''
+    _osascript(script, timeout=3.0)
+
+
+def ensure_title_settings() -> None:
+    """Idempotent: only rewrite profile title prefs once per process."""
+    global _titles_simplified
+    if _titles_simplified:
+        return
+    simplify_title_settings()
+    _titles_simplified = True
+
+
+def simplify_title_settings() -> None:
+    """Turn off noisy Terminal title bits (command path, 80×24) on known profiles."""
+    names = [
+        "Basic", "Ocean", "Grass", "Homebrew", "Red Sands", "Pro", "Novel",
+        "Silver Aerogel", "Man Page", "Solid Colors", "Clear Dark", "Clear Light",
+    ]
+    lines = ['tell application "Terminal"']
+    for n in names:
+        safe = as_string(n)
+        lines.append('try')
+        lines.append(f'  tell settings set "{safe}"')
+        lines.append("    set title displays window size to false")
+        lines.append("    set title displays shell path to false")
+        lines.append("    set title displays custom title to true")
+        lines.append("  end tell")
+        lines.append("end try")
+    lines.append("end tell")
+    _osascript("\n".join(lines), timeout=5.0)
+
+
+def focus_window(window_id: int) -> None:
+    script = f'''
+tell application "Terminal"
+  activate
+  set w to first window whose id is {window_id}
+  set index of w to 1
+end tell
+'''
+    _osascript(script, timeout=3.0)
+
+
+def place_windows(placements: list[tuple[int, tuple[int, int, int, int]]],
+                  *, front_first: bool = True) -> None:
+    """Move/resize windows in one Apple Event. `placements` is (id, bounds)."""
+    if not placements:
+        return
+    lines = ['tell application "Terminal"', "activate"]
+    for wid, (x1, y1, x2, y2) in placements:
+        lines += [
+            "try",
+            f"  set w to first window whose id is {wid}",
+            "  try",
+            "    set visible of w to true",
+            "  end try",
+            "  try",
+            "    set miniaturized of w to false",
+            "  end try",
+            f"  set bounds of w to {{{x1}, {y1}, {x2}, {y2}}}",
+        ]
+        if front_first:
+            lines.append("  set index of w to 1")
+        lines.append("end try")
+    lines.append("end tell")
+    _osascript("\n".join(lines), timeout=6.0)
+
+
+def close_windows(window_ids: list[int]) -> int:
+    """Close these Terminal windows. Returns how many actually closed.
+
+    Not how many were asked to close, which is what this used to return.
+    Terminal puts a sheet on any window with something still running in it
+    ("Closing this tab will terminate the running process X"), and `close`
+    returns straight away without waiting for the answer. So the window stays
+    on screen, wearing a dialog, while workmap reports it closed.
+
+    Which windows are left is the only honest answer, so it asks. Dismissing
+    the sheet is deliberately not attempted: agreeing to it kills whatever is
+    running in that tab, and workmap has two keys that already do that on
+    purpose. The user gets told what is waiting for them instead.
+    """
+    if not window_ids:
+        return 0
+    lines = ['tell application "Terminal"']
+    for wid in window_ids:
+        lines += ["try", f"  close (first window whose id is {wid})", "end try"]
+    # Terminal needs a moment to take a window down before it stops answering
+    # for it; without this the survivor check races the close it just asked for.
+    lines.append("delay 0.4")
+    lines.append('set out to ""')
+    # A closed window stays addressable: Terminal answers for it with
+    # `visible` false and no tabs rather than raising. So the test is whether
+    # it still has a tab, which is also what makes a window show up on the desk
+    # map at all. One definition of "open", used in both places.
+    for wid in window_ids:
+        lines += ["try",
+                  f"  if (count of tabs of window id {wid}) > 0 then",
+                  f'    set out to out & "{wid}" & linefeed',
+                  "  end if",
+                  "end try"]
+    lines += ["return out", "end tell"]
+    raw = _osascript("\n".join(lines), timeout=10.0)
+    if not terminal_status()["ok"]:
+        return 0
+    survivors = {ln.strip() for ln in raw.splitlines() if ln.strip()}
+    return len([w for w in window_ids if str(w) not in survivors])

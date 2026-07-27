@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The scripts terminal.py builds by hand.
+"""The scripts the Terminal.app driver builds by hand.
 
-terminal.py is the one module that assembles a program out of strings, and the
-strings are names off the disk and out of the config file. Everything here is
+It is the one module that assembles a program out of strings, and the strings
+are names off the disk and out of the config file. Everything here is
 about one question: does a name stay data, or can it become code?
 
 The scripts are checked by decoding them the way AppleScript would rather than
@@ -20,7 +20,11 @@ from unittest import mock
 
 import _helpers  # noqa: F401  (redirects state dir before workmap imports)
 
-from workmap import terminal
+# The driver itself, not the selector in terminal.py. Everything here is about
+# the AppleScript one specifically: how it escapes a name, what it does with a
+# window Terminal refuses to close. A second driver gets its own file, and
+# `test_driver_contract.py` is what both have to satisfy.
+from workmap.drivers import apple_terminal as terminal
 
 # Names that end a string literal early if the escaping is wrong, plus the
 # ones a directory on a real disk can actually have.

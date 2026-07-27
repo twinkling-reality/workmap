@@ -17,6 +17,7 @@ from _helpers import ps_table
 from pathlib import Path
 
 from workmap import model, procs, scan
+from workmap.drivers import apple_terminal
 from workmap.model import Session, classify_cmd
 
 # A Claude Code bash tool shell. It is /bin/zsh. The `.claude/` in the snapshot
@@ -390,7 +391,7 @@ class UnsupportedHost(unittest.TestCase):
     def test_the_supported_host_says_nothing(self):
         from workmap import terminal
         with mock.patch.dict(os.environ,
-                             {"TERM_PROGRAM": terminal.HOST_TERM_PROGRAM}):
+                             {"TERM_PROGRAM": apple_terminal.HOST_TERM_PROGRAM}):
             self.assertEqual(terminal.unsupported_host(), "")
 
     def test_an_unset_variable_is_not_treated_as_a_mismatch(self):
