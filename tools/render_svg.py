@@ -146,10 +146,39 @@ BLOCKS = {
 }
 
 
-def to_svg(lines: list[str], title: str = "") -> str:
-    cols = max((T.visible_len(ln) for ln in lines), default=80)
+def ink_width(line: str) -> int:
+    """Display columns up to the last thing that puts ink on the canvas.
+
+    Trailing padding is real width in a terminal, which is as wide as it is
+    whatever is written in it, and no width at all in a picture. Measuring it
+    made desk.svg 93 columns wide around a 66 column box, a third of the
+    image blank.
+    """
+    used = end = 0
+    for chunk, style in runs(line):
+        width = T.disp_width(chunk)
+        if style[1]:                       # a background colour is ink
+            end = used + width
+        elif chunk.rstrip():
+            end = used + T.disp_width(chunk.rstrip())
+        used += width
+    return end
+
+
+def to_svg(lines: list[str], title: str = "", *,
+           cols: int | None = None, rows: int | None = None) -> str:
+    """One frame as SVG. `cols`/`rows` fix the canvas across a set of frames.
+
+    Without them every frame sizes itself, and a shorter frame produced a
+    smaller SVG document inside the fixed window Chrome was given: both GIFs
+    visibly shrank and showed a white band partway through.
+    """
+    if cols is None:
+        cols = max((ink_width(ln) for ln in lines), default=80)
+    if rows is None:
+        rows = len(lines)
     w = cols * CW + PAD * 2
-    h = len(lines) * LH + PAD * 2
+    h = rows * LH + PAD * 2
     body = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}" '
         f'height="{h:.0f}" viewBox="0 0 {w:.0f} {h:.0f}" '

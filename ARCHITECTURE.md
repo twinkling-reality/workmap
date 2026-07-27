@@ -40,7 +40,8 @@ and one `top` sample overlapped on a thread. Every action takes an optional
 **Kill what you were shown.** `kill_sessions()` takes the exact sessions behind
 the confirmation prompt. Re-scanning at that moment would mean confirming one
 set of processes and killing another. The prompt names those processes, because
-a count and a size are not something anyone can check.
+a count and a size are not something anyone can check. It names five and counts
+the rest, because the footer cannot scroll; `workmap kill -n` names them all.
 
 **Ask the emulator per window, not per tab.** Every AppleScript property access
 is an Apple Event onto Terminal's main thread, at roughly 5ms each. Reading
@@ -111,7 +112,7 @@ six of its checks bit, including `owner_pids`.
 python3 -m unittest discover -s tests -t tests
 ```
 
-351 tests, about six seconds, no Terminal and no real processes: every OS call
+393 tests, about six seconds, no Terminal and no real processes: every OS call
 is stubbed. They cover the kill path (who gets signalled, and who is spared),
 the AppleScript the driver builds by hand, the display-width model (CJK and
 emoji in tab titles skew any `len()`-based layout), a whole-screen render at
@@ -143,7 +144,11 @@ locally for weeks and failed the first time CI saw it.
 animations by composing real frames through the real render path against a
 process table that never existed. No recording, no private repository names,
 and nothing that can claim a layout the tool does not have. A test regenerates
-the SVGs and fails if what is committed has drifted.
+the SVGs and fails if what is committed has drifted. The GIFs go through Chrome
+and ffmpeg, whose output is not byte-stable, so they are checked for existence
+and re-run by hand. They are rasterised at twice their layout size, because the
+README shows them at that size and a browser scaling a GIF up interpolates
+every glyph.
 
 `tools/stage_desk.py` is the other half: it builds a real desk out of a
 sandbox root, for when you want to record an actual screen rather than

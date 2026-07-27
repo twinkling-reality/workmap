@@ -28,7 +28,8 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tools"))
 
-from render_svg import desk, frame, to_svg, CW, LH, PAD, FS, BG, FG, runs  # noqa: E402
+from render_svg import (desk, frame, ink_width, to_svg, CW, LH, PAD, FS,  # noqa: E402
+                        BG, FG, runs)
 from unittest import mock                                                  # noqa: E402
 
 CHROME = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -45,11 +46,18 @@ def chrome() -> str:
     sys.exit("needs Chrome or Chromium to rasterise the frames")
 
 
+# Rasterise at twice the layout size. The README displays these at their
+# logical width, so a 1x render was being scaled up by the browser and every
+# glyph came out interpolated. Chrome does the supersampling for us.
+SCALE = 2
+
+
 def png(svg_text: str, out: Path, tmp: Path, width: int, height: int) -> None:
     src = tmp / "frame.svg"
     src.write_text(svg_text, encoding="utf-8")
     subprocess.run(
         [chrome(), "--headless", "--disable-gpu", "--hide-scrollbars",
+         f"--force-device-scale-factor={SCALE}",
          f"--screenshot={out}", f"--window-size={width},{height}",
          f"file://{src}"],
         capture_output=True, check=False,
@@ -105,20 +113,29 @@ def desk_frames() -> list[tuple[list[str], int]]:
     # scan that would follow is replaced with the desk minus what was quit.
     quit_pids = {p for s in d._armed_sessions for p in s.pids}
 
-    def refreshed():
+    def rescanned():
+        """What build_projects() would return once those pids are gone."""
         for project in d.projects:
             project.sessions = [s for s in project.sessions
                                 if not (set(s.pids) & quit_pids)]
-        d.projects = [p for p in d.projects if p.sessions]
-        d.tracked = sum(p.mb for p in d.projects)
-        d.bg_all = sum(1 for p in d.projects for s in p.sessions
-                       if s.kind == "bg")
-        d.cursor = min(d.cursor, len(d.projects) - 1)
+        return [p for p in d.projects if p.sessions]
 
-    with mock.patch.object(sys.modules["workmap.tui.app"].actions,
-                           "kill_sessions",
+    # The real refresh_data() runs. A stub of it used to stand in, and its
+    # cursor rule was `min(cursor, len - 1)` where the real one keeps the
+    # selection by project name and falls back to the first: after the project
+    # under the cursor disappeared the two landed on different rows, so the
+    # payoff frame showed a selection the shipped code cannot produce.
+    app = sys.modules["workmap.tui.app"]
+    with mock.patch.object(app.actions, "kill_sessions",
                            return_value={"sessions": 3, "pids": 3, "mb": 433}), \
-         mock.patch.object(d, "refresh_data", refreshed):
+         mock.patch.object(app.scan, "build_projects", rescanned), \
+         mock.patch.object(app.procs, "mem_summary", return_value=d.mem), \
+         mock.patch.object(app.terminal, "list_profiles",
+                           return_value=[{"name": n} for n in d.profiles]), \
+         mock.patch.object(app.terminal, "terminal_status",
+                           return_value={"ok": True, "reason": "", "fix": ""}), \
+         mock.patch.object(app.terminal, "unsupported_host", return_value=""), \
+         mock.patch.object(app, "roots_advice", return_value=""):
         d._handle_list("y")
     out.append((frame(d, COLS, ROWS), 26))       # gone, and the total is down
     return out
@@ -177,7 +194,7 @@ def build(name: str, frames, title: str) -> None:
     # each as it is rendered gives ffmpeg a stream whose dimensions change
     # halfway through, which it refuses to concatenate, and rightly: the
     # frames would jump.
-    cols = max((_visible(line) for lines, _ in frames for line in lines),
+    cols = max((_ink(line) for lines, _ in frames for line in lines),
                default=80)
     rows = max(len(lines) for lines, _ in frames)
     width = int(cols * CW + PAD * 2) + 20
@@ -190,7 +207,12 @@ def build(name: str, frames, title: str) -> None:
             # Pad every frame to the tallest, so the canvas never resizes.
             padded = list(lines) + [""] * (rows - len(lines))
             out = tmp / f"{i:03d}.png"
-            png(to_svg(padded, title), out, tmp, width, height)
+            # One canvas for every frame. to_svg used to size each one from
+            # its own longest line, so a shorter frame produced a smaller
+            # document inside this fixed window and the picture shrank and
+            # showed a white band partway through the animation.
+            png(to_svg(padded, title, cols=cols, rows=rows), out, tmp,
+                width, height)
             paths.append(out)
             holds.append(hold)
         assemble(paths, docs / name, holds)
@@ -198,9 +220,8 @@ def build(name: str, frames, title: str) -> None:
     print(f"  wrote {docs / name}  ({size // 1024} KB, {len(frames)} frames)")
 
 
-def _visible(line: str) -> int:
-    from workmap.tui.text import visible_len
-    return visible_len(line)
+def _ink(line: str) -> int:
+    return ink_width(line)
 
 
 def main() -> int:
