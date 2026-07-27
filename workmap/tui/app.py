@@ -358,7 +358,7 @@ class Desk:
     def _color_body(self, inner: int) -> list[str]:
         p = self.current()
         if not p:
-            return [f"{DIM}no project selected{RESET}"]
+            return [f"{DIM}No project selected.{RESET}"]
         names = self.profiles or list(PROFILE_ANSI.keys())
         lines = []
         for i, name in enumerate(names):
@@ -668,11 +668,24 @@ class Desk:
             if result["servers_stopped"]:
                 self.message = (f"Stopped the servers and "
                                 f"{plural(quit_n, 'orphan')} on "
-                                f"{self.label_of(p)}")
+                                f"{self.label_of(p)}.")
             else:
-                why = result["reason"] or "no servers to stop"
+                # `devstack` is a separate tool this key asks to bring servers
+                # down, and it is named nowhere a user would have read. Say
+                # what happened to them, not what the program is called.
+                why = result["reason"]
+                if not why:
+                    note = "There were no servers to stop."
+                elif why == "devstack not installed":
+                    note = ("No server manager is installed, so only the "
+                            "orphans were quit.")
+                elif why == "devstack timed out":
+                    note = ("The server manager took too long, so only the "
+                            "orphans were quit.")
+                else:
+                    note = f"The server manager could not stop them: {why}."
                 self.message = (f"Quit {plural(quit_n, 'orphan')} on "
-                                f"{self.label_of(p)}. Servers: {why}")
+                                f"{self.label_of(p)}. {note}")
             return
         if kind == "close_wins" and p:
             asked = len(p.window_ids)
@@ -683,13 +696,14 @@ class Desk:
                 # to terminate what is running in them. Saying so beats a
                 # number that does not match what is on screen.
                 self.message = (
-                    f"closed {n} of {asked} window(s) for {self.label_of(p)}; "
-                    f"Terminal is asking about what's still running in "
-                    f"{asked - n}"
+                    f"Closed {n} of {plural(asked, 'window')} for "
+                    f"{self.label_of(p)}. Terminal is asking about what's "
+                    f"still running in the other {asked - n}."
                 )
             else:
                 self.message = (
-                    f"closed {n} Terminal window(s) for {self.label_of(p)}")
+                    f"Closed {plural(n, 'Terminal window')} for "
+                    f"{self.label_of(p)}.")
             return
         self.message = ""
 
@@ -774,7 +788,8 @@ class Desk:
             result = actions.organize_all(projects=self.projects)
             self.refresh_data()
             if not result.get("ok"):
-                self.message = result.get("reason", "Could not lay that out")
+                self.message = (f"Nothing to lay out: "
+                                f"{result.get('reason', 'no Terminal windows')}.")
             else:
                 self.message = (
                     f"Laid out {plural(result.get('projects', 0), 'project')}, "
@@ -796,12 +811,14 @@ class Desk:
             return True
         if key == "o":
             if not p.window_ids:
-                self.message = "no Terminal windows for this project"
+                self.message = (f"{self.label_of(p)} has no Terminal "
+                                f"windows to lay out.")
                 return True
             result = actions.organize_project(p.name, projects=self.projects)
             self.refresh_data()
             if not result.get("ok"):
-                self.message = result.get("reason", "organize failed")
+                self.message = (f"Nothing to lay out for {self.label_of(p)}: "
+                                f"{result.get('reason', 'no Terminal windows')}.")
             elif result.get("merged"):
                 self.message = f"Gathered {self.label_of(p)} into one window"
             else:

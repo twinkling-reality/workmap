@@ -69,6 +69,55 @@ def messages() -> dict:
     d.cursor = -1
     d._handle_list("k")
     out["k/all"] = strip_ansi(d.message)
+    out.update(answers())
+    return out
+
+
+def answers() -> dict:
+    """What each confirmation says *after* `y`, by the key that armed it.
+
+    These were reachable by no test at all, which is how `window(s)` and two
+    lowercase log lines survived a rule that exists to stop exactly those.
+    """
+    out = {}
+    plans = {
+        "k": dict(kill_sessions=mock.Mock(
+            return_value={"sessions": 2, "mb": 562, "pids": 2})),
+        "k/all": dict(kill_sessions=mock.Mock(
+            return_value={"sessions": 2, "mb": 562, "pids": 2})),
+        "s": dict(stop_project_stack=mock.Mock(
+            return_value={"servers_stopped": False, "reason": "",
+                          "background": {"sessions": 2}})),
+        "s/ok": dict(stop_project_stack=mock.Mock(
+            return_value={"servers_stopped": True, "reason": "",
+                          "background": {"sessions": 2}})),
+        "w": dict(close_project_windows=mock.Mock(return_value=1)),
+        "w/some": dict(close_project_windows=mock.Mock(return_value=0)),
+    }
+    for key, patched in plans.items():
+        d = desk()
+        if key == "k/all":
+            d.cursor = -1
+        with mock.patch.multiple(tui.actions, **patched), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list(key[0])
+            d._handle_list("y")
+        if d.message:
+            out[f"{key} confirmed"] = strip_ansi(d.message)
+    # The two "there is nothing to lay out" branches, which put an internal
+    # reason string on the bar with no sentence around it.
+    for key, patched in (("o", dict(organize_project=mock.Mock(
+                                return_value={"ok": False,
+                                              "reason": "no Terminal windows"}))),
+                         ("O", dict(organize_all=mock.Mock(
+                                return_value={"ok": False,
+                                              "reason": "no Terminal windows"})))):
+        d = desk()
+        with mock.patch.multiple(tui.actions, **patched), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list(key)
+        if d.message:
+            out[f"{key} failed"] = strip_ansi(d.message)
     return out
 
 

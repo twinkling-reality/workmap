@@ -565,7 +565,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"to lay out. Start one with `work {cmd}`.", file=sys.stderr)
         return 1
     layout.gather_windows(hit.window_ids)
-    print(f"laid out {len(hit.window_ids)} window(s) for {cmd}")
+    print(f"Laid {plural(len(hit.window_ids), 'window')} out on screen "
+          f"for {cmd}.")
     return 0
 
 
