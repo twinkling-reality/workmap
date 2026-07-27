@@ -143,9 +143,10 @@ project list is one name per line and `work` picks from it by number, so a
 newline in a name would be two entries and neither would be a directory.
 Quotes, backticks, `$(...)` and spaces are all fine.
 
-`s` (stop servers) shells out to [`devstack`](https://github.com/athledev-labs),
-which is optional. Without it, `s` still quits the leftovers and tells you the
-server half didn't run.
+`s` (stop servers) shells out to `devstack`, a separate per-project stack
+manager that is **not published**: if you have no command by that name, and
+you almost certainly don't, `s` still quits the leftovers and tells you the
+server half didn't run. Nothing else depends on it.
 
 ## `work`: starting a session
 
@@ -199,8 +200,8 @@ The pieces are ordinary commands, so you can build your own flow instead:
 `paint` and `title` touch the front tab only, with no desk scan, so they are
 cheap enough to run on every directory change.
 
-If [`devstack`](https://github.com/athledev-labs) is installed, `work` also
-brings the project's servers up. If it isn't, that step is skipped silently.
+If a `devstack` command exists on your PATH, `work` also brings the project's
+servers up. If it doesn't, that step is skipped silently.
 
 ## How it's put together
 
