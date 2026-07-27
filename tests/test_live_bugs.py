@@ -607,6 +607,62 @@ class WhatEachClaimIsWorth(unittest.TestCase):
             self.assertIn(kind, model.SPECIFIC)
 
 
+class NothingIsOfferedTwice(unittest.TestCase):
+    """A window's processes are on the desk, so they are never also an orphan.
+
+    The overlap check in the sweep is what says so, and until this class it
+    was covered by nothing: removing it left the suite green. It is the last
+    thing standing between "this is a live window" and "this is something to
+    quit", and the protection above it is not guaranteed, because whether a
+    Terminal process is recognised is the driver's answer and a driver can
+    fail. Both tests below stub `owner_pids` empty to make that the case.
+
+    The `pid not in claimed_pids` line further up is an early out rather than
+    a second guard, and this deliberately does not claim to cover it: removing
+    it changes no answer, because this check refuses the same set again.
+    """
+
+    TABS = [{"window_id": 5, "title": "", "tty": "/dev/ttys001",
+             "busy": False, "procs": "", "profile": "Basic"}]
+    VITE = "node /Users/x/dev/app/node_modules/.bin/vite"
+
+    def desk(self, rows):
+        with mock.patch.object(scan, "build_project_index",
+                               return_value=index_for(FAKE_ROOT, "app")), \
+             mock.patch.object(scan.terminal, "list_terminal_tabs",
+                               return_value=self.TABS), \
+             mock.patch.object(scan.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}), \
+             mock.patch.object(scan.terminal, "owner_pids", return_value=set()), \
+             mock.patch.object(scan.procs, "run_safe",
+                               return_value=ps_table(rows)), \
+             mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+             mock.patch.object(scan, "cwd_for_pids",
+                               side_effect=lambda pids: {p: FAKE_CWD for p in pids}), \
+             mock.patch.object(multiplexer, "unix_socket_paths", return_value={}), \
+             mock.patch.object(scan, "profile_for", return_value="Basic"):
+            return scan.build_projects()
+
+    def kinds(self, rows):
+        return sorted(s.kind for p in self.desk(rows) for s in p.sessions)
+
+    def test_a_dev_server_running_in_a_window_is_that_window(self):
+        """It is on the tab's tty, so the tab loop has already accounted for
+        it. Offering it as well would put the same process on the desk twice,
+        once as work you are doing and once as work to quit."""
+        rows = [dict(pid=300, ppid=1, tty="ttys001", cmd=self.VITE)]
+        self.assertEqual(self.kinds(rows), ["window"])
+
+    def test_and_neither_is_the_tree_it_hangs_off(self):
+        """The other guard. A candidate whose descendants include something a
+        window already claimed is not a separate thing to quit."""
+        rows = [
+            dict(pid=100, ppid=1, tty="??", cmd=self.VITE),
+            dict(pid=300, ppid=100, tty="ttys001", cmd="/bin/zsh -l"),
+        ]
+        self.assertEqual(self.kinds(rows), ["window"])
+
+
 class APsThatSaidNothingIsNotAnIdleMachine(unittest.TestCase):
     """The same guard the Terminal query already has, for the other input.
 

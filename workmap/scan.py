@@ -276,6 +276,13 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
     # process that respawns it alive.
     candidates = {}
     for r in rows:
+        # An early out, not a guard. Everything a window accounted for is in
+        # claimed_pids along with its descendants, and the overlap check below
+        # refuses the same set again, so removing this line changes no answer.
+        # It is kept because skipping the work is cheaper than undoing it, and
+        # said out loud because a test cannot tell the two apart: this is one
+        # of the two lines here that no test can be written against, and
+        # pretending otherwise is worse than saying so.
         if r["pid"] not in claimed_pids:
             kind = classify_cmd(r["cmd"])
             if not kind:
