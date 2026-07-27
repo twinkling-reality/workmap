@@ -97,7 +97,7 @@ ffmpeg -i out.mov -vf "fps=12,scale=900:-1:flags=lanczos,split[a][b];\
 ### What to record
 
 **`docs/desk.gif`** is the one that matters, and it is the whole product in
-about twelve seconds:
+about eight seconds:
 
 ```
 workmap            the desk draws, projects with their RAM
@@ -107,7 +107,7 @@ y                  they go, the tracked figure drops
 q
 ```
 
-**`docs/work.gif`**, about eight seconds, needs no staged windows at all, so
+**`docs/work.gif`**, about six seconds, needs no staged windows at all, so
 it is the cheap one:
 
 ```
