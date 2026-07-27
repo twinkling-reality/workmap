@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""The half that changes the world, and the arithmetic that aims it.
+
+`layout.py` decides the rectangle every window is moved to and was reached by
+one statement in the whole suite; `actions.py` is every function that retitles,
+recolours, tiles, closes or signals, and the CLI and TUI tests stub all of them
+out. So the code that moves somebody's windows was tested by nothing.
+
+Nothing here talks to Terminal: the driver is replaced with a recorder, and
+what is asserted is what workmap *asked* it to do.
+"""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _helpers import proj, sess
+
+from workmap import actions, layout, procs
+
+
+class GridShape(unittest.TestCase):
+    """Every window has to land somewhere, and the grid is what decides."""
+
+    def test_it_always_has_room_for_every_window(self):
+        for n in range(1, 30):
+            rows, cols = layout._grid_shape(n)
+            self.assertGreaterEqual(rows * cols, n, f"{n} windows in {rows}x{cols}")
+
+    def test_it_never_asks_for_a_zero_dimension(self):
+        for n in range(0, 30):
+            rows, cols = layout._grid_shape(n)
+            self.assertGreaterEqual(rows, 1, n)
+            self.assertGreaterEqual(cols, 1, n)
+
+    def test_it_does_not_waste_a_whole_row(self):
+        """A grid one row taller than it needs leaves a band of empty desk."""
+        for n in range(1, 30):
+            rows, cols = layout._grid_shape(n)
+            self.assertGreater(rows * cols, (rows - 1) * cols if rows > 1 else 0)
+            if rows > 1:
+                self.assertGreater(n, (rows - 1) * cols,
+                                   f"{n} fits in {rows - 1}x{cols}")
+
+    def test_two_windows_sit_side_by_side(self):
+        """Terminal windows are taller than they are wide, so columns first."""
+        self.assertEqual(layout._grid_shape(2), (1, 2))
+
+
+class Tiling(unittest.TestCase):
+    RECT = (0, 0, 1600, 1000)
+
+    def placements(self, ids, rect=None):
+        seen = {}
+        with mock.patch.object(layout.terminal, "place_windows",
+                               side_effect=lambda p, **k: seen.update(dict(p))):
+            layout.tile_windows_in_rect(list(ids), rect or self.RECT)
+        return seen
+
+    def test_every_window_gets_a_rectangle(self):
+        got = self.placements([1, 2, 3, 4, 5])
+        self.assertEqual(sorted(got), [1, 2, 3, 4, 5])
+
+    def test_none_of_them_overlap(self):
+        got = self.placements([1, 2, 3, 4, 5, 6])
+        boxes = list(got.values())
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1:]:
+                apart = (a[2] <= b[0] or b[2] <= a[0]
+                         or a[3] <= b[1] or b[3] <= a[1])
+                self.assertTrue(apart, f"{a} overlaps {b}")
+
+    def test_all_of_them_stay_inside_the_rectangle(self):
+        left, top, right, bottom = self.RECT
+        for box in self.placements([1, 2, 3, 4, 5]).values():
+            self.assertGreaterEqual(box[0], left)
+            self.assertGreaterEqual(box[1], top)
+            self.assertLessEqual(box[2], right)
+            self.assertLessEqual(box[3], bottom)
+
+    def test_every_rectangle_has_a_positive_size(self):
+        """A window placed with right <= left disappears."""
+        for n in (1, 2, 3, 7, 12):
+            for box in self.placements(range(1, n + 1)).values():
+                self.assertGreater(box[2], box[0], f"{n} windows: {box}")
+                self.assertGreater(box[3], box[1], f"{n} windows: {box}")
+
+    def test_a_tiny_screen_still_produces_usable_windows(self):
+        """The floor exists so a small display does not make slivers."""
+        for box in self.placements([1, 2, 3, 4], (0, 0, 200, 150)).values():
+            self.assertGreater(box[2] - box[0], 0)
+            self.assertGreater(box[3] - box[1], 0)
+
+    def test_a_display_left_of_the_main_one_is_handled(self):
+        """Negative coordinates are ordinary on a second display."""
+        got = self.placements([1, 2], (-1512, -240, 0, 700))
+        for box in got.values():
+            self.assertGreaterEqual(box[0], -1512)
+            self.assertLessEqual(box[2], 0)
+            self.assertGreater(box[2], box[0])
+
+    def test_nothing_to_place_asks_for_nothing(self):
+        with mock.patch.object(layout.terminal, "place_windows") as place:
+            layout.tile_windows_in_rect([], self.RECT)
+        place.assert_not_called()
+
+    def test_the_usable_desktop_leaves_room_for_the_menu_bar_and_dock(self):
+        with mock.patch.object(layout.terminal, "desktop_bounds",
+                               return_value=(0, 0, 1512, 945)):
+            left, top, right, bottom = layout._usable_desktop()
+        self.assertGreater(top, 0, "the menu bar would be covered")
+        self.assertLess(bottom, 945, "the dock would be covered")
+        self.assertGreater(right, left)
+        self.assertGreater(bottom, top)
+
+
+class WhatTheDriverIsAskedToDo(unittest.TestCase):
+    """actions.py is the only place that changes anything. What it asks for
+    is the contract with the driver, and nothing was checking it."""
+
+    def setUp(self):
+        self.desk = [
+            proj("seorak", "Homebrew", [
+                sess("window", "claude", 500, wid=11),
+                sess("window", "vite", 100, wid=12),
+                sess("bg", "npm dev", 90, pids=[901]),
+            ]),
+            proj("api", "Ocean", [sess("window", "shell", 50, wid=21)]),
+        ]
+        self.driver = mock.MagicMock()
+        self.driver.close_windows.return_value = 1
+        self.driver.desktop_bounds.return_value = (0, 0, 1512, 945)
+        self.driver.available_profile_names.return_value = {"Ocean", "Homebrew",
+                                                            "Basic"}
+        patches = [
+            mock.patch.object(actions, "terminal", self.driver),
+            mock.patch.object(layout, "terminal", self.driver),
+            mock.patch.object(actions, "build_projects",
+                              side_effect=AssertionError("scanned again")),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_retitling_names_every_window_project_then_what(self):
+        n = actions.retitle_all(projects=self.desk)
+        titles = self.driver.set_window_titles.call_args.args[0]
+        self.assertEqual(n, len(titles))
+        self.assertEqual(titles[11], "seorak · claude")
+        self.assertEqual(titles[21], "api · shell")
+
+    def test_retitling_one_project_leaves_the_others_alone(self):
+        actions.retitle_project("api", projects=self.desk)
+        titles = self.driver.set_window_titles.call_args.args[0]
+        self.assertEqual(sorted(titles), [21])
+
+    def test_organizing_asks_for_the_projects_own_windows_only(self):
+        result = actions.organize_project("seorak", projects=self.desk)
+        self.assertTrue(result["ok"])
+        placed = dict(self.driver.place_windows.call_args.args[0])
+        self.assertEqual(sorted(placed), [11, 12])
+        self.assertEqual(result["windows"], 2)
+
+    def test_organizing_a_project_with_no_windows_says_so_and_moves_nothing(self):
+        result = actions.organize_project("nope", projects=self.desk)
+        self.assertFalse(result["ok"])
+        self.assertIn("reason", result)
+        self.driver.place_windows.assert_not_called()
+
+    def test_organizing_everything_gives_each_project_its_own_region(self):
+        result = actions.organize_all(projects=self.desk)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["projects"], 2)
+        rects = [dict(c.args[0]) for c in self.driver.place_windows.call_args_list]
+        seorak = {k: v for r in rects for k, v in r.items() if k in (11, 12)}
+        api = {k: v for r in rects for k, v in r.items() if k == 21}
+        self.assertTrue(seorak and api)
+        # The two projects must not be laid out on top of each other.
+        for a in seorak.values():
+            for b in api.values():
+                apart = (a[2] <= b[0] or b[2] <= a[0]
+                         or a[3] <= b[1] or b[3] <= a[1])
+                self.assertTrue(apart, f"{a} overlaps {b}")
+
+    def test_closing_returns_what_the_driver_says_closed(self):
+        self.driver.close_windows.return_value = 1
+        self.assertEqual(
+            actions.close_project_windows("seorak", projects=self.desk), 1)
+        self.assertEqual(self.driver.close_windows.call_args.args[0], [11, 12])
+
+    def test_closing_a_project_with_no_windows_asks_nothing(self):
+        self.assertEqual(
+            actions.close_project_windows("nope", projects=self.desk), 0)
+        self.driver.close_windows.assert_not_called()
+
+    def test_painting_the_front_tab_costs_no_scan_and_no_titles(self):
+        with mock.patch.object(actions, "load_config", return_value={}), \
+             mock.patch.object(actions, "save_config"):
+            actions.paint_project("seorak")
+        self.driver.paint_front_window.assert_called_once()
+        self.driver.set_window_titles.assert_not_called()
+
+    def test_bringing_a_project_to_the_front_uses_its_first_window(self):
+        actions.focus_project(self.desk[0])
+        self.driver.focus_window.assert_called_once_with(11)
+
+    def test_a_project_with_no_windows_is_not_brought_to_the_front(self):
+        actions.focus_project(proj("empty"))
+        self.driver.focus_window.assert_not_called()
+
+    def test_killing_acts_on_the_scan_it_was_given(self):
+        with mock.patch.object(actions, "kill_pids", return_value=1) as killed:
+            actions.kill_background("seorak", projects=self.desk)
+        self.assertEqual(killed.call_args.args[0], [901])
+
+    def test_stopping_a_stack_still_quits_the_orphans_without_devstack(self):
+        with mock.patch.object(actions.subprocess, "run",
+                               side_effect=FileNotFoundError), \
+             mock.patch.object(actions, "kill_pids", return_value=1):
+            result = actions.stop_project_stack("seorak", projects=self.desk)
+        self.assertFalse(result["servers_stopped"])
+        self.assertIn("devstack", result["reason"])
+        self.assertEqual(result["background"]["sessions"], 1)
+
+    def test_a_dry_run_stop_calls_no_server_manager_at_all(self):
+        with mock.patch.object(actions.subprocess, "run",
+                               side_effect=AssertionError("ran devstack")), \
+             mock.patch.object(actions, "kill_pids", return_value=0):
+            result = actions.stop_project_stack("seorak", projects=self.desk,
+                                                dry_run=True)
+        self.assertTrue(result["background"]["dry_run"])
+
+
+class SigkillOnlyReachesWhatSurvived(unittest.TestCase):
+    """"SIGTERM, wait, then SIGKILL only what is still alive" is the whole
+    contract of kill_pids, and the escalation half was executed by nothing.
+
+    The re-check is the point: without it a pid that exited during the grace
+    period and was handed back out by the OS took an unrelated process with
+    it.
+    """
+
+    STARTS = {}
+
+    def test_a_process_that_goes_quietly_is_never_sigkilled(self):
+        import signal
+        sent = []
+        with mock.patch.object(procs, "still_the_same", return_value=[4242]), \
+             mock.patch.object(procs, "killable_pids", return_value=[4242]), \
+             mock.patch.object(procs, "pid_alive", return_value=False), \
+             mock.patch.object(procs.os, "kill",
+                               side_effect=lambda p, s: sent.append(s)):
+            procs.kill_pids([4242])
+        self.assertEqual(sent, [signal.SIGTERM])
+
+    def test_a_process_that_ignores_sigterm_is_escalated(self):
+        import signal
+        sent = []
+        with mock.patch.object(procs, "still_the_same", return_value=[4242]), \
+             mock.patch.object(procs, "killable_pids", return_value=[4242]), \
+             mock.patch.object(procs, "pid_alive", return_value=True), \
+             mock.patch.object(procs.os, "kill",
+                               side_effect=lambda p, s: sent.append(s)):
+            procs.kill_pids([4242])
+        self.assertEqual(sent, [signal.SIGTERM, signal.SIGKILL])
+
+    def test_only_the_survivors_are_escalated(self):
+        import signal
+        sent = []
+        alive = {1: False, 2: True}
+        with mock.patch.object(procs, "still_the_same", return_value=[1, 2]), \
+             mock.patch.object(procs, "killable_pids", return_value=[1, 2]), \
+             mock.patch.object(procs, "pid_alive", side_effect=alive.get), \
+             mock.patch.object(procs.os, "kill",
+                               side_effect=lambda p, s: sent.append((p, s))):
+            procs.kill_pids([1, 2])
+        self.assertIn((2, signal.SIGKILL), sent)
+        self.assertNotIn((1, signal.SIGKILL), sent,
+                         "a pid that had already exited was signalled again")
+
+    def test_the_escalation_is_written_down(self):
+        outcomes = []
+        with mock.patch.object(procs, "still_the_same", return_value=[4242]), \
+             mock.patch.object(procs, "killable_pids", return_value=[4242]), \
+             mock.patch.object(procs, "pid_alive", return_value=True), \
+             mock.patch.object(procs.os, "kill"):
+            procs.kill_pids([4242], outcomes=outcomes)
+        self.assertEqual([o["signal"] for o in outcomes],
+                         ["SIGTERM", "SIGKILL"])
+
+    def test_a_dry_run_signals_nothing_and_says_what_it_would_have(self):
+        outcomes = []
+        with mock.patch.object(procs, "still_the_same", return_value=[4242]), \
+             mock.patch.object(procs, "killable_pids", return_value=[4242]), \
+             mock.patch.object(procs.os, "kill",
+                               side_effect=AssertionError("dry run signalled")):
+            n = procs.kill_pids([4242], dry_run=True, outcomes=outcomes)
+        self.assertEqual(n, 1)
+        self.assertEqual([o["result"] for o in outcomes], ["dry-run"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
