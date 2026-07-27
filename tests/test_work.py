@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""`work`: the command that starts work on a project.
+
+workmap can map the desk and colour it, but it cannot put you *in* a project —
+only your own shell can change its own directory. So `work` is generated shell
+source, and everything with logic in it lives on the Python side where it can
+be tested. These cover that Python side, plus the shape of what is generated.
+
+The generated function is also syntax-checked against real zsh and bash, since
+a template that produces something neither shell will parse is the failure
+worth catching.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import _helpers  # noqa: F401  (path setup, state redirect)
+
+from workmap import config, shell
+
+
+class ProjectCatalog(unittest.TestCase):
+    """`workmap projects` lists what exists on disk, not what is running.
+
+    build_projects() only knows projects with live sessions, which is exactly
+    the wrong list for starting work: the one you want next usually has
+    nothing open.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for name in ("api", "web", ".hidden", "zebra"):
+            (self.root / name).mkdir()
+        (self.root / "loose-file.txt").write_text("not a project")
+
+    def test_directories_under_a_root_are_projects(self):
+        with mock.patch.object(config, "ROOTS", [self.root]):
+            self.assertEqual([n for n, _ in config.project_dirs()],
+                             ["api", "web", "zebra"])
+
+    def test_dotfiles_and_loose_files_are_not(self):
+        with mock.patch.object(config, "ROOTS", [self.root]):
+            names = [n for n, _ in config.project_dirs()]
+        self.assertNotIn(".hidden", names)
+        self.assertNotIn("loose-file.txt", names)
+
+    def test_an_unreadable_root_does_not_break_the_listing(self):
+        missing = self.root / "does-not-exist"
+        with mock.patch.object(config, "ROOTS", [missing, self.root]):
+            self.assertEqual([n for n, _ in config.project_dirs()],
+                             ["api", "web", "zebra"])
+
+    def test_the_first_root_wins_a_name_collision(self):
+        other = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, other, True)
+        (other / "api").mkdir()
+        with mock.patch.object(config, "ROOTS", [self.root, other]):
+            found = dict(config.project_dirs())
+        self.assertEqual(found["api"], self.root / "api")
+
+    def test_path_resolves_a_name(self):
+        with mock.patch.object(config, "ROOTS", [self.root]):
+            self.assertEqual(config.project_path("web"), self.root / "web")
+            self.assertIsNone(config.project_path("nope"))
+
+    def test_no_roots_means_no_projects(self):
+        with mock.patch.object(config, "ROOTS", []):
+            self.assertEqual(config.project_dirs(), [])
+
+
+class Agents(unittest.TestCase):
+    """Resolution must not depend on what happens to be installed here.
+
+    Every test patches AGENT_DEFAULTS: the machine this suite runs on has
+    claude, codex and cursor-agent, and a test that quietly relies on that is
+    the same mistake as verifying the whole tool against one laptop.
+    """
+
+    def setUp(self):
+        patcher = mock.patch.object(config, "AGENT_DEFAULTS", {})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_agents_actually_installed_are_offered(self):
+        cfg = {"agents": {"real": "sh", "imaginary": "definitely-not-a-binary"}}
+        available = config.available_agents(cfg)
+        self.assertIn("real", available)
+        self.assertNotIn("imaginary", available,
+                         "never offer a tool the user does not have")
+
+    def test_the_configured_command_is_kept_whole(self):
+        cfg = {"agents": {"claude": "claude --dangerously-skip-permissions"}}
+        self.assertEqual(config.available_agents(cfg).get("claude"),
+                         "claude --dangerously-skip-permissions")
+
+    def test_a_default_pointing_at_something_uninstalled_is_not_used(self):
+        cfg = {"agents": {"real": "sh", "gone": "definitely-not-a-binary"},
+               "default_agent": "gone"}
+        self.assertEqual(config.default_agent(cfg), "real")
+
+    def test_none_is_a_legitimate_default(self):
+        cfg = {"agents": {"real": "sh"}, "default_agent": "none"}
+        self.assertEqual(config.default_agent(cfg), "none")
+
+    def test_no_agents_installed_degrades_to_none(self):
+        cfg = {"agents": {"gone": "definitely-not-a-binary"}}
+        self.assertEqual(config.default_agent(cfg), "none")
+
+    def test_an_agent_can_be_switched_off(self):
+        """Merging with the defaults would otherwise make that impossible."""
+        with mock.patch.object(config, "AGENT_DEFAULTS", {"claude": "sh"}):
+            self.assertIn("claude", config.available_agents({}))
+            self.assertNotIn("claude", config.available_agents(
+                {"agents": {"claude": ""}}))
+            self.assertNotIn("claude", config.available_agents(
+                {"agents": {"claude": None}}))
+
+    def test_the_defaults_are_offered_without_any_config(self):
+        with mock.patch.object(config, "AGENT_DEFAULTS", {"sh": "sh"}):
+            self.assertEqual(list(config.available_agents({})), ["sh"])
+
+
+class GeneratedShellSource(unittest.TestCase):
+    def test_it_parses_as_zsh(self):
+        self._check("zsh")
+
+    def test_it_parses_as_bash(self):
+        self._check("bash")
+
+    def _check(self, sh):
+        binary = shutil.which(sh)
+        if not binary:
+            self.skipTest(f"{sh} not installed")
+        src = shell.shell_init(sh, name="wm_test_fn")
+        with tempfile.NamedTemporaryFile("w", suffix=f".{sh}", delete=False) as fh:
+            fh.write(src)
+            path = fh.name
+        self.addCleanup(os.unlink, path)
+        proc = subprocess.run([binary, "-n", path], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0,
+                         f"{sh} could not parse it:\n{proc.stderr}")
+
+    def test_it_never_declares_a_variable_named_path(self):
+        """In zsh `path` is tied to $PATH. Declaring it local inside a function
+        empties the command search path and every command below becomes "not
+        found" — which is exactly what happened the first time."""
+        src = shell.shell_init("zsh")
+        for line in src.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("local "):
+                self.assertNotIn(" path", stripped,
+                                 "`path` is special in zsh; use another name")
+
+    def test_zsh_really_does_break_on_a_local_path(self):
+        """The bug this guards against, demonstrated rather than asserted."""
+        zsh = shutil.which("zsh")
+        if not zsh:
+            self.skipTest("zsh not installed")
+        broken = 'f() { local path; command -v ls >/dev/null && echo ok || echo broken; }; f'
+        out = subprocess.run([zsh, "-c", broken], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "broken")
+
+    def test_the_function_can_be_renamed(self):
+        src = shell.shell_init("zsh", name="proj")
+        self.assertIn("proj() {", src)
+        self.assertNotIn("work() {", src)
+
+    def test_an_unknown_shell_is_refused(self):
+        with self.assertRaises(ValueError):
+            shell.shell_init("fish")
+
+    def test_a_name_that_is_not_an_identifier_is_refused(self):
+        for bad in ("rm -rf /", "two words", ""):
+            with self.assertRaises(ValueError):
+                shell.shell_init("zsh", name=bad)
+
+    def test_it_only_calls_commands_workmap_ships(self):
+        """The generated source is the one place that could reintroduce a
+        dependency on an unshipped tool."""
+        src = shell.shell_init("zsh")
+        for line in src.splitlines():
+            code = line.split("#", 1)[0]     # comments may mention anything
+            if "devstack" in code:
+                self.assertIn("command -v devstack", code,
+                              "devstack must be guarded by a presence check")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

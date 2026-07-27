@@ -107,23 +107,56 @@ picked a colour for gets one derived from its name, the same one every time.
 which is optional. Without it, `s` still quits the leftovers and tells you the
 server half didn't run.
 
-## Hooking it into your shell
+## `work`: starting a session
 
-workmap reads the windows you already have; it does not open them. If you want
-the colour and title applied as you move between projects, call it from
-whatever you already use to `cd` — a shell function, a direnv hook, anything:
+The map is half of it. The other half is getting *into* a project: pick one,
+land in its directory, colour and title the tab, and launch whatever agent you
+work with. That's `work`.
 
 ```sh
-# in your ~/.zshrc
-proj() {
-  cd ~/dev/"$1" || return 1
-  workmap paint "$1"          # apply that project's remembered colour
-  workmap title "$1" shell    # set the tab title to "project · shell"
+work                 # pick a project, then an agent
+work seorak          # that project, ask which agent
+work seorak claude   # that project, that agent, no questions
+work seorak "npm test"   # anything unrecognised is run literally
+```
+
+Changing directory is something only your own shell can do to itself, so
+`work` is a shell function that workmap prints and your shell evaluates — the
+same arrangement `zoxide init` and `direnv hook` use:
+
+```sh
+# ~/.zshrc  (or ~/.bashrc with: bash)
+eval "$(workmap shell-init zsh)"
+```
+
+Already have something called `work`? `--name proj` renames it.
+
+Which agents it offers comes from what you actually have installed —
+`workmap agent` shows the list and the current default, `workmap agent codex`
+changes it. Set `"agents"` in the config file to change a launch command, or
+to `""` to take one off the list:
+
+```json
+{
+  "agents": { "claude": "claude --dangerously-skip-permissions", "cursor": "" },
+  "default_agent": "claude"
 }
 ```
 
-Both are deliberately cheap: they touch the front tab only, with no desk scan,
-so they are safe to run on every directory change.
+The pieces are ordinary commands, so you can build your own flow instead:
+
+| | |
+|---|---|
+| `workmap projects` | every project directory under your roots |
+| `workmap path <p>` | where a project lives |
+| `workmap paint <p>` | apply that project's colour to the front tab |
+| `workmap title <p> <what>` | set the front tab to "project · what" |
+
+`paint` and `title` touch the front tab only, with no desk scan, so they are
+cheap enough to run on every directory change.
+
+If [`devstack`](https://github.com/athledev-labs) is installed, `work` also
+brings the project's servers up. If it isn't, that step is skipped silently.
 
 ## How it's put together
 

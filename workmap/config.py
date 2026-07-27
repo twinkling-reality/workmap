@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 
 from . import terminal
@@ -123,6 +124,84 @@ def profile_for(name: str, cfg: dict) -> str:
     """
     chosen = cfg.get("profiles", {}).get(name)
     return chosen if chosen else default_profile(name)
+
+
+def project_dirs() -> list[tuple[str, Path]]:
+    """Every project that exists on disk, whether or not anything is running.
+
+    build_projects() only knows about projects with live sessions, which is
+    the wrong list for starting work: the project you want next is usually the
+    one with nothing open. A project is the first directory under a root, same
+    definition as everywhere else.
+    """
+    seen: dict[str, Path] = {}
+    for root in ROOTS:
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or not entry.is_dir():
+                continue
+            seen.setdefault(entry.name, entry)
+    return sorted(seen.items())
+
+
+def project_path(name: str) -> Path | None:
+    """Where a project lives, by name. None if there is no such directory."""
+    for candidate, path in project_dirs():
+        if candidate == name:
+            return path
+    return None
+
+
+# The agents worth offering, and how to launch each one. A key is only shown
+# if its binary is actually on PATH, so nobody is offered a tool they do not
+# have. Override any of these under "agents" in the config file.
+AGENT_DEFAULTS = {
+    "claude": "claude",
+    "codex": "codex",
+    "cursor": "cursor-agent",
+}
+
+
+def configured_agents(cfg: dict | None = None) -> dict:
+    """The defaults, with anything in the config layered on top.
+
+    Merging rather than replacing means installing workmap is enough to get
+    the agents you already have offered to you. To take one off the list,
+    set it to "" or null — otherwise there would be no way to say no.
+    """
+    cfg = load_config() if cfg is None else cfg
+    agents = dict(AGENT_DEFAULTS)
+    agents.update(cfg.get("agents") or {})
+    return agents
+
+
+def available_agents(cfg: dict | None = None) -> dict:
+    """Configured agents whose command exists on this machine."""
+    out = {}
+    for key, command in configured_agents(cfg).items():
+        words = (command or "").split()
+        if words and shutil.which(words[0]):
+            out[key] = command
+    return out
+
+
+def default_agent(cfg: dict | None = None) -> str:
+    cfg = load_config() if cfg is None else cfg
+    chosen = cfg.get("default_agent")
+    available = available_agents(cfg)
+    if chosen in available or chosen == "none":
+        return chosen
+    return next(iter(available), "none")
+
+
+def set_default_agent(name: str) -> str:
+    cfg = load_config()
+    cfg["default_agent"] = name
+    save_config(cfg)
+    return name
 
 
 def ensure_project_profile(name: str, cfg: dict) -> str:

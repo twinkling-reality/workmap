@@ -11,12 +11,20 @@
     workmap log [n]      what workmap has signalled, and what happened
     workmap organize [p] lay one project out on screen
     workmap organize-all give every project its own screen region
+
+  Starting work (the pieces `work` is built from):
+
+    workmap projects     every project directory under your roots
+    workmap path <p>     where a project lives
+    workmap agent [name] show or set which agent `work` launches
+    workmap shell-init [zsh|bash] [--name work]
+                         print the `work` shell function; eval it in your shell
 """
 from __future__ import annotations
 
 import sys
 
-from . import actions, audit, layout, scan, terminal
+from . import actions, audit, config, layout, scan, shell, terminal
 from .config import roots_advice
 from .model import fmt_mb, fmt_mem
 
@@ -75,6 +83,51 @@ def print_log(limit: int = 20) -> None:
         print()
 
 
+def pick_agent() -> str:
+    """Ask which agent to launch, remembering the answer as the new default.
+
+    The prompt goes to stderr because the caller is a shell function capturing
+    stdout — the only thing on stdout is the answer.
+    """
+    agents = config.available_agents()
+    if not agents:
+        return "none"
+    keys = list(agents) + ["none"]
+    current = config.default_agent()
+    print("Agent:", file=sys.stderr)
+    for i, key in enumerate(keys, 1):
+        mark = "  (default)" if key == current else ""
+        print(f"  {i}) {key}{mark}", file=sys.stderr)
+    print(f"Pick a number or name [Enter={current}]: ", end="", file=sys.stderr)
+    sys.stderr.flush()
+    try:
+        choice = input().strip()
+    except (EOFError, KeyboardInterrupt):
+        print(file=sys.stderr)
+        return current
+    if not choice:
+        choice = current
+    elif choice.isdigit() and 1 <= int(choice) <= len(keys):
+        choice = keys[int(choice) - 1]
+    config.set_default_agent(choice)
+    return choice
+
+
+def print_agents() -> None:
+    agents = config.configured_agents()
+    available = config.available_agents()
+    current = config.default_agent()
+    print()
+    print(f"  default: {current}")
+    for key, command in sorted(agents.items()):
+        state = "" if key in available else "   (not installed)"
+        mark = "*" if key == current else " "
+        print(f"  {mark} {key:<10} {command}{state}")
+    print()
+    print(f"  set with: workmap agent <name>   ({config.CONFIG_PATH})")
+    print()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
@@ -123,6 +176,60 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "log":
         n = int(args[1]) if len(args) >= 2 and args[1].isdigit() else 20
         print_log(n)
+        return 0
+
+    # --- the pieces `work` is built from -------------------------------
+    if cmd == "projects":
+        found = config.project_dirs()
+        if not found:
+            advice = config.roots_advice() or (
+                "no project directories under: "
+                + ", ".join(str(r) for r in config.ROOTS)
+            )
+            print(advice, file=sys.stderr)
+            return 1
+        for name, _ in found:
+            print(name)
+        return 0
+
+    if cmd == "path" and len(args) >= 2:
+        path = config.project_path(args[1])
+        if path is None:
+            print(f"no project '{args[1]}'", file=sys.stderr)
+            return 1
+        print(path)
+        return 0
+
+    if cmd == "agent":
+        if "--pick" in args:
+            print(pick_agent())
+            return 0
+        if "--command" in args:
+            key = args[args.index("--command") + 1] if len(args) > 2 else ""
+            agents = config.available_agents()
+            if key in agents:
+                print(agents[key])
+            elif key and key != "none":
+                # Anything unrecognised is taken literally, so
+                # `work seorak "npm test"` launches that instead of an agent.
+                print(key)
+            return 0
+        if len(args) >= 2:
+            print(f"default agent → {config.set_default_agent(args[1])}")
+            return 0
+        print_agents()
+        return 0
+
+    if cmd == "shell-init":
+        rest = [a for a in args[1:] if not a.startswith("--")]
+        name = "work"
+        if "--name" in args:
+            name = args[args.index("--name") + 1]
+        try:
+            print(shell.shell_init(rest[0] if rest else "zsh", name=name))
+        except (ValueError, IndexError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
         return 0
 
     if cmd in ("organize", "org") and len(args) >= 2:
