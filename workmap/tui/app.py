@@ -894,20 +894,33 @@ class Desk:
         return True
 
 
+class NoTerminalToDrawOn(Exception):
+    """There is no terminal here, or there is one that will not go raw.
+
+    Carried to the caller rather than handled here. Falling back to the text
+    snapshot meant this module importing cli, which is the top layer reaching
+    back into an entry point: the one dependency the layer order forbids and
+    the layering test could not see, because `cli` is not one of the layers.
+    Deciding what to do instead of the map is the entry point's job.
+    """
+
+
 def run() -> int:
-    """Interactive entry point. Falls back to a printed snapshot without a tty."""
-    from ..cli import print_list
+    """Draw the interactive map.
+
+    Raises NoTerminalToDrawOn if this is not a terminal it can take over.
+    """
     if not sys.stdin.isatty():
-        print("workmap needs an interactive Terminal. Run: workmap")
-        print_list()
-        return 1
+        raise NoTerminalToDrawOn(
+            "The map needs a terminal to draw on, and this is being piped. "
+            "Here it is as text; `workmap list` prints the same thing without "
+            "this line.")
     try:
         Desk().run()
     except (termios.error, OSError) as exc:
         # isatty() said yes but the terminal will not go raw: a pty that does
-        # not support it, a detached session, some CI shells. The snapshot is
-        # the whole point of the tool, so still print it.
-        print(f"workmap could not take over this terminal ({exc}).")
-        print_list()
-        return 1
+        # not support it, a detached session, some CI shells.
+        raise NoTerminalToDrawOn(
+            f"workmap could not take this terminal over ({exc}). "
+            f"Here is the same map as text.") from exc
     return 0

@@ -135,37 +135,90 @@ class Layering(unittest.TestCase):
     """
 
     # Each may import only from the ones above it.
-    LAYERS = ["themes", "config", "model", "procs", "drivers", "terminal",
-              "scan", "layout", "actions", "tui"]
+    LAYERS = ["themes", "audit", "config", "model", "procs", "drivers",
+              "terminal", "scan", "layout", "actions", "tui"]
+
+    # Entry points and leaves that sit outside the stack, by design. Nothing
+    # in the stack may import one, or they are not leaves.
+    OUTSIDE = ("cli", "setup", "demo", "shell")
 
     @staticmethod
     def local_imports(path: Path) -> set:
-        """Sibling modules this file imports, by top-level name."""
+        """Modules of our own this file imports, by top-level name.
+
+        Every spelling counts. This used to read relative `from .x import y`
+        only, which left `import workmap.terminal` and `from workmap import
+        terminal` invisible: the documented past failure, config.py reaching
+        four layers down for the driver, still passed in either of those two
+        spellings. A function-level import is a dependency too, so this walks
+        the whole tree rather than the module body.
+        """
         tree = ast.parse(path.read_text())
         found = set()
         for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom) or not node.level:
+            if isinstance(node, ast.Import):      # import workmap.terminal
+                for alias in node.names:
+                    parts = alias.name.split(".")
+                    if parts[0] == "workmap" and len(parts) > 1:
+                        found.add(parts[1])
                 continue
-            if node.module:                       # from .scan import x
-                found.add(node.module.split(".")[0])
-            else:                                 # from . import scan
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            if node.level:
+                if node.module:                   # from .scan import x
+                    found.add(node.module.split(".")[0])
+                else:                             # from . import scan
+                    found.update(a.name.split(".")[0] for a in node.names)
+            elif node.module == "workmap":        # from workmap import scan
                 found.update(a.name.split(".")[0] for a in node.names)
+            elif (node.module or "").startswith("workmap."):
+                found.add(node.module.split(".")[1])
         return found
+
+    def module_name(self, path: Path) -> str:
+        """Which layer a file belongs to. A subpackage answers to its own name."""
+        rel = path.relative_to(REPO / "workmap")
+        return rel.parts[0][:-3] if len(rel.parts) == 1 else rel.parts[0]
 
     def test_every_module_imports_only_from_above_it(self):
         rank = {name: i for i, name in enumerate(self.LAYERS)}
         offenders = []
         for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
-            name = (path.parent.name if path.parent.name in ("tui", "drivers")
-                    else path.stem)
+            name = self.module_name(path)
             if name not in rank:
                 continue
-            if path.stem == "__init__" and name not in ("tui", "drivers"):
+            if path.stem == "__init__" and path.parent.name == "workmap":
                 continue
             for dep in sorted(self.local_imports(path)):
                 if dep in rank and rank[dep] >= rank[name]:
                     offenders.append(f"{path.name} imports {dep}")
         self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_nothing_in_the_stack_imports_an_entry_point(self):
+        """"Leaves that sit outside the stack" is only true if nothing in the
+        stack reaches back into one. tui/app.py imported cli for a fallback
+        printer, which is the top layer depending on an entry point, and the
+        old check could not see it because `cli` is not in LAYERS."""
+        rank = {name: i for i, name in enumerate(self.LAYERS)}
+        offenders = []
+        for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
+            name = self.module_name(path)
+            if name not in rank:
+                continue
+            for dep in sorted(self.local_imports(path)):
+                if dep in self.OUTSIDE:
+                    offenders.append(f"{path.name} imports {dep}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_every_file_in_the_package_is_accounted_for(self):
+        """A new subpackage used to escape both halves of this check: it is
+        not in LAYERS, so the loop skipped it entirely."""
+        rank = set(self.LAYERS) | set(self.OUTSIDE)
+        stray = sorted({self.module_name(p)
+                        for p in REPO.joinpath("workmap").rglob("*.py")
+                        if self.module_name(p) not in rank
+                        and p.name != "__init__.py"})
+        self.assertEqual(stray, [], "not in the layer list or the leaf list")
 
     def test_the_layer_list_matches_the_modules_that_exist(self):
         """A layer nobody kept up to date would let anything through."""
@@ -173,7 +226,7 @@ class Layering(unittest.TestCase):
                    if p.stem != "__init__"}
         on_disk.update(("tui", "drivers"))
         # Entry points and leaves that sit outside the stack, by design.
-        outside = {"cli", "setup", "demo", "shell", "audit"}
+        outside = {"cli", "setup", "demo", "shell"}
         self.assertEqual(sorted(on_disk - outside), sorted(self.LAYERS),
                          "a module appeared or moved without the layer list "
                          "or the README being updated")

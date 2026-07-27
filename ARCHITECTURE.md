@@ -9,6 +9,7 @@ Each imports only from the ones above it:
 | module | responsibility |
 | --- | --- |
 | `themes.py` | profile names and how each is drawn |
+| `audit.py` | the append-only record of every signal sent |
 | `config.py` | settings file, colour assignment |
 | `model.py` | dataclasses and the classification rules |
 | `procs.py` | `ps` / `lsof` / `vm_stat` / signals |
@@ -19,8 +20,10 @@ Each imports only from the ones above it:
 | `actions.py` | everything that changes the world |
 | `tui/` | `text` (width model) → `widgets` (panels) → `app` (state) |
 
-`cli.py`, `setup.py`, `demo.py`, `shell.py` and `audit.py` are entry points and
-leaves that sit outside the stack.
+`cli.py`, `setup.py`, `demo.py` and `shell.py` are entry points that sit
+outside the stack. Nothing in the stack may import one, which is checked:
+`tui/app.py` used to reach back into `cli.py` for the text fallback, and the
+layering test could not see it because `cli` was not one of the layers.
 
 That order is checked, not just described: `test_scan.Layering` parses every
 module's imports against it, and fails if a module reaches sideways or down.

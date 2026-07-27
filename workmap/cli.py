@@ -374,8 +374,14 @@ def main(argv: list[str] | None = None) -> int:
         if wrong_machine:
             print(wrong_machine, file=sys.stderr)
             return 1
-        from .tui.app import run
-        return run()
+        from .tui.app import NoTerminalToDrawOn, run
+        try:
+            return run()
+        except NoTerminalToDrawOn as why:
+            # The snapshot is the whole point of the tool, so still print it.
+            print(why, file=sys.stderr)
+            print_list()
+            return 1
 
     cmd = args[0]
 
