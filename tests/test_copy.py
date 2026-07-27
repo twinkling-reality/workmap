@@ -24,6 +24,36 @@ from workmap.tui.text import strip_ansi
 
 REPO = Path(__file__).resolve().parent.parent
 
+# The only em dashes in the package, all of them in scan.py, all of them
+# matching the separator Terminal puts in its own window titles. This is data
+# that arrives from outside, not prose anybody wrote, which is why it is the
+# one exemption. Naming the literals rather than the file is the point: the
+# exemption used to be `path.name == "scan.py"`, which covered every string in
+# the module that reads titles, including the ones it prints.
+SEPARATOR_LITERALS = frozenset({r"\s—\s*\d+×\d+\s*$", "—"})
+
+SKIP_DIRS = frozenset({"tests", "__pycache__"})
+BINARY_SUFFIXES = frozenset({".gif", ".png", ".jpg", ".ico", ".pyc"})
+
+
+def tracked_files() -> list[Path]:
+    """Every file the repository actually ships, relative to REPO.
+
+    Asking git rather than walking the tree, so that a scratch file somebody
+    left in the checkout cannot fail the suite. Falls back to a walk where
+    there is no git, which is how this runs from an unpacked sdist.
+    """
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"],
+                             capture_output=True, text=True, timeout=30)
+        if out.returncode == 0 and out.stdout:
+            return sorted(Path(p) for p in out.stdout.split("\0") if p)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return sorted(p.relative_to(REPO) for p in REPO.rglob("*")
+                  if p.is_file() and ".git" not in p.parts)
+
 
 def desk():
     d = bare_desk()
@@ -269,24 +299,59 @@ class NoEmDashesAnywhereAUserCanSee(unittest.TestCase):
                 text = node.value
                 if "—" not in text or text in docstrings:
                     continue
-                if path.name == "scan.py":
+                if text in SEPARATOR_LITERALS:
                     continue      # Terminal's own title separator
                 offenders.append(f"{path.name}:{node.lineno}: {text[:60]}")
         self.assertEqual(offenders, [], "\n".join(offenders))
 
-    def test_no_document_or_packaging_file_has_one(self):
-        """The guard covered README.md and the package's own .py files, so
-        ARCHITECTURE.md, tools/README.md and pyproject.toml were unchecked.
-        One shipped in the package description, which is what `pip show` and
-        every index page print."""
+    def test_the_separator_exemption_is_three_literals_and_not_a_file(self):
+        """It used to be `if path.name == "scan.py": continue`, which exempts
+        every string in the file that parses titles, including the prose it
+        prints. Naming the three literals means a fourth one has to be looked
+        at rather than inherited."""
+        import ast
+        found = {n.value for n in self.literals(REPO / "workmap" / "scan.py")
+                 if "—" in n.value}
+        self.assertEqual(found, SEPARATOR_LITERALS,
+                         "scan.py's em dashes changed: is the new one data?")
+
+    def test_nothing_else_in_the_repository_has_one(self):
+        """The guard checked `.md` and the package's own `.py` files, so
+        `install.sh`, `tools/*.py`, `docs/*.svg` and `.github/*.yml` were all
+        unchecked. Everything else a reader can reach is checked here.
+
+        Two directories are not swept. `workmap/` keeps the narrower rule
+        above, so a comment can explain the separator without tripping over
+        it. `tests/` is exempt because the separator is the input here: the
+        titles Terminal really produced are quoted verbatim, and a suite that
+        may not contain the character it exists to parse is not one that can
+        check the parsing.
+        """
         bad = []
-        for path in sorted(REPO.rglob("*.md")) + [REPO / "pyproject.toml"]:
-            if ".git" in path.parts or not path.exists():
+        for rel in tracked_files():
+            path = REPO / rel
+            if not path.is_file() or path.suffix in BINARY_SUFFIXES:
                 continue
-            for i, line in enumerate(path.read_text().splitlines(), 1):
+            if SKIP_DIRS & set(rel.parts):
+                continue
+            if rel.parts[0] == "workmap" and path.suffix == ".py":
+                continue          # covered by the literals-only rule above
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for i, line in enumerate(text.splitlines(), 1):
                 if "—" in line:
-                    bad.append(f"{path.relative_to(REPO)}:{i}: {line.strip()[:70]}")
+                    bad.append(f"{rel}:{i}: {line.strip()[:70]}")
         self.assertEqual(bad, [], "\n".join(bad))
+
+    def test_that_sweep_actually_reaches_the_files_it_claims_to(self):
+        """A walk that silently matches nothing passes forever."""
+        seen = {p.as_posix() for p in tracked_files()}
+        for expected in ("install.sh", "tools/render_svg.py", "docs/desk.svg",
+                         "tools/README.md", "pyproject.toml", "README.md",
+                         "ARCHITECTURE.md", ".github/workflows/test.yml"):
+            self.assertIn(expected, seen)
 
     def test_scan_still_splits_terminal_titles_on_one(self):
         """The exemption above is only safe while that is what it is for."""
