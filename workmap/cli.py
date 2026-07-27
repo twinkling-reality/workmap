@@ -81,14 +81,20 @@ def sample_project(fallback: str = "acme-api") -> str:
     works on. A checkout is the best available guess at the difference.
     Falls back to a made-up name only when there is nothing to point at.
     """
-    found = [(n, p) for n, p in config.project_dirs()
-             if any(c.isalpha() for c in n) and 3 <= len(n) <= 11]
+    def fits(name: str) -> bool:
+        return any(c.isalpha() for c in name) and 3 <= len(name) <= 11
+
+    found = [(n, p) for n, p in config.project_dirs() if fits(n)]
     for name, path in found:
         if (path / ".git").exists():
             return name
     if found:
         return found[0][0]
-    return next((n for n, _ in config.project_dirs()), fallback)
+    # The last resort has to fit the column too. It did not, so a machine
+    # whose only project was called something long ran the name straight into
+    # the description with no gap between them: the examples are laid out with
+    # `{sample:<14}` and nothing was checking the sample against it.
+    return next((n for n, _ in config.project_dirs() if fits(n)), fallback)
 
 
 def help_text() -> str:
