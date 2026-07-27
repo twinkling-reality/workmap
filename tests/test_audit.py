@@ -156,5 +156,158 @@ class LogReadback(unittest.TestCase):
                          ["intent", "outcome"])
 
 
+class Trimming(unittest.TestCase):
+    """Rotation, which no test reached at all.
+
+    It is the one piece of this module that deletes rather than appends, and
+    it runs on the write that follows a kill. Getting it backwards keeps the
+    oldest records and throws away the ones describing what just happened,
+    which is exactly the history somebody goes looking for.
+
+    The real ceiling is 4 MB, so these lower it rather than writing 4 MB per
+    test: what is under test is which end survives and when, not the number.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ,
+                                  {"WORKMAP_STATE_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def small_ceiling(self, max_bytes=2000, keep_bytes=1000, max_lines=5000):
+        for name, value in (("MAX_BYTES", max_bytes), ("KEEP_BYTES", keep_bytes),
+                            ("MAX_LINES", max_lines)):
+            p = mock.patch.object(audit, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fill(self, n: int) -> Path:
+        """n records, numbered so which ones survived can be read back."""
+        path = audit.log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(
+            json.dumps({"event": "intent", "id": str(i), "pad": "x" * 80}) + "\n"
+            for i in range(n)), encoding="utf-8")
+        return path
+
+    def ids(self) -> list[int]:
+        return [int(json.loads(x)["id"])
+                for x in audit.log_path().read_text().splitlines() if x.strip()]
+
+    def test_a_file_under_the_ceiling_is_left_exactly_as_it_was(self):
+        self.small_ceiling()
+        path = self.fill(5)
+        before = path.read_text()
+        audit._trim_if_huge(path)
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_file_past_half_the_ceiling_is_still_left_alone(self):
+        """It cuts back to half the ceiling so that it runs rarely. Trimming
+        anything already past that half would mean trimming on every write
+        from then on, reading and rewriting the whole file each time."""
+        self.small_ceiling()
+        path = self.fill(14)
+        size = path.stat().st_size
+        self.assertGreater(size, audit.KEEP_BYTES, "premise: past the target")
+        self.assertLess(size, audit.MAX_BYTES, "premise: under the ceiling")
+        before = path.read_text()
+        audit._trim_if_huge(path)
+        self.assertEqual(path.read_text(), before)
+
+    def test_it_keeps_the_newest_records_and_drops_the_oldest(self):
+        """The direction that matters. Keeping the wrong end would still
+        leave a plausible-looking log of the right size."""
+        self.small_ceiling()
+        path = self.fill(200)
+        self.assertGreater(path.stat().st_size, audit.MAX_BYTES)
+        audit._trim_if_huge(path)
+        kept = self.ids()
+        self.assertTrue(kept, "everything was thrown away")
+        self.assertEqual(kept[-1], 199, "the newest record did not survive")
+        self.assertEqual(kept, sorted(kept), "the order was not preserved")
+        self.assertEqual(kept, list(range(200 - len(kept), 200)),
+                         "what survived is not the tail of the file")
+        self.assertLess(len(kept), 200, "nothing was trimmed at all")
+
+    def test_what_is_left_is_still_one_record_per_line(self):
+        self.small_ceiling()
+        path = self.fill(200)
+        audit._trim_if_huge(path)
+        text = path.read_text()
+        self.assertTrue(text.endswith("\n"), "no trailing newline to append to")
+        self.assertNotIn("\n\n", text, "a blank line would read back as corrupt")
+        for line in text.splitlines():
+            json.loads(line)
+
+    def test_writing_a_record_is_what_triggers_the_trim(self):
+        """Rotation that is never called is rotation that does not exist, and
+        the log grows without bound while every test of the trimming itself
+        goes on passing."""
+        self.small_ceiling()
+        path = self.fill(200)
+        was = path.stat().st_size
+        audit.record_intent("kill", [{"pid": 4242, "cmd": "node vite"}],
+                            dry_run=False)
+        self.assertLess(path.stat().st_size, was,
+                        "the write grew the log and never trimmed it")
+        self.assertLessEqual(path.stat().st_size, audit.MAX_BYTES)
+
+    def test_the_record_just_written_survives_the_trim_it_triggers(self):
+        """`_write` appends and then trims, so the trim can eat the very
+        record that caused it."""
+        self.small_ceiling()
+        self.fill(200)
+        event = audit.record_intent("kill", [{"pid": 4242, "cmd": "node vite"}],
+                                    dry_run=False)
+        recent = audit.read_recent(limit=5)
+        self.assertEqual(recent[-1]["id"], event)
+        self.assertEqual(recent[-1]["targets"][0]["pid"], 4242)
+
+    def test_it_stays_under_the_ceiling_after_trimming(self):
+        self.small_ceiling()
+        path = self.fill(400)
+        audit._trim_if_huge(path)
+        self.assertLessEqual(path.stat().st_size, audit.MAX_BYTES)
+
+    def test_a_line_count_ceiling_also_stops_it(self):
+        """Bounded both ways: many tiny records must not run to a huge count.
+        """
+        self.small_ceiling(max_bytes=200, keep_bytes=10 ** 9, max_lines=10)
+        path = self.fill(100)
+        audit._trim_if_huge(path)
+        self.assertLessEqual(len(self.ids()), 10)
+        self.assertEqual(self.ids()[-1], 99)
+
+    def test_one_record_larger_than_the_whole_budget_is_still_kept(self):
+        """Otherwise the log empties itself the first time somebody kills a
+        process with a very long command line."""
+        self.small_ceiling(max_bytes=100, keep_bytes=10)
+        path = audit.log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"event": "intent", "id": "0",
+                                    "pad": "x" * 500}) + "\n")
+        audit._trim_if_huge(path)
+        self.assertEqual(self.ids(), [0])
+
+    def test_it_leaves_no_temporary_file_behind(self):
+        self.small_ceiling()
+        path = self.fill(200)
+        audit._trim_if_huge(path)
+        leftovers = [p.name for p in path.parent.iterdir()
+                     if p.name != path.name]
+        self.assertEqual(leftovers, [])
+
+    def test_a_log_that_cannot_be_rewritten_does_not_stop_a_kill(self):
+        """Same rule as `_write`: the record is important and it is not more
+        important than ending the process somebody asked to end."""
+        self.small_ceiling()
+        path = self.fill(200)
+        with mock.patch.object(audit.os, "replace",
+                               side_effect=OSError("read-only")):
+            audit._trim_if_huge(path)          # must not raise
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
