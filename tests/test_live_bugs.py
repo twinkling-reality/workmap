@@ -475,14 +475,35 @@ class TerminalOwnershipIsDeclared(unittest.TestCase):
     whose emulator is not an app bundle keeps it.
     """
 
+    HOST = ("/System/Applications/Utilities/Terminal.app"
+            "/Contents/MacOS/Terminal")
+
     def test_the_driver_recognises_its_own_processes(self):
         from workmap import terminal
         rows = [
-            {"pid": 1, "cmd": "/System/Applications/Utilities/Terminal.app"
-                              "/Contents/MacOS/Terminal"},
+            {"pid": 1, "cmd": self.HOST},
             {"pid": 2, "cmd": "npm run dev"},
         ]
         self.assertEqual(terminal.owner_pids(rows), {1})
+
+    def test_it_reads_the_executable_and_not_the_whole_command_line(self):
+        """The fourth outing of the bug this codebase keeps finding.
+
+        `HOST_EXECUTABLE in r["cmd"]` matched any process that merely
+        mentioned Terminal's path in an argument, and made that process
+        protect its whole subtree. It errs toward protection, so nothing was
+        ever killed by it and nothing on the live machine matches it today,
+        which is exactly how it survived three rounds of the same fix
+        elsewhere.
+        """
+        from workmap import terminal
+        rows = [
+            {"pid": 1, "cmd": self.HOST},
+            {"pid": 2, "cmd": f"grep -r {self.HOST} /var/log"},
+            {"pid": 3, "cmd": f"tail -f /tmp/log --path {self.HOST}"},
+            {"pid": 4, "cmd": f"{self.HOST} -psn_0_1234"},
+        ]
+        self.assertEqual(terminal.owner_pids(rows), {1, 4})
 
     def test_ownership_holds_even_if_the_gui_rule_stops_covering_it(self):
         """Simulate an emulator that is not an app bundle."""

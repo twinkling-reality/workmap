@@ -32,6 +32,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from ..model import executable_of
 from ..procs import run_safe
 from ..themes import ASSIGN_ORDER, PROFILE_SWATCHES
 
@@ -69,10 +70,19 @@ def owner_pids(rows: list[dict]) -> set[int]:
     """The emulator's own processes, from a `ps` snapshot.
 
     Anything descended from one of these is a live session someone is sitting
-    in, not an orphan. Part of the driver contract. See the module
-    docstring for why this must not be left to inference.
+    in, not an orphan. Part of the driver contract. See the module docstring
+    for why this must not be left to inference.
+
+    Read from the executable, not from anywhere in the command line. This was
+    the fourth outing of the bug this codebase keeps finding: `HOST_EXECUTABLE
+    in r["cmd"]` matched any process that merely mentioned Terminal's path in
+    an argument, and made that process protect its whole subtree. It errs
+    toward protection, so nothing was ever killed by it and nothing on this
+    machine matches it today, which is exactly why it survived three rounds of
+    the same fix elsewhere.
     """
-    return {r["pid"] for r in rows if HOST_EXECUTABLE in r["cmd"]}
+    return {r["pid"] for r in rows
+            if executable_of(r["cmd"]).endswith(HOST_EXECUTABLE)}
 
 
 def unsupported_host() -> str:
