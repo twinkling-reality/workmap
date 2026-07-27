@@ -108,40 +108,43 @@ six of its checks bit, including `owner_pids`.
 
 ## Known gaps, left on purpose
 
-Each of these was found, reproduced, and then not fixed. The reason matters as
-much as the gap.
+Two, both reproduced, both fixable. What each would cost is the reason it has
+not been done, and neither is a reason to be relaxed about it.
 
-**Orphans inside a multiplexer are never found.** `scan.build_projects` counts a
-running `tmux` or `screen` as owning everything under it, which is what stops it
-offering a pane you are sitting in. The cost is the other half: a dev server
-left behind inside a pane is invisible too. Telling those apart means asking the
-multiplexer which panes are attached, which is a driver for tmux, not a rule.
+**An orphan inside a live multiplexer session is not found.**
+`scan.build_projects` counts a running `tmux` or `screen` as owning everything
+under it, which is what stops it offering a pane you are sitting in. Measured
+precisely: a server whose ancestry still reaches the tmux *server* is hidden,
+and one that has reparented to `launchd` because the session ended is found. So
+the hidden case is exactly "the pane closed but the session is still up", which
+is a real orphan and really invisible.
 
-**`_is_self` still swallows one shape.** `npm run dev --prefix ~/dev/workmap`
-names us in an argument, and `_is_self` reads every token, so it is never
-classified. That rule is deliberately the loose one: a false positive costs a
-missed orphan, a false negative costs the tool killing its own process tree.
-The window-drop decision, where being wrong costs a live window, uses the tight
-`is_self_process` instead.
+The fix is known and cheap rather than hard: `tmux list-panes -a -F
+'#{pane_pid}'` answers in about 5ms per socket, and ownership could hang off a
+live *pane* rather than the server. It has not been done because it is a second
+integration, with its own version and socket-enumeration behaviour, and this
+repository has one machine to verify against. `screen` has no equally clean
+query, so it would stay at server-level ownership either way.
 
-**Nested roots are ambiguous.** With both `~/dev` and `~/dev/Company`
-configured, `config.project_dirs()` offers names from each and
-`model.project_from_path()` resolves by first match, so an orphan under the
-inner root is filed under the outer root's name. The README says a root is the
-directory that *contains* your projects; nesting them is the configuration that
-sentence exists to prevent, and unpicking it would mean a project having two
-names.
+**A project reached through a symlink is half-supported.** `project_dirs()`
+follows the link, so it appears in `workmap projects` and `work` lands in it.
+Its orphans are dropped, because the kernel reports a process's working
+directory already resolved: a server in `<root>/offsite` says it is in
+`<elsewhere>/offsite`, which is under no root. Verified, including that
+`os.getcwd()` itself returns the resolved path, so there is nothing to read
+differently.
 
-**A project that is a symlink out of its root is half-supported.** It appears in
-`workmap projects` and `work` lands in it, because `project_dirs()` follows the
-link; its orphans are dropped, because `under_a_root()` resolves the path first
-and lands outside. That errs toward not killing, which is the right direction to
-be wrong in.
+Fixing it means keeping a map from each project's real path back to the root it
+was reached through, rebuilt per scan. That is a directory listing and a
+`resolve()` per entry on the scan path, and it is the only thing that would
+work. Left because it errs toward not killing, which is the direction to be
+wrong in, and because the listing belongs in `scan.py` rather than in the
+module the rest of the codebase keeps free of the filesystem.
 
-**A collapsed project's orphans still count toward the total.** The header sums
-every orphan; the rows show three sessions per project until you press `x`. The
-`+N more` row says so, and expanding is one key, so the number is right and the
-disclosure is on screen.
+**Not a gap:** `_is_self` still treats `npm run dev --prefix ~/dev/workmap` as
+ourselves, because it reads every token. That rule is deliberately the loose
+one, it costs a single missed orphan in one shape, and the decision where being
+wrong is expensive uses the tight `is_self_process` instead.
 
 ## Tests
 
