@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import unicodedata
 from pathlib import Path
 
 from .themes import ASSIGN_ORDER, PROFILE_SWATCHES
@@ -216,10 +217,23 @@ def project_dirs() -> list[tuple[str, Path]]:
     return sorted(seen.items())
 
 
+def same_name(a: str, b: str) -> bool:
+    """Do these name the same project?
+
+    Compared with accents composed on both sides. macOS filesystems disagree
+    about whether "é" is one character or two: APFS keeps what you gave it,
+    HFS+ decomposes, and a name typed at a keyboard is composed. So a project
+    read off one volume did not match itself typed at a prompt, and the tool
+    answered `There's no project called "café-api". Did you mean: café-api?`
+    with the two spellings looking identical on screen.
+    """
+    return (unicodedata.normalize("NFC", a) == unicodedata.normalize("NFC", b))
+
+
 def project_path(name: str) -> Path | None:
     """Where a project lives, by name. None if there is no such directory."""
     for candidate, path in project_dirs():
-        if candidate == name:
+        if same_name(candidate, name):
             return path
     return None
 

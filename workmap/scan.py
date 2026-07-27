@@ -11,7 +11,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import procs, terminal
-from .config import LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for
+from .config import (LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for,
+                     same_name)
 from .model import (Project, Session, _program_name, classify_cmd,
                     clean_label, is_gui_app, is_multiplexer, is_self_process,
                     path_in_cmd, project_from_path, tty_short)
@@ -322,7 +323,9 @@ def background_sessions(
 ) -> list[tuple[str, Session]]:
     out: list[tuple[str, Session]] = []
     for p in projects if projects is not None else build_projects():
-        if project_name is not None and p.name != project_name:
+        # same_name, not ==: a project read off the disk and the same name
+        # typed at a prompt can differ by unicode normalisation alone.
+        if project_name is not None and not same_name(p.name, project_name):
             continue
         for s in p.sessions:
             if s.kind == "bg":

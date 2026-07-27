@@ -215,5 +215,48 @@ class OptionalDevstack(unittest.TestCase):
         self.assertEqual(result["reason"], "no such stack")
 
 
+class AccentsAreComparedTheSameWayOnBothSides(unittest.TestCase):
+    """macOS filesystems disagree about whether "é" is one character or two.
+
+    APFS keeps what you gave it, HFS+ decomposes, and a keyboard composes. So
+    a project read off one volume did not match itself typed at a prompt, and
+    the tool answered `There's no project called "café-api". Did you mean:
+    café-api?` with the two spellings identical on screen.
+    """
+
+    def setUp(self):
+        import tempfile, unicodedata
+        from workmap import config
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.nfd = unicodedata.normalize("NFD", "café-api")
+        self.nfc = unicodedata.normalize("NFC", "café-api")
+        (self.root / self.nfd).mkdir()
+        self.config = config
+        patch = mock.patch.object(config, "ROOTS", [self.root])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_premise(self):
+        self.assertNotEqual(self.nfc, self.nfd, "the two spellings differ")
+
+    def test_a_composed_name_finds_a_decomposed_directory(self):
+        self.assertIsNotNone(self.config.project_path(self.nfc))
+
+    def test_and_the_other_way_round(self):
+        self.assertIsNotNone(self.config.project_path(self.nfd))
+
+    def test_a_genuinely_different_name_is_still_not_found(self):
+        self.assertIsNone(self.config.project_path("cafe-api"))
+
+    def test_the_kill_filter_agrees(self):
+        from workmap import scan
+        from _helpers import proj, sess
+        desk = [proj(self.nfd, sessions=[sess("bg", "vite", 10, pids=[1])])]
+        found = scan.background_sessions(self.nfc, projects=desk)
+        self.assertEqual(len(found), 1, "typed one spelling, desk has the other")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

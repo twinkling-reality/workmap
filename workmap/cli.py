@@ -482,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         # a root *or* a project on the desk, because a project can be on the
         # desk without a directory of its own.
         if (name is not None and config.project_path(name) is None
-                and not any(p.name == name for p in desk)):
+                and not any(config.same_name(p.name, name) for p in desk)):
             print(print_no_such_project(name), file=sys.stderr)
             return 1
         found = scan.background_sessions(name, projects=desk)
