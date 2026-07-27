@@ -415,6 +415,56 @@ class TerminalOwnershipIsDeclared(unittest.TestCase):
         self.assertEqual([s.label for s in bg], ["npm dev"])
 
 
+class APaneIsSomebodysToo(unittest.TestCase):
+    """A tmux pane is a session somebody is sitting in that no driver can see.
+
+    tmux and screen daemonise their server to pid 1 and give each pane a pty
+    of their own, so a pane is neither on a tty the driver reports nor
+    descended from the emulator. Both protections missed at once, and a live
+    `vite` in an attached pane was offered for killing. Reproduced on the real
+    machine before this existed.
+    """
+
+    TMUX = "/opt/homebrew/bin/tmux -L work new-session -d"
+
+    def test_a_pane_is_not_offered_for_killing(self):
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=200, ppid=100, tty="ttys008", cmd="npm run dev"),
+        ])
+        found = scan_with(ps)
+        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
+        self.assertEqual(bg, [], "a process in a live pane is not an orphan")
+
+    def test_and_its_children_are_not_either(self):
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=200, ppid=100, tty="ttys008", cmd="/bin/zsh"),
+            dict(pid=300, ppid=200, tty="ttys008",
+                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+        ])
+        found = scan_with(ps)
+        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
+        self.assertEqual(bg, [])
+
+    def test_when_the_multiplexer_is_gone_they_are_orphans_again(self):
+        """The rule protects a live server, not the word tmux."""
+        ps = ps_table([
+            dict(pid=300, ppid=1, tty="ttys008",
+                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+        ])
+        found = scan_with(ps)
+        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
+        self.assertEqual([s.label for s in bg], ["vite"])
+
+    def test_it_reads_the_executable_not_a_substring(self):
+        """`screencapture` is not `screen`."""
+        from workmap.model import is_multiplexer
+        self.assertTrue(is_multiplexer("/usr/bin/screen -S build"))
+        self.assertFalse(is_multiplexer("/usr/sbin/screencapture -x out.png"))
+        self.assertFalse(is_multiplexer("npm run dev --reporter=tmux"))
+
+
 class UnsupportedHost(unittest.TestCase):
     def test_another_emulator_is_named_rather_than_shown_as_empty(self):
         from workmap import terminal

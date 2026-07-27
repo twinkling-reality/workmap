@@ -192,6 +192,29 @@ def is_gui_app(cmd: str) -> bool:
     return program not in INTERPRETERS
 
 
+def is_multiplexer(cmd: str) -> bool:
+    """Is this a terminal multiplexer holding sessions of its own?
+
+    A tmux or screen pane is a session somebody is sitting in, exactly like a
+    tab, and the emulator cannot see it. Both of them daemonise their server
+    to pid 1 and give each pane a pty of their own, so a pane is neither on a
+    tty the driver reports nor descended from the emulator: the two things
+    that make a process somebody's both miss at once, and the sweep offers
+    live work for killing. Verified: a `vite` started in a pane under a
+    configured root was listed as an orphan and `workmap kill -n` named it,
+    while the pane was on screen and attached.
+
+    Read from the executable, like every other rule here that reads a command
+    line, so `screencapture` is not `screen`. This one decides "leave it
+    alone", where being wrong costs a missed orphan.
+    """
+    return _program_name(executable_of(cmd)) in MULTIPLEXERS
+
+
+MULTIPLEXERS = frozenset({
+    "tmux", "screen", "zellij", "dtach", "abduco", "byobu",
+})
+
 # A shell's arguments are an opaque program, not a command line we can read.
 # `/bin/zsh -c source ~/.claude/shell-snapshots/snapshot-zsh-….sh && …` is a
 # shell, not an agent. Matching "claude" anywhere in that string is how a

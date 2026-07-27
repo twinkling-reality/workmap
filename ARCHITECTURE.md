@@ -81,6 +81,15 @@ session was protected by accident rather than by intent. A driver whose
 emulator is a plain Homebrew binary has no such luck: get this wrong and
 workmap offers every live session on the machine for killing.
 
+**A multiplexer is not the driver's problem, and it is still a problem.** tmux
+and screen daemonise their server to pid 1 and give each pane a pty of their
+own, so a pane is neither on a tty the driver reports nor descended from the
+emulator: both protections miss at once. A live `vite` in an attached pane was
+offered for killing until `scan.build_projects` learned to count a multiplexer
+as an owner too. That rule sits in `scan.py` rather than behind the seam
+because every driver inherits the same blind spot, and because a multiplexer is
+not the terminal you are in, it is a second one running inside it.
+
 That is worth knowing when picking which emulator to support next. iTerm2 maps
 onto this contract almost one to one and has by far the most users, but it is
 also a `.app`, so it would inherit the same accident and prove nothing about

@@ -13,7 +13,7 @@ from pathlib import Path
 from . import procs, terminal
 from .config import LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for
 from .model import (Project, Session, _is_self, _program_name, classify_cmd,
-                    clean_label, is_gui_app, path_in_cmd,
+                    clean_label, is_gui_app, is_multiplexer, path_in_cmd,
                     project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
                     footprint_by_pid, process_snapshot, tree_mb)
@@ -201,18 +201,28 @@ def build_projects() -> list[Project]:
     if not terminal.terminal_status()["ok"]:
         return _finish(projects)
 
-    # A leftover is a process nothing owns any more. Two things count as an
+    # A leftover is a process nothing owns any more. Three things count as an
     # owner, and they are different claims:
     #
     #   a running GUI app   it will respawn whatever you kill, so killing is
     #                        useless and force-quits part of a live app
     #   the terminal         the session is one somebody is sitting in
+    #   a multiplexer        so is a pane, and neither the driver nor the tty
+    #                        list can see one
     #
     # The second used to be free: Terminal.app is a .app bundle, so the GUI
     # rule covered it. That made the protection an accident of this driver
     # rather than a property of the tool. terminal.owner_pids() states it.
+    #
+    # The third is not the driver's to answer, which is why it is here rather
+    # than behind the seam: a multiplexer is not the terminal you are in, it
+    # is a second one running inside it, and every driver inherits the same
+    # blind spot. Without this the sweep offered a live `vite` in an attached
+    # tmux pane for killing, because the pane hangs off a server with ppid 1
+    # on a pty Terminal never reported.
     owner_roots = {r["pid"] for r in rows if is_gui_app(r["cmd"])}
     owner_roots |= terminal.owner_pids(rows)
+    owner_roots |= {r["pid"] for r in rows if is_multiplexer(r["cmd"])}
     parent_of = {r["pid"]: r["ppid"] for r in rows}
 
     def owned(pid: int) -> bool:
