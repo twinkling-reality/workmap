@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""`install.sh`, driven with every installer stubbed out.
+
+Nothing here builds a real virtualenv or reaches the network: `uv`, `pipx` and
+`python3` are all replaced by scripts that record being called. What is under
+test is the two decisions the script makes on its own, which is where it was
+wrong: which installer to use, and what to claim afterwards.
+
+Every run gets its own HOME, so a test can never read or write the real
+installation at ~/.local/bin/workmap.
+"""
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import _helpers  # noqa: F401  (path setup, state redirect)
+
+REPO = Path(__file__).resolve().parent.parent
+
+# `python3 -m venv <dir>` has to leave behind the two files install.sh then
+# uses: the interpreter it runs pip with, and the entry point it links.
+FAKE_PYTHON = """#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+    mkdir -p "$3/bin"
+    printf '#!/bin/sh\\nexit 0\\n' > "$3/bin/python"
+    printf '#!/bin/sh\\necho "workmap %s"\\n' > "$3/bin/workmap"
+    chmod +x "$3/bin/python" "$3/bin/workmap"
+fi
+exit 0
+"""
+
+FAKE_INSTALLER = """#!/bin/sh
+echo ran >> "%s"
+exit 0
+"""
+
+FAKE_ON_PATH = """#!/bin/sh
+[ "$1" = "--version" ] && echo "workmap %s"
+exit 0
+"""
+
+
+class InstallScript(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.home = self.tmp / "home"
+        self.stubs = self.tmp / "stubs"
+        self.home.mkdir()
+        self.stubs.mkdir()
+        self.ran = self.tmp / "ran"
+        self.stub("python3", FAKE_PYTHON % self.version())
+
+    def version(self) -> str:
+        for line in REPO.joinpath("pyproject.toml").read_text().splitlines():
+            if line.startswith("version = "):
+                return line.split('"')[1]
+        self.fail("pyproject.toml has no version")
+
+    def stub(self, name: str, body: str):
+        path = self.stubs / name
+        path.write_text(body)
+        path.chmod(0o755)
+
+    def install(self, **env):
+        env = dict(HOME=str(self.home), PATH=f"{self.stubs}:/usr/bin:/bin",
+                   **env)
+        done = subprocess.run(["sh", str(REPO / "install.sh")], env=env,
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def called(self, name: str) -> bool:
+        return (self.tmp / f"{name}.ran").exists()
+
+    def test_without_uv_or_pipx_it_uses_the_virtualenv(self):
+        out = self.install()
+        self.assertTrue((self.home / ".local/bin/workmap").exists())
+        self.assertIn(f"installed: {self.home}/.local/bin/workmap", out)
+
+    def test_naming_a_prefix_installs_there_even_when_uv_exists(self):
+        """uv and pipx have no notion of a prefix, so asking for one used to
+        run uv anyway: nothing arrived where it was asked for, and the report
+        then found whatever was already on PATH and called it the new build.
+        """
+        self.stub("uv", FAKE_INSTALLER % (self.tmp / "uv.ran"))
+        prefix = self.tmp / "elsewhere"
+        out = self.install(WORKMAP_PREFIX=str(prefix))
+        self.assertFalse(self.called("uv"), "uv ran despite a named prefix")
+        self.assertTrue((prefix / "bin/workmap").exists(),
+                        "nothing was installed where it was asked for")
+        self.assertIn(f"installed: {prefix}/bin/workmap", out)
+
+    def test_a_named_venv_also_wins_over_uv(self):
+        self.stub("uv", FAKE_INSTALLER % (self.tmp / "uv.ran"))
+        venv = self.tmp / "myvenv"
+        self.install(WORKMAP_VENV=str(venv))
+        self.assertFalse(self.called("uv"))
+        self.assertTrue((venv / "bin/workmap").exists())
+
+    def test_it_does_not_report_a_copy_it_did_not_install(self):
+        """The single most misleading thing this script can do, because the
+        next thing the reader does is run what it named."""
+        self.stub("uv", FAKE_INSTALLER % (self.tmp / "uv.ran"))
+        self.stub("workmap", FAKE_ON_PATH % "0.0.1-stale")
+        out = self.install()
+        self.assertTrue(self.called("uv"), "premise: uv is what ran")
+        self.assertIn("is a different installation", out)
+        self.assertNotIn("installed:", out)
+        self.assertIn("0.0.1-stale", out)
+
+    def test_it_does_report_the_copy_when_the_version_matches(self):
+        self.stub("uv", FAKE_INSTALLER % (self.tmp / "uv.ran"))
+        self.stub("workmap", FAKE_ON_PATH % self.version())
+        out = self.install()
+        self.assertIn("installed:", out)
+        self.assertNotIn("different installation", out)
+
+    def test_pipx_is_used_when_uv_is_not_there(self):
+        self.stub("pipx", FAKE_INSTALLER % (self.tmp / "pipx.ran"))
+        self.stub("workmap", FAKE_ON_PATH % self.version())
+        self.install()
+        self.assertTrue(self.called("pipx"))
+
+    def test_it_always_says_what_to_run_next(self):
+        out = self.install()
+        self.assertIn("workmap setup", out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
