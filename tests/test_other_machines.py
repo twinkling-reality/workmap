@@ -294,5 +294,41 @@ class ABigMachine(unittest.TestCase):
         self.assertEqual([r["pid"] for r in rows], [10, 11])
 
 
+class AHomeThatCannotHoldSettings(unittest.TestCase):
+    """ROOTS is computed at import, so anything load_config() raises kills
+    the import: `workmap --help`, `workmap --version` and `import workmap` in
+    somebody else's program all died before reaching a line that could
+    explain. Making the directory belongs to writing."""
+
+    def setUp(self):
+        import tempfile
+        from workmap import config
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        blocked = Path(tmp.name) / ".config"
+        blocked.write_text("a file where a directory should be")
+        self.config = config
+        for name, value in (("CONFIG_DIR", blocked / "workmap"),
+                            ("CONFIG_PATH", blocked / "workmap" / "p.json")):
+            patch = mock.patch.object(config, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_reading_the_settings_never_raises(self):
+        self.assertEqual(self.config.load_config(), {"profiles": {}})
+
+    def test_and_neither_does_working_out_the_roots(self):
+        with mock.patch.dict("os.environ", {}, clear=False) as env:
+            import os
+            os.environ.pop("WORKMAP_ROOTS", None)
+            os.environ.pop("DEVSTACK_ROOTS", None)
+            self.assertIsInstance(self.config.configured_roots(), list)
+
+    def test_writing_still_says_it_could_not(self):
+        """Reading degrades; writing must not pretend it worked."""
+        with self.assertRaises(OSError):
+            self.config.save_config({"profiles": {}})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

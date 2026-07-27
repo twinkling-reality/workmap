@@ -38,9 +38,17 @@ ROOT_GUESSES = ("dev", "code", "src", "projects", "work", "Developer")
 
 
 def load_config() -> dict:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    if not CONFIG_PATH.exists():
-        return {"profiles": {}}
+    """The settings, or the empty default. Reading must never raise.
+
+    It used to make the directory first, and that call sat outside the try.
+    ROOTS is computed at import, so on a machine where ~/.config cannot hold a
+    directory (it exists as a file, the home is read-only) importing workmap
+    at all ended in a traceback: `workmap --help`, `workmap --version` and
+    `import workmap` in someone else's program all died before reaching the
+    line that would have explained anything.
+
+    Making the directory belongs to writing, which is where it now happens.
+    """
     try:
         return json.loads(CONFIG_PATH.read_text())
     except Exception:
