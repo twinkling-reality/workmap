@@ -582,19 +582,37 @@ def clean_label(label: str) -> str:
     return s
 
 
+# The agent names worth collapsing a whole title down to, and what to show
+# for each. `cursor-agent` and `cursor` are one tool under two spellings.
+AGENT_TITLES = {"claude": "claude", "codex": "codex",
+                "cursor": "cursor", "cursor-agent": "cursor"}
+
+
 def short_tool(label: str, kind: str) -> str:
-    low = label.lower()
-    if "claude" in low:
-        return "claude"
-    if "codex" in low:
-        return "codex"
-    if "cursor" in low:
-        return "cursor"
+    """A few words naming what is in this tab, for the title workmap sets.
+
+    The agent name is read from the *first word* of the label and not from
+    anywhere inside it. A window title is written by the agent sitting in that
+    window, which makes it the least trustworthy text this tool reads, and
+    searching all of it answered "claude" for "fix the unclaudeable bug" and
+    "cursor" for "precursor analysis". Same rule as classify_cmd(), for the
+    same reason: a name that appears somewhere in a string is not the name of
+    the thing.
+
+    A background service is answered before the agent names are consulted at
+    all. Its label is already the answer classify_cmd() worked out, so `npm
+    run claude-watch` came back correctly as "npm claude-watch" and was then
+    relabelled "claude", naming the wrong program on the one line somebody
+    reads before deciding to quit it.
+    """
     if kind == "bg":
         return clean_label(label).removesuffix(" (bg)").strip() or "service"
     cleaned = clean_label(label)
-    if cleaned in ("shell", "claude", "codex", "cursor-agent", "cursor"):
-        return "cursor" if "cursor" in cleaned else cleaned
+    words = cleaned.split()
+    if words and words[0].lower() in AGENT_TITLES:
+        return AGENT_TITLES[words[0].lower()]
+    if cleaned == "shell":
+        return "shell"
     # task-style title from the agent, keep it short
     if len(cleaned) > 42:
         return cleaned[:41] + "…"

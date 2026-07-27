@@ -74,6 +74,42 @@ class Classification(unittest.TestCase):
                          "Refactoring the thing")
         self.assertEqual(model.clean_label("-zsh"), "shell")
 
+    def test_a_title_naming_an_agent_is_not_a_title_written_by_one(self):
+        """The window title is written by the agent sitting in the window, so
+        it is the least trustworthy text this tool reads. Searching all of it
+        for a tool name is the bug already fixed five times on command lines.
+        """
+        for title in ("unclaudeable", "fix the unclaudeable bug",
+                      "codexpress rewrite", "precursor analysis",
+                      "why claude keeps timing out",
+                      "port the cursor bindings"):
+            with self.subTest(title=title):
+                self.assertEqual(model.short_tool(title, "window"), title)
+
+    def test_a_title_that_is_an_agent_still_collapses_to_its_name(self):
+        for title, want in (("claude --dangerously-skip-permissions", "claude"),
+                            ("✳ claude", "claude"),
+                            ("Claude Code", "claude"),
+                            ("codex", "codex"),
+                            ("cursor-agent", "cursor"),
+                            ("cursor", "cursor")):
+            with self.subTest(title=title):
+                self.assertEqual(model.short_tool(title, "window"), want)
+
+    def test_a_background_service_keeps_the_name_it_was_classified_as(self):
+        """`npm run claude-watch` classifies correctly as "npm claude-watch",
+        and was then relabelled "claude": the wrong program named on the one
+        line somebody reads before deciding to quit it."""
+        for label in ("npm claude-watch", "npm cursor-sync", "npm codex-build"):
+            with self.subTest(label=label):
+                self.assertEqual(model.short_tool(label, "bg"), label)
+
+    def test_every_agent_the_classifier_knows_is_a_title_it_knows(self):
+        """Two tables naming the same tools is how they drift apart."""
+        for name in model.AGENTS:
+            self.assertIn(name, model.AGENT_TITLES,
+                          f"classify_cmd knows {name} and short_tool does not")
+
     def test_a_path_is_placed_by_the_project_it_is_in(self):
         from _helpers import index_for
         root = Path("/tmp/wm-roots")
