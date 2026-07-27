@@ -107,6 +107,25 @@ class EveryTestInAFileActuallyRuns(unittest.TestCase):
     including the regression suite for the substring-matching bug class.
     """
 
+    def test_the_suite_cannot_reach_the_real_users_files(self):
+        """Running the tests must not change anything the user owns.
+
+        The kill log was redirected and the settings file was not, so any test
+        touching `paint` or `organize` went through remembered_profile() and
+        rewrote the real projects.json: roots, agents and every colour chosen,
+        replaced by whatever the test had stubbed. It happened here.
+        """
+        import os
+        from workmap import audit, config
+        home = Path.home()
+        for name, path in (("settings", config.CONFIG_PATH),
+                           ("settings dir", config.CONFIG_DIR),
+                           ("kill log", audit.log_path())):
+            with self.subTest(what=name):
+                self.assertFalse(
+                    str(path.resolve()).startswith(str(home.resolve()) + os.sep),
+                    f"the {name} still points inside the real home: {path}")
+
     def test_every_file_can_be_run_on_its_own(self):
         """`_helpers` is what puts the package on sys.path and redirects the
         kill log. A file without it imports only because some earlier file in

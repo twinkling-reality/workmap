@@ -14,6 +14,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 _STATE = tempfile.mkdtemp(prefix="workmap-test-state-")
 os.environ["WORKMAP_STATE_DIR"] = _STATE
 
+from workmap import config as _config  # noqa: E402
+
+# And the settings file, which had no redirect at all. Anything that reaches
+# remembered_profile() writes it, which `paint` and `organize` both do before
+# they do anything else, so a test of either quietly rewrote the real user's
+# roots and every colour they had chosen. It happened while this suite was
+# being written. There is no env var for it, so the module constants are
+# repointed here, once, before any test can read them.
+_CONFIG = Path(tempfile.mkdtemp(prefix="workmap-test-config-"))
+_config.CONFIG_DIR = _CONFIG
+_config.CONFIG_PATH = _CONFIG / "projects.json"
+
 from workmap.model import Project, Session  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
