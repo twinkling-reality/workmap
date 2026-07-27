@@ -261,7 +261,14 @@ def build_projects() -> list[Project]:
         if has_candidate_ancestor(pid):
             continue
         cmd = by_pid[pid]["cmd"]
-        path = path_in_cmd(cmd) or cwd_for_pid(pid)
+        # Where it is running first, what its arguments say second. The other
+        # order let any flag value that happened to contain a configured root
+        # (--config, --watch, a cache directory, a log path) decide which
+        # project a kill hits, and promote a process that its real working
+        # directory would have placed outside every root. Reading a project
+        # out of an argument is the mistake this codebase keeps finding; it
+        # stays only as the fallback for a process whose cwd cannot be read.
+        path = cwd_for_pid(pid) or path_in_cmd(cmd)
         if path is None:
             continue
         if not under_a_root(path):

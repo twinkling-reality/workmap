@@ -153,6 +153,65 @@ class SeveralRoots(unittest.TestCase):
         self.assertEqual(leftovers(found), [("lib", "vite")])
 
 
+class AProjectNameWithASpaceInIt(unittest.TestCase):
+    """`addressable()` allows spaces and `projects` offers such directories.
+
+    Reading the project out of a command line stopped at the first space, so
+    an orphan from `<root>/my project` was filed under `my`: `workmap kill
+    "my project"` reported all clear, and `workmap kill my` signalled it.
+    """
+
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "my project" / "node_modules" / ".bin").mkdir(parents=True)
+        (self.root / "my").mkdir()
+
+    def cmd(self):
+        return f"node {self.root}/my project/node_modules/.bin/vite"
+
+    def test_the_whole_name_is_read(self):
+        with mock.patch.object(model, "ROOTS", [self.root]):
+            self.assertEqual(model.path_in_cmd(self.cmd()),
+                             self.root / "my project")
+
+    def test_and_the_orphan_is_filed_under_it(self):
+        ps = ps_table([dict(pid=500, cmd=self.cmd())])
+        found = scan_with(ps, [self.root])
+        self.assertEqual(leftovers(found), [("my project", "vite")])
+
+    def test_a_name_with_no_space_is_unaffected(self):
+        with mock.patch.object(model, "ROOTS", [self.root]):
+            self.assertEqual(
+                model.path_in_cmd(f"node {self.root}/my/node_modules/.bin/vite"),
+                self.root / "my")
+
+
+class WhereItRunsBeatsWhatItSays(unittest.TestCase):
+    """A flag value that happens to contain a root must not decide the project.
+
+    Reading a project out of an argument is the mistake this codebase keeps
+    finding. The working directory is the fact; the command line is a guess,
+    and it is only consulted when the fact cannot be read.
+    """
+
+    ROOT = Path("/Users/someone/dev")
+
+    def test_the_working_directory_wins(self):
+        ps = ps_table([dict(pid=500, cmd=f"node /opt/tool/vite "
+                                          f"--cache {self.ROOT}/other/.cache")])
+        found = scan_with(ps, [self.ROOT], cwd=self.ROOT / "real")
+        self.assertEqual(leftovers(found), [("real", "vite")])
+
+    def test_the_command_line_is_still_the_fallback(self):
+        ps = ps_table([dict(pid=500,
+                            cmd=f"node {self.ROOT}/app/node_modules/.bin/vite")])
+        found = scan_with(ps, [self.ROOT], cwd=None)
+        self.assertEqual(leftovers(found), [("app", "vite")])
+
+
 class NestedRoots(unittest.TestCase):
     """~/dev and ~/dev/Company both configured, which is easy to do by hand."""
 

@@ -431,13 +431,40 @@ def classify_cmd(cmd: str) -> str | None:
 
 
 def path_in_cmd(cmd: str) -> Path | None:
+    """The project directory named in a command line, if one is.
+
+    Only a fallback, for a process whose working directory cannot be read.
+    Where a process is running is a better answer than what is written in its
+    arguments, and scan.build_projects() asks in that order.
+
+    The name used to stop at the first space, so an orphan from
+    `<root>/my project` was filed under a project called `my`: `workmap kill
+    "my project"` reported all clear while `workmap kill my` signalled it.
+    config.addressable() allows spaces and project_dirs() offers such
+    directories, so a name has to be allowed to contain one. Which of `my` and
+    `my project` was meant is a question about the disk, so it asks the disk,
+    longest first, and answers None rather than guessing short.
+    """
     for root in ROOTS:
-        idx = cmd.find(str(root) + "/")
-        if idx >= 0:
-            rest = cmd[idx:]
-            m = re.match(re.escape(str(root)) + r"/([^/ \n]+)", rest)
-            if m:
-                return root / m.group(1)
+        prefix = str(root) + "/"
+        idx = cmd.find(prefix)
+        if idx < 0:
+            continue
+        rest = cmd[idx + len(prefix):].split("/", 1)[0].split("\n", 1)[0]
+        words = [w for w in rest.split(" ") if w]
+        if not words:
+            continue
+        for n in range(len(words), 0, -1):
+            name = " ".join(words[:n])
+            try:
+                if (root / name).is_dir():
+                    return root / name
+            except OSError:
+                break
+        # No directory answered, so there is nothing better than the first
+        # word. That is what this always did; it is only a guess now, and it
+        # is only reached when the disk cannot settle it.
+        return root / words[0]
     return None
 
 
