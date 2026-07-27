@@ -393,12 +393,41 @@ def place_windows(placements: list[tuple[int, tuple[int, int, int, int]]],
 
 
 def close_windows(window_ids: list[int]) -> int:
-    """Close these Terminal windows. Returns how many were asked to close."""
+    """Close these Terminal windows. Returns how many actually closed.
+
+    Not how many were asked to close, which is what this used to return.
+    Terminal puts a sheet on any window with something still running in it
+    ("Closing this tab will terminate the running process X"), and `close`
+    returns straight away without waiting for the answer. So the window stays
+    on screen, wearing a dialog, while workmap reports it closed.
+
+    Which windows are left is the only honest answer, so it asks. Dismissing
+    the sheet is deliberately not attempted: agreeing to it kills whatever is
+    running in that tab, and workmap has two keys that already do that on
+    purpose. The user gets told what is waiting for them instead.
+    """
     if not window_ids:
         return 0
     lines = ['tell application "Terminal"']
     for wid in window_ids:
         lines += ["try", f"  close (first window whose id is {wid})", "end try"]
-    lines.append("end tell")
-    _osascript("\n".join(lines), timeout=6.0)
-    return len(window_ids)
+    # Terminal needs a moment to take a window down before it stops answering
+    # for it; without this the survivor check races the close it just asked for.
+    lines.append("delay 0.4")
+    lines.append('set out to ""')
+    # A closed window stays addressable: Terminal answers for it with
+    # `visible` false and no tabs rather than raising. So the test is whether
+    # it still has a tab, which is also what makes a window show up on the desk
+    # map at all — one definition of "open", used in both places.
+    for wid in window_ids:
+        lines += ["try",
+                  f"  if (count of tabs of window id {wid}) > 0 then",
+                  f'    set out to out & "{wid}" & linefeed',
+                  "  end if",
+                  "end try"]
+    lines += ["return out", "end tell"]
+    raw = _osascript("\n".join(lines), timeout=10.0)
+    if not terminal_status()["ok"]:
+        return 0
+    survivors = {ln.strip() for ln in raw.splitlines() if ln.strip()}
+    return len([w for w in window_ids if str(w) not in survivors])

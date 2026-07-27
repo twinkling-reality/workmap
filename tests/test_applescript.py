@@ -165,6 +165,54 @@ class EveryScriptBuilder(unittest.TestCase):
             captured(terminal.apply_profile, [int("nope")], "Ocean")
 
 
+class ClosingWindows(unittest.TestCase):
+    """close_windows() reports what closed, not what it asked to close.
+
+    Terminal puts a sheet on any window with something still running in it and
+    `close` returns immediately without waiting for the answer, so the window
+    stays on screen while workmap calls it closed. Verified against a real
+    Terminal: closing an idle window and a `sleep 900` window together closes
+    one of the two.
+    """
+
+    def close_with(self, ids, survivors):
+        """Run close_windows with Terminal answering that `survivors` remain."""
+        with mock.patch.object(terminal, "_osascript",
+                               return_value="\n".join(str(s) for s in survivors)), \
+             mock.patch.object(terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}):
+            return terminal.close_windows(ids)
+
+    def test_all_closed(self):
+        self.assertEqual(self.close_with([1, 2, 3], []), 3)
+
+    def test_a_window_holding_a_sheet_is_not_counted(self):
+        self.assertEqual(self.close_with([1, 2, 3], [2]), 2)
+
+    def test_nothing_closed(self):
+        self.assertEqual(self.close_with([1, 2], [1, 2]), 0)
+
+    def test_nothing_asked_for(self):
+        self.assertEqual(terminal.close_windows([]), 0)
+
+    def test_a_failed_applescript_reports_nothing_closed(self):
+        """An empty answer means the query failed, not that every window went.
+        Reading it as success would claim the whole desk had been closed."""
+        with mock.patch.object(terminal, "_osascript", return_value=""), \
+             mock.patch.object(terminal, "terminal_status",
+                               return_value={"ok": False, "reason": "wedged"}):
+            self.assertEqual(terminal.close_windows([1, 2, 3]), 0)
+
+    def test_it_asks_about_tabs_not_existence(self):
+        """A closed window stays addressable in Terminal, answering with no
+        tabs rather than raising, so `exists` is not the question."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.close_windows([42])
+        self.assertIn("count of tabs of window id 42", seen["s"])
+
+
 @unittest.skipUnless(
     os.environ.get("WORKMAP_LIVE_APPLESCRIPT") and sys.platform == "darwin",
     "set WORKMAP_LIVE_APPLESCRIPT=1 on macOS to run the payload for real",

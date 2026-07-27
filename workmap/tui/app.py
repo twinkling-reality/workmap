@@ -647,9 +647,21 @@ class Desk:
                 self.message = f"quit {quit_n} leftover(s) on {self.label_of(p)} ({why})"
             return
         if kind == "close_wins" and p:
+            asked = len(p.window_ids)
             n = actions.close_project_windows(p.name, projects=self.projects)
             self.refresh_data()
-            self.message = f"closed {n} Terminal window(s) for {self.label_of(p)}"
+            if n < asked:
+                # Terminal is holding a sheet open on the rest, asking whether
+                # to terminate what is running in them. Saying so beats a
+                # number that does not match what is on screen.
+                self.message = (
+                    f"closed {n} of {asked} window(s) for {self.label_of(p)}; "
+                    f"Terminal is asking about what's still running in "
+                    f"{asked - n}"
+                )
+            else:
+                self.message = (
+                    f"closed {n} Terminal window(s) for {self.label_of(p)}")
             return
         self.message = ""
 
