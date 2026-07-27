@@ -235,9 +235,35 @@ def cwd_for_pids(pids: list[int]) -> dict[int, Path]:
                     cur_pid = None
             elif line.startswith("n") and cur_pid is not None:
                 p = Path(line[1:])
-                if cur_pid not in out and p.exists():
+                if cur_pid not in out and _still_there(p):
                     out[cur_pid] = p
     return out
+
+
+def _still_there(path: Path) -> bool:
+    """Does this directory exist? Only "no such file" counts as no.
+
+    The check is here to drop a working directory that has been deleted since
+    the process entered it. A directory nobody may traverse is a different
+    answer: lsof has just said a live process is sitting in it, so it is
+    there.
+
+    Asked with stat() rather than exists(), because exists() does not mean the
+    same thing on the two interpreters this ships against. On 3.9, the floor
+    and the one it installs into, it propagates EACCES, so one project
+    directory with its permissions changed took down every scan, which is
+    every keypress in the desk. On 3.12 and later it swallows that and answers
+    False, which is quieter and still wrong: the process is dropped and its
+    project goes unnamed. stat() raises both, and the two are told apart here,
+    so the answer is the same wherever it runs.
+    """
+    try:
+        path.stat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def unix_socket_paths(pids: list[int]) -> dict[int, list[str]]:

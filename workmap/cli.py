@@ -92,7 +92,14 @@ def sample_project(fallback: str = "acme-api") -> str:
 
     found = [(n, p) for n, p in config.project_dirs() if fits(n)]
     for name, path in found:
-        if (path / ".git").exists():
+        # A directory nobody may traverse answers this with an exception on
+        # Python 3.9, and this runs while building `--help`. One project with
+        # its permissions changed and the tool could not print its own help.
+        try:
+            checked_out = (path / ".git").exists()
+        except OSError:
+            checked_out = False
+        if checked_out:
             return name
     if found:
         return found[0][0]

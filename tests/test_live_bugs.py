@@ -238,8 +238,10 @@ class LsofExitStatus(unittest.TestCase):
     )
 
     def test_partial_output_survives_a_nonzero_exit(self):
+        # What is under test is the exit status, so whether these invented
+        # directories are on the disk is stubbed out rather than arranged.
         with mock.patch.object(procs, "run_partial", return_value=self.LSOF), \
-             mock.patch.object(procs.Path, "exists", return_value=True):
+             mock.patch.object(procs, "_still_there", return_value=True):
             out = procs.cwd_for_pids([900, 901, 902])
         self.assertEqual(sorted(out), [900, 901])
 

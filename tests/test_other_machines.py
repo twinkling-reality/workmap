@@ -643,6 +643,36 @@ class ProjectsOnARealDisk(unittest.TestCase):
         self.assertIn(str(shut), advice)
         self.assertIn("can't be read", advice)
 
+    def test_a_directory_nobody_may_traverse_does_not_take_the_scan_with_it(self):
+        """Path.exists() raises EACCES on Python 3.9, which is the floor this
+        ships against and the interpreter it installs into. Python 3.12
+        swallows it and answers False, so nothing about this shows on a newer
+        one. Three call sites read a path that a stranger's permissions can
+        make unreadable, and the one in the scan runs on every keypress.
+        """
+        import os
+        from workmap import cli, procs
+        locked = self.root / "locked"
+        locked.mkdir()
+        (locked / "proj").mkdir()
+        os.chmod(locked, 0o000)
+        self.addCleanup(os.chmod, locked, 0o755)
+
+        lsof = f"p900\nfcwd\nn{locked}/proj\n"
+        with mock.patch.object(procs, "run_partial", return_value=lsof):
+            found = procs.cwd_for_pids([900])
+        self.assertEqual(found, {900: locked / "proj"},
+                         "lsof just said a live process is in it, so it is there")
+
+        # And the one it is really there to catch still answers no.
+        gone = f"p901\nfcwd\nn{self.root}/deleted-since\n"
+        with mock.patch.object(procs, "run_partial", return_value=gone):
+            self.assertEqual(procs.cwd_for_pids([901]), {})
+
+        with mock.patch.object(config, "ROOTS", [self.root]):
+            self.assertIsInstance(cli.sample_project(), str)
+            self.assertTrue(config.build_project_index().projects)
+
     def test_the_same_name_spelled_two_ways_is_one_project(self):
         """macOS filesystems disagree about whether "é" is one character."""
         import unicodedata
