@@ -248,5 +248,85 @@ class AFailureSaysWhatToDoAboutThatFailure(unittest.TestCase):
         driver._note_terminal(True)
 
 
+class AFailureIsNotOverwrittenByALaterSuccess(unittest.TestCase):
+    """Every driver call writes the same status global.
+
+    list_profiles() is cheaper than the desk query and touches no windows, so
+    it can succeed where the desk query failed. Reading the status after it
+    erased the one thing the field exists to report, and the desk said
+    "Nothing open right now" over a Terminal it could not read.
+    """
+
+    def test_the_desk_query_failure_is_the_one_reported(self):
+        from _helpers import proj
+        d = tui.Desk.__new__(tui.Desk)
+        d.projects, d.cursor, d.expanded = [], -1, set()
+        d.mode, d.message, d.pending = "list", "", None
+        d.blocked, d.blocked_fix, d.advice = "", "", ""
+        d._armed_sessions = []
+        # The real shape: the desk query fails and writes the global, then
+        # list_profiles succeeds and overwrites it. So the answer depends on
+        # when the status is read, which is the whole bug.
+        overwritten = {"yet": False}
+
+        def profiles():
+            overwritten["yet"] = True
+            return []
+
+        def status():
+            return ({"ok": True, "reason": "", "fix": ""} if overwritten["yet"]
+                    else {"ok": False, "reason": "Terminal isn't responding",
+                          "fix": ""})
+
+        with mock.patch.object(tui.scan, "build_projects", return_value=[]), \
+             mock.patch.object(tui.procs, "mem_summary", return_value={}), \
+             mock.patch.object(tui.terminal, "list_profiles", profiles), \
+             mock.patch.object(tui.terminal, "unsupported_host", return_value=""), \
+             mock.patch.object(tui, "roots_advice", return_value=""), \
+             mock.patch.object(tui.terminal, "terminal_status", status):
+            d.refresh_data()
+        self.assertEqual(d.blocked, "Terminal isn't responding")
+
+
+class ClosingSaysWhichKindOfNothingHappened(unittest.TestCase):
+    """close_windows() answers 0 both for "none of them closed" and for
+    "Terminal never answered". Only one means a sheet is up."""
+
+    def desk_with_windows(self):
+        from _helpers import proj, sess
+        d = tui.Desk.__new__(tui.Desk)
+        d.projects = [proj("a", sessions=[sess("window", "x", 10, wid=1)])]
+        d.mem, d.tracked, d.bg_all = {}, 10, 0
+        d.profiles, d.expanded = [], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message = "list", ""
+        d.pending, d.blocked, d.blocked_fix, d.advice = "close_wins", "", "", ""
+        d._armed_sessions = []
+        return d
+
+    def test_an_unanswered_query_is_not_reported_as_a_sheet(self):
+        d = self.desk_with_windows()
+        with mock.patch.object(tui.actions, "close_project_windows",
+                               return_value=0), \
+             mock.patch.object(tui.terminal, "terminal_status",
+                               return_value={"ok": False,
+                                             "reason": "Terminal isn't responding",
+                                             "fix": ""}), \
+             mock.patch.object(d, "refresh_data"):
+            d._confirm_pending()
+        self.assertIn("Couldn't ask Terminal", d.message)
+        self.assertNotIn("still running", d.message)
+
+    def test_a_refused_close_still_names_the_sheet(self):
+        d = self.desk_with_windows()
+        with mock.patch.object(tui.actions, "close_project_windows",
+                               return_value=0), \
+             mock.patch.object(tui.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": "", "fix": ""}), \
+             mock.patch.object(d, "refresh_data"):
+            d._confirm_pending()
+        self.assertIn("still running", d.message)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

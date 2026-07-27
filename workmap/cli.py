@@ -195,7 +195,7 @@ def print_list() -> None:
                     if s["kind"] == "bg")
     # "0M orphaned" is a claim about a machine nobody managed to look at, and
     # it was printed above the line saying Terminal could not be read.
-    readable = terminal.terminal_status()["ok"]
+    readable = snap["terminal"]["ok"]
     orphaned = f"   {fmt_mb(orphan_mb)} orphaned" if readable else ""
     print(f"  workmap   {fmt_mb(snap['tracked_mb'])} in "
           f"{plural(len(projects), 'project')}{orphaned}"
@@ -208,7 +208,7 @@ def print_list() -> None:
         print()
 
     if not projects:
-        status = terminal.terminal_status()
+        status = snap["terminal"]
         if not status["ok"]:
             # The follow-up belongs to the reason, not to "something failed".
             # Only one of the driver's failures is a permission problem, and

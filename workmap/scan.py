@@ -332,10 +332,15 @@ def background_sessions(
 
 def snapshot() -> dict:
     projects = build_projects()
+    # Read before list_profiles(), which is cheaper than the desk query and
+    # writes the same status. Asking afterwards reported the profile query's
+    # success in place of the desk query's failure.
+    status = terminal.terminal_status()
     mem = procs.mem_summary()
     tracked = sum(p.mb for p in projects)
     return {
         "mem": mem,
+        "terminal": status,
         "tracked_mb": tracked,
         "profiles": terminal.list_profiles(),
         "projects": [p.to_dict() for p in projects if p.sessions],

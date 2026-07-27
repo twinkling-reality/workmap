@@ -61,13 +61,17 @@ class Desk:
         cleared = self.cursor < 0
         # One build_projects() pass (snapshot() would scan again for dict export).
         self.projects = [p for p in scan.build_projects() if p.sessions]
+        # Immediately: every driver call writes the same status global, and
+        # list_profiles() below is cheaper than the desk query and can succeed
+        # where it failed. Reading afterwards erased the failure this field
+        # exists to report.
+        status = terminal.terminal_status()
         self.mem = procs.mem_summary()
         self.tracked = sum(p.mb for p in self.projects)
         self.bg_all = sum(
             1 for p in self.projects for s in p.sessions if s.kind == "bg"
         )
         self.profiles = [p["name"] for p in terminal.list_profiles()]
-        status = terminal.terminal_status()
         # An empty desk and a wedged Terminal look identical otherwise. So do
         # an empty desk and a desk with no roots configured, where nothing can
         # ever be a leftover.
@@ -747,7 +751,16 @@ class Desk:
         if kind == "close_wins" and p:
             asked = len(p.window_ids)
             n = actions.close_project_windows(p.name, projects=self.projects)
+            # Before the refresh, which runs its own queries over the same
+            # status global. close_windows() answers 0 both for "none of them
+            # closed" and for "Terminal never answered", and only one of those
+            # means Terminal is holding a sheet open.
+            asked_ok = terminal.terminal_status()
             self.refresh_data()
+            if not asked_ok["ok"]:
+                self.message = (f"Couldn't ask Terminal to close those "
+                                f"windows: {asked_ok['reason']}.")
+                return
             if n < asked:
                 # Terminal is holding a sheet open on the rest, asking whether
                 # to terminate what is running in them. Saying so beats a
