@@ -267,7 +267,15 @@ def pid_alive(pid: int) -> bool:
 
 
 def killable_pids(pids: list[int]) -> list[int]:
-    """Drop pids we must never signal: ourselves, our own ancestry, init."""
+    """Drop pids we must never signal: ourselves, our parent, our process
+    group leader, and init.
+
+    Not "our own ancestry", which is what this used to claim: it has no
+    process table, so it cannot walk one. Everything further up is protected
+    a layer earlier, by scan.build_projects(), which never offers a process
+    descended from the terminal or from a running application. This is the
+    last net, and it is worth saying what it actually catches.
+    """
     forbidden = {0, 1, os.getpid(), os.getppid()}
     try:
         forbidden.add(os.getpgid(0))

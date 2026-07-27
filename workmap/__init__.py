@@ -3,16 +3,11 @@
 Groups live Terminal.app windows and orphaned background processes by project,
 attributes RAM to each, and gives you one key to clean up.
 
-Layer order (each imports only from the ones above it):
-
-    config     where settings live
-    model      dataclasses + pure classification rules
-    procs      ps / lsof / vm_stat / signals
-    terminal   the only AppleScript in the codebase
-    scan       build the map
-    layout     screen geometry for `organize`
-    actions    everything that changes the world
-    tui        the interface
+The layer order lives in ARCHITECTURE.md and is checked by
+`test_scan.Layering`. It was written out here too, and the copy went stale:
+it omitted themes.py and drivers/, and said terminal.py was "the only
+AppleScript in the codebase" long after the driver seam moved every line of
+it into drivers/apple_terminal.py. One place to keep right is enough.
 """
 from __future__ import annotations
 
