@@ -102,6 +102,14 @@ def build_projects() -> list[Project]:
     sampler.start()
     tabs = terminal.list_terminal_tabs()
     rows, kids = process_snapshot()  # one ps pass, not two
+    if not rows:
+        # A machine always has processes on it, so no rows means `ps` did not
+        # answer. Everything below is derived from it, so carrying on draws
+        # the desk of somebody with nothing open and offers nothing to quit:
+        # a silent all clear on a machine nobody managed to read. Same shape
+        # as the Terminal guard further down, and it has to be separate,
+        # because Terminal answering fine is exactly the case.
+        return []
     by_tty: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         if r["tty"]:

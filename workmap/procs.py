@@ -78,6 +78,14 @@ def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
     """One `ps` pass for both the process table and the parent→child map.
 
     These used to be two separate full-table scans of the same data.
+
+    An empty table means `ps` did not answer, because a machine always has
+    processes on it. Callers have to treat it as a failure rather than as an
+    idle machine: everything the scan knows is derived from this, so no rows
+    means no windows, no owners and no orphans, which draws exactly the desk
+    of somebody with nothing open. `ps` missing its timeout on a loaded
+    machine is the likely way in, and the Terminal query is fine at the time,
+    so the guard that already exists for that does not fire.
     """
     out = run_safe(["ps", "-axo", _PS_FORMAT], timeout=6.0)
     rows: list[dict] = []

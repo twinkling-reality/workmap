@@ -157,6 +157,42 @@ class ClassifiesTheExecutableNotTheArguments(unittest.TestCase):
                          "astro")
 
 
+class APsThatSaidNothingIsNotAnIdleMachine(unittest.TestCase):
+    """The same guard the Terminal query already has, for the other input.
+
+    Every fact in a scan is derived from `ps`, and run_safe turns a timeout, a
+    non-zero exit and an OSError alike into "". Terminal answers fine at the
+    time, so the guard that exists does not fire: every tab comes back with no
+    processes on it, which draws a desk of windows holding no memory and
+    offers nothing to quit. A machine always has processes on it.
+    """
+
+    TABS = [{"window_id": 5, "title": "", "tty": "/dev/ttys001",
+             "busy": False, "procs": "", "profile": "Basic"}]
+
+    def desk(self, ps_output):
+        with mock.patch.object(model, "ROOTS", [FAKE_ROOT]), \
+             mock.patch.object(scan, "ROOTS", [FAKE_ROOT]), \
+             mock.patch.object(scan.terminal, "list_terminal_tabs",
+                               return_value=self.TABS), \
+             mock.patch.object(scan.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}), \
+             mock.patch.object(scan.procs, "run_safe", return_value=ps_output), \
+             mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+             mock.patch.object(scan, "cwd_for_pids",
+                               return_value={900: FAKE_CWD}), \
+             mock.patch.object(scan, "profile_for", return_value="Basic"):
+            return scan.build_projects()
+
+    def test_a_desk_is_not_drawn_from_a_process_table_nobody_could_read(self):
+        self.assertEqual(self.desk(""), [],
+                         "a window with no memory and no orphans is a lie")
+
+    def test_and_a_readable_one_still_draws_the_desk(self):
+        ps = ps_table([dict(pid=900, ppid=1, tty="ttys001", cmd="/bin/zsh -l")])
+        self.assertEqual([p.name for p in self.desk(ps)], ["app"])
+
+
 class WhichProcessSaysWhereATabIs(unittest.TestCase):
     """A tab is placed by its shell's working directory, and the shell has to
     be recognised as one.
