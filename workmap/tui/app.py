@@ -9,7 +9,7 @@ import tty
 
 from .. import actions, procs, scan, terminal
 from ..themes import PROFILE_ANSI
-from ..model import Project, Session, fmt_mb, fmt_mem
+from ..model import Project, Session, fmt_mb, fmt_mem, plural
 from ..config import SESSION_VISIBLE, roots_advice
 from ..model import clean_label
 from .text import (ALT_OFF, ALT_ON, AMBER, BOLD, BORDER, CLEAR_LINE, DIM, GOOD,
@@ -55,7 +55,7 @@ class Desk:
 
     # ------------------------------------------------------------------ data
     def refresh_data(self) -> None:
-        """Full desk scan. Call on start / r / after mutating actions — never on ↑↓."""
+        """Full desk scan. Call on start / r / after mutating actions, never on ↑↓."""
         keep = self.current().name if self.current() else None
         cleared = self.cursor < 0
         # One build_projects() pass (snapshot() would scan again for dict export).
@@ -112,7 +112,7 @@ class Desk:
         ]
         if self.current() is None:
             # Nothing selected: `k` means every project, and there is no
-            # selection to clear — don't offer a key that does nothing.
+            # selection to clear, so don't offer a key that does nothing.
             count = f" {DIM}·{self.bg_all}{RESET}" if self.bg_all else ""
             items.insert(1, ("k", "quit all leftovers" + count,
                              "quit leftovers" + count))
@@ -328,7 +328,7 @@ class Desk:
             last = j == len(visible) - 1 and hidden == 0
             branch = "└─" if last else "├─"
             # A window is the norm and goes unmarked; only flag the exception,
-            # in the same word the command uses — a "leftover" is what `k` quits.
+            # in the same word the command uses: a "leftover" is what `k` quits.
             where = "" if s.kind == "window" else "leftover"
             label = clean_label(s.label.replace("\n", " "))
             out.append(session_row(rail, f" {branch} {label}", where,
@@ -377,7 +377,7 @@ class Desk:
                 ], []
             msg = self.message or "Nothing open right now"
             # Only ever name things this package ships. This used to say
-            # "Start one with `work <name>`" — a shell function on the
+            # "Start one with `work <name>`", which was a shell function on the
             # author's machine, not part of workmap and not installable with
             # it. The empty desk is the first screen a new user sees, which
             # makes it the worst possible place to point at something that
@@ -612,7 +612,7 @@ class Desk:
     def _cancel_pending(self) -> None:
         self.pending = None
         self._armed_sessions = []
-        self.message = "cancelled"
+        self.message = "Cancelled, nothing was signalled"
 
     def _confirm_pending(self) -> None:
         kind = self.pending
@@ -623,8 +623,8 @@ class Desk:
                                            reason="tui:leftovers:all")
             self.refresh_data()
             self.message = (
-                f"quit {result['sessions']} leftover(s) across all projects "
-                f"(~{fmt_mb(result['mb'])})"
+                f"Quit {plural(result['sessions'], 'leftover')} across every "
+                f"project, freeing about {fmt_mb(result['mb'])}"
             )
             return
         if kind == "kill_bg" and p:
@@ -632,8 +632,8 @@ class Desk:
                                            reason=f"tui:leftovers:{p.name}")
             self.refresh_data()
             self.message = (
-                f"quit {result['sessions']} leftover(s) on {self.label_of(p)} "
-                f"(~{fmt_mb(result['mb'])})"
+                f"Quit {plural(result['sessions'], 'leftover')} on "
+                f"{self.label_of(p)}, freeing about {fmt_mb(result['mb'])}"
             )
             return
         if kind == "stop" and p:
@@ -641,10 +641,13 @@ class Desk:
             quit_n = result["background"]["sessions"]
             self.refresh_data()
             if result["servers_stopped"]:
-                self.message = f"stopped servers + {quit_n} leftover(s) on {self.label_of(p)}"
+                self.message = (f"Stopped the servers and "
+                                f"{plural(quit_n, 'leftover')} on "
+                                f"{self.label_of(p)}")
             else:
                 why = result["reason"] or "no servers to stop"
-                self.message = f"quit {quit_n} leftover(s) on {self.label_of(p)} ({why})"
+                self.message = (f"Quit {plural(quit_n, 'leftover')} on "
+                                f"{self.label_of(p)}. Servers: {why}")
             return
         if kind == "close_wins" and p:
             asked = len(p.window_ids)
@@ -675,7 +678,7 @@ class Desk:
                 return True
             if key not in ("up", "down"):
                 return True  # modal: ignore everything else
-            # Navigating away is a decision too — drop the prompt and move on.
+            # Navigating away is a decision too, so drop the prompt and move on.
             # Only ever resolves toward "don't kill anything".
             self._cancel_pending()
             self.message = ""
@@ -689,7 +692,7 @@ class Desk:
             return True
         if key in ("r", "R"):
             self.refresh_data()
-            self.message = "refreshed"
+            self.message = "Remapped the desk"
             return True
         if key == "up":
             self._move(-1)
@@ -702,11 +705,11 @@ class Desk:
 
         p = self.current()
 
-        # General commands (footer) — not a project
+        # General commands (footer), nothing to do with the selection
         if key == "t":
             n = actions.retitle_all(projects=self.projects)
             self.refresh_data()
-            self.message = f"renamed {n} terminal tabs"
+            self.message = f"Renamed {plural(n, 'tab')} to project + what"
             return True
 
         if key in ("k", "K"):
@@ -715,13 +718,14 @@ class Desk:
             if p is not None:
                 sessions = [s for s in p.sessions if s.kind == "bg"]
                 if not sessions:
-                    self.message = f"no leftovers on {self.label_of(p)}"
+                    self.message = (f"Nothing on {self.label_of(p)} is "
+                                    f"running without a window")
                     return True
                 mb = sum(s.mb for s in sessions)
                 self._arm(
                     "kill_bg",
-                    f"Quit {len(sessions)} leftover(s) on {self.label_of(p)} "
-                    f"(~{fmt_mb(mb)})?",
+                    f"Quit {plural(len(sessions), 'leftover')} on "
+                    f"{self.label_of(p)}, holding about {fmt_mb(mb)}?",
                     sessions,
                 )
                 return True
@@ -729,13 +733,14 @@ class Desk:
                 s for proj in self.projects for s in proj.sessions if s.kind == "bg"
             ]
             if not sessions:
-                self.message = "no leftover background processes"
+                self.message = ("Nothing anywhere is running without a "
+                                "window, so there is nothing to quit")
                 return True
             mb = sum(s.mb for s in sessions)
             self._arm(
                 "kill_bg_all",
-                f"Quit ALL {len(sessions)} leftover(s) across every project "
-                f"(~{fmt_mb(mb)})?",
+                f"Quit all {plural(len(sessions), 'leftover')}, across every "
+                f"project, holding about {fmt_mb(mb)}?",
                 sessions,
             )
             return True
@@ -744,11 +749,11 @@ class Desk:
             result = actions.organize_all(projects=self.projects)
             self.refresh_data()
             if not result.get("ok"):
-                self.message = result.get("reason", "organize failed")
+                self.message = result.get("reason", "Could not lay that out")
             else:
                 self.message = (
-                    f"organized {result.get('projects', 0)} projects "
-                    f"into a {result.get('grid', '?')} screen layout"
+                    f"Gave {plural(result.get('projects', 0), 'project')} "
+                    f"its own region of the screen"
                 )
             return True
 
@@ -759,9 +764,10 @@ class Desk:
         if key in ("f", "F"):
             if p.window_ids:
                 actions.focus_project(p)
-                self.message = f"brought {self.label_of(p)} to front"
+                self.message = f"Brought {self.label_of(p)} to the front"
             else:
-                self.message = "no Terminal windows for this project"
+                self.message = (f"{self.label_of(p)} has no Terminal "
+                                f"windows open")
             return True
         if key == "o":
             if not p.window_ids:
@@ -772,11 +778,11 @@ class Desk:
             if not result.get("ok"):
                 self.message = result.get("reason", "organize failed")
             elif result.get("merged"):
-                self.message = f"organized {self.label_of(p)} into one tabbed window"
+                self.message = f"Gathered {self.label_of(p)} into one window"
             else:
                 self.message = (
-                    f"organized {self.label_of(p)}: {result.get('windows', 0)} "
-                    f"window(s) grouped on screen"
+                    f"Laid out {plural(result.get('windows', 0), 'window')} "
+                    f"for {self.label_of(p)}"
                 )
             return True
         if key in ("c", "C"):
@@ -795,19 +801,27 @@ class Desk:
                 self.expanded.add(p.name)
             return True
         if key in ("s", "S"):
+            n = sum(1 for s in p.sessions if s.kind == "bg")
             self._arm(
                 "stop",
-                f"Stop servers + quit leftovers for {self.label_of(p)}?",
+                f"Stop {self.label_of(p)}'s servers and quit its "
+                f"{plural(n, 'leftover')}?",
+                [s for s in p.sessions if s.kind == "bg"],
             )
             return True
         if key in ("w", "W"):
             if not p.window_ids:
-                self.message = "no Terminal windows to close"
+                self.message = (f"{self.label_of(p)} has no Terminal "
+                                f"windows to close")
                 return True
             self._arm(
                 "close_wins",
-                f"Close {len(p.window_ids)} Terminal window(s) for "
-                f"{self.label_of(p)}?",
+                # Not "nothing is lost": closing a window does end what is
+                # running in it, which is exactly why Terminal puts up a sheet
+                # first. Say who asks and when.
+                f"Close {plural(len(p.window_ids), 'Terminal window')} for "
+                f"{self.label_of(p)}? Terminal will ask before ending "
+                f"anything still running.",
             )
             return True
         return True
@@ -831,7 +845,7 @@ class Desk:
                 actions.set_project_profile(p.name, profile, apply=True,
                                          projects=self.projects)
                 self.refresh_data()
-                self.message = f"{self.label_of(p)} → {profile}"
+                self.message = f"{self.label_of(p)} is now {profile}"
             self.mode = "list"
             self.scroll = 0
             return True

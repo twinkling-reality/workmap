@@ -1,8 +1,8 @@
 """Everything that changes the world: kill, stop, organize, retitle, recolour.
 
 Every function takes an optional `projects=` scan so a caller that already has
-one doesn't pay for a second — and, for the kill path, so it acts on exactly
-the sessions the user was shown."""
+one doesn't pay for a second. For the kill path it matters more than that:
+it is what makes an action work on exactly the sessions the user was shown."""
 from __future__ import annotations
 
 import subprocess
@@ -35,7 +35,7 @@ def paint_project(name: str, *, all_windows: bool = False,
                   projects: list[Project] | None = None) -> str | None:
     """Apply remembered profile.
 
-    Default: paint the front tab only — no full desk scan, no profile-title
+    Default: paint the front tab only. No full desk scan, no profile-title
     rewrite. Those are what freeze Terminal when Shell → New Tab is open.
     Full project paint is opt-in for the TUI.
 
@@ -168,7 +168,7 @@ def set_project_profile(name: str, profile: str, apply: bool = True, *,
 
 def kill_sessions(sessions: list[Session], *, reason: str = "kill",
                   dry_run: bool = False) -> dict:
-    """Kill exactly these sessions — the ones the caller already showed the user.
+    """Kill exactly these sessions: the ones the caller already showed the user.
 
     This is the honest entry point: the confirmation prompt quotes a count and
     a size from a scan, and this kills that scan's pids. Re-scanning here (as
@@ -223,7 +223,7 @@ def stop_project_stack(name: str, *, projects: list[Project] | None = None,
                        dry_run: bool = False) -> dict:
     """Bring a project's servers down, then quit whatever it left behind.
 
-    Servers are stopped by shelling out to `devstack`, which is optional — if
+    Servers are stopped by shelling out to `devstack`, which is optional. If
     it isn't installed we still quit the leftovers, and say which half ran
     rather than reporting success for something that never happened.
     """

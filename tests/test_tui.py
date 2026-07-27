@@ -170,7 +170,7 @@ class FrameAssembly(unittest.TestCase):
         if state == "none":
             d.cursor = -1
         elif state == "confirm":
-            d.pending, d.message = "kill_bg", "Quit 6 leftover(s)? " * 3
+            d.pending, d.message = "kill_bg", "Quit 6 leftovers on other, holding about 1.2G? " * 3
         elif state == "color":
             d.mode = "color"
         elif state == "empty":

@@ -8,7 +8,7 @@ Terminal.app windows by project, tells you what each project is costing you in
 RAM, and gives you one key to quit the leftovers.
 
 It does **not** own your sessions. No tmux, no wrapper, no new way to open a
-terminal — it reads the windows you already have and gets out of the way.
+terminal. It reads the windows you already have and gets out of the way.
 
 ```
 ╭─ workmap ──────────────── 2.1G tracked   free 81M   swap 6.7G ─╮
@@ -37,7 +37,7 @@ terminal — it reads the windows you already have and gets out of the way.
 ╰──────────────────────────╯ ╰───────────────────────────────────╯
 ```
 
-A **leftover** is a process with no Terminal window left to close — the dev
+A **leftover** is a process with no Terminal window left to close: the dev
 server or agent that outlived its tab. Those are what quietly eat your RAM, and
 `k` is what quits them.
 
@@ -52,9 +52,8 @@ uv tool install git+https://github.com/athledev-labs/workmap
 
 From a checkout, `uv tool install .` does the same. With neither tool
 installed, `./install.sh` puts it in a private virtualenv under
-`~/.local/share/workmap` and links `~/.local/bin/workmap` — no dependencies to
-resolve, and nothing that points back at the checkout, so you can move or
-delete the source afterwards.
+`~/.local/share/workmap` and links `~/.local/bin/workmap`. Nothing points back
+at the checkout, so you can move or delete the source afterwards.
 
 Then:
 
@@ -66,40 +65,60 @@ It asks where your projects live, shows which agents you actually have
 installed, and offers to add the one line your shell needs for `work` to
 exist. Nothing is written without asking, and it is safe to re-run.
 
-To see that first run again once you're set up — or before committing to
-anything — `workmap demo` builds a complete fake machine in a temp directory
+To see that first run again once you're set up, or before committing to
+anything, `workmap demo` builds a complete fake machine in a temp directory
 and runs the real setup inside it. Your own config, state and shell files are
 untouched, and nothing is stubbed, so what you see is the actual first run.
 `--keep` leaves the sandbox behind to poke at.
 
-Runs on the Python that ships with macOS (3.9) — no interpreter to install
-first. macOS and Terminal.app specifically; the first run asks for Automation
-permission, and if you decline, workmap says so rather than pretending your
-desk is empty.
+Runs on the Python that ships with macOS (3.9), so there is no interpreter to
+install first. macOS and Terminal.app specifically; the first run asks for
+Automation permission, and if you decline, workmap says so rather than
+pretending your desk is empty.
 
 ## Use
 
 ```
 workmap                 interactive desk map
-workmap list            one-shot text snapshot
+workmap list            the same thing as text
 workmap kill [proj]     quit leftover background processes
-workmap kill -n [proj]  show what `kill` would quit, without signalling
+workmap kill -n [proj]  name what `kill` would signal, without signalling
 workmap log [n]         what workmap has signalled, and what happened
 workmap titles          rename every tab to "project · what"
-workmap organize        lay a project out on screen
+workmap organize [proj] lay a project out on screen
+```
+
+`workmap --help` lists the rest, with your own project names in the examples.
+
+`workmap list` marks which lines are leftovers and ends with the two commands
+that act on them:
+
+```
+  workmap                   4.7G tracked   82M free   9.7G swap
+
+  PROJECT                                          RAM  THEME
+  seorak                                          1.4G  Homebrew
+    Redesign mobile bottom bar navigation                  864M
+    npm dev:worker                               leftover  482M
+    npm dev:web                                  leftover   83M
+
+  2 projects open.
+  13 leftovers holding 2.1G, with no window left to close.
+  See what quitting them would signal:  workmap kill -n
+  Quit them:                            workmap kill
 ```
 
 Every signal workmap sends is written to `~/.local/state/workmap/kills.jsonl`
-first, then the outcome for each pid — so a kill that surprises you can be
-read back afterwards. `workmap kill -n` runs every safety check and reports
-what it would do without sending anything.
+first, then the outcome for each pid, so a kill that surprises you can be read
+back afterwards. `workmap kill -n` runs every safety check and prints the
+command line of each process it would signal, without sending anything.
 
 ## Configure
 
 A project is the first directory *under* a root, so a root must be the
 directory that **contains** your projects. If your work lives in
-`~/dev/Company/api` and `~/dev/Company/web`, the root is `~/dev/Company` —
-pointing at `~/dev` would name every project "Company".
+`~/dev/Company/api` and `~/dev/Company/web`, the root is `~/dev/Company`.
+Pointing at `~/dev` would name every project "Company".
 
 workmap guesses on first run (`~/dev`, `~/code`, `~/src`, `~/projects`,
 `~/work`, `~/Developer`). Set it properly in
@@ -119,6 +138,11 @@ rather use the environment.
 windows are recognisable at a glance. `c` changes it; anything you haven't
 picked a colour for gets one derived from its name, the same one every time.
 
+A directory whose name contains a control character is left off the list. The
+project list is one name per line and `work` picks from it by number, so a
+newline in a name would be two entries and neither would be a directory.
+Quotes, backticks, `$(...)` and spaces are all fine.
+
 `s` (stop servers) shells out to [`devstack`](https://github.com/athledev-labs),
 which is optional. Without it, `s` still quits the leftovers and tells you the
 server half didn't run.
@@ -137,17 +161,21 @@ work seorak "npm test"   # anything unrecognised is run literally
 ```
 
 Changing directory is something only your own shell can do to itself, so
-`work` is a shell function that workmap prints and your shell evaluates — the
-same arrangement `zoxide init` and `direnv hook` use:
+`work` is a shell function that workmap prints and your shell evaluates. It is
+the same arrangement `zoxide init` and `direnv hook` use:
 
 ```sh
 # ~/.zshrc  (or ~/.bashrc with: bash)
 eval "$(workmap shell-init zsh)"
 ```
 
-Already have something called `work`? `--name proj` renames it.
+Already have something called `work`? Give it another name:
 
-Which agents it offers comes from what you actually have installed —
+```sh
+eval "$(workmap shell-init zsh --name proj)"
+```
+
+Which agents it offers comes from what you actually have installed.
 `workmap agent` shows the list and the current default, `workmap agent codex`
 changes it. Set `"agents"` in the config file to change a launch command, or
 to `""` to take one off the list:
@@ -182,7 +210,7 @@ Each layer imports only from the ones above it:
 | --- | --- |
 | `themes.py` | profile names and how each is drawn |
 | `config.py` | settings file, colour assignment |
-| `model.py` | dataclasses and the pure classification rules |
+| `model.py` | dataclasses and the classification rules |
 | `procs.py` | `ps` / `lsof` / `vm_stat` / signals |
 | `terminal.py` | **the only AppleScript in the codebase** |
 | `scan.py` | build the map |
@@ -190,15 +218,26 @@ Each layer imports only from the ones above it:
 | `actions.py` | everything that changes the world |
 | `tui/` | `text` (width model) → `widgets` (panels) → `app` (state) |
 
-Two rules earn their keep:
+That order is checked rather than just described: `test_scan.Layering` parses
+every module's imports against it. `cli.py`, `setup.py`, `demo.py`, `shell.py`
+and `audit.py` are entry points and leaves that sit outside the stack.
 
-**Scan once.** Building the map costs about a second, almost all of it
-AppleScript. Every action takes an optional `projects=` scan rather than
-fetching its own, so a keypress never pays for two.
+Three rules earn their keep:
+
+**Scan once.** Building the map costs about a second, most of it AppleScript
+and one `top` sample overlapped on a thread. Every action takes an optional
+`projects=` scan rather than fetching its own, so a keypress never pays twice.
 
 **Kill what you were shown.** `kill_sessions()` takes the exact sessions behind
 the confirmation prompt. Re-scanning at that moment would mean confirming one
-set of processes and killing another.
+set of processes and killing another. The prompt names those processes, because
+a count and a size are not something anyone can check.
+
+**Ask the emulator per window, not per tab.** Every AppleScript property access
+is an Apple Event onto Terminal's main thread, at roughly 5ms each. Reading
+`tty of every tab` in one go is what keeps a scan proportional to windows
+rather than tabs: asking tab by tab measured 0.57s at 9 tabs and 3.7s at 49,
+on the way to a timeout.
 
 ## Tests
 
@@ -206,10 +245,38 @@ set of processes and killing another.
 python3 -m unittest discover -s tests -t tests
 ```
 
-48 tests, about a second, no Terminal and no real processes — every OS call is
-stubbed. They cover the kill path (who gets signalled), the display-width model
-(CJK and emoji in tab titles skew any `len()`-based layout), and a whole-screen
-render at six terminal sizes in seven states.
+306 tests, about six seconds, no Terminal and no real processes: every OS call
+is stubbed. They cover the kill path (who gets signalled, and who is spared),
+the AppleScript the driver builds by hand (a name has to stay data and never
+become code), the display-width model (CJK and emoji in tab titles skew any
+`len()`-based layout), a whole-screen render at six terminal sizes in seven
+states, and the wording of everything the tool says.
+
+Two are skipped by default. They put a real AppleScript injection payload
+through `osascript` to check both that it no longer executes and that it still
+would have against the escaping this replaced:
+
+```sh
+WORKMAP_LIVE_APPLESCRIPT=1 python3 -m unittest discover -s tests -t tests
+```
+
+## Known limits
+
+- `is_gui_app()` exempts anything under a `.app` bundle from the leftover
+  sweep. Homebrew's Python lives in `Python.framework/.../Python.app`, so a
+  Python dev server launched that way is never offered for quitting. Too
+  broad, but it fails safe.
+- `node .../bin/daemon.mjs` style processes are not classified. Naming them
+  from their path is what once had workmap SIGKILLing ChatGPT.app's renderer
+  processes in a loop, so it is left alone.
+- One terminal driver exists (Terminal.app via AppleScript). The contract a
+  second one would have to meet is written at the top of `terminal.py`, but
+  none has been written.
+- Of the eight agents offered, only claude, codex and cursor-agent have been
+  confirmed to exist under those names. `shutil.which` gates all of them, so
+  a wrong name costs nothing, but it is still a wrong name.
+- Verified on one machine, against about 1000 live processes and up to 49
+  Terminal tabs.
 
 ## Licence
 

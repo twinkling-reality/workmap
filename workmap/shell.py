@@ -4,7 +4,7 @@ workmap can map the desk and colour it, but it cannot put you *in* a project:
 changing directory is something only your own shell can do to itself. So the
 one command that starts work has to be a shell function, and the honest way to
 ship a shell function from a Python package is to print it and have the shell
-evaluate it — the same arrangement zoxide, direnv and pyenv use.
+evaluate it, the same arrangement zoxide, direnv and pyenv use.
 
     eval "$(workmap shell-init zsh)"
 
@@ -19,7 +19,7 @@ SUPPORTED_SHELLS = ("zsh", "bash")
 
 # Words that are already syntax. `if() { ... }` is not a function definition in
 # either shell, it is a parse error, and the generated source is evaluated from
-# the user's rc file — so the cost of accepting one of these is a shell that
+# the user's rc file, so the cost of accepting one of these is a shell that
 # will not start. str.isidentifier() says yes to all of them, because it is
 # answering a question about Python.
 SHELL_KEYWORDS = frozenset({
@@ -83,8 +83,8 @@ _TEMPLATE = r"""
 def shell_init(shell: str = "zsh", *, name: str = "work") -> str:
     """Shell source defining the `work` function.
 
-    `name` exists because `work` is a common enough word to already be taken —
-    on the machine this was written for it was, by an earlier hand-rolled
+    `name` exists because `work` is a common enough word to already be taken.
+    On the machine this was written for it was, by an earlier hand-rolled
     version of exactly this function.
     """
     if shell not in SUPPORTED_SHELLS:

@@ -2,7 +2,7 @@
 
 Setup is the first thing anybody sees, and it is the only screen that has to
 sell the tool before the tool has done anything. So it uses the same vocabulary
-as the desk — rounded panels, the hairline rail, one restrained palette — and
+as the desk, rounded panels, the hairline rail, one restrained palette, and
 not a second style invented for the occasion.
 
 Presentation only. Every decision setup makes lives in `workmap/setup.py`;
@@ -20,7 +20,7 @@ import time
 from .text import (AMBER, BOLD, DIM, RESET, cell, fg, strip_ansi)
 from .widgets import RAIL_ON, box_bot, box_row, box_top, frame_width
 
-# Progress glyphs. Filled / current / not yet — the same "state at a glance"
+# Progress glyphs. Filled / current / not yet, the same "state at a glance"
 # idea as the project rail, so the two screens read as one product.
 DONE, CURRENT, TODO = "●", "◆", "○"
 CHECK, CROSS = "✓", "·"
@@ -56,7 +56,7 @@ def _style(s: str, *codes: str) -> str:
 def plain(line: str) -> str:
     """Drop styling when nobody can see it.
 
-    The panel helpers in widgets.py always colour their borders — they were
+    The panel helpers in widgets.py always colour their borders, they were
     written for a TUI, which is only ever on a terminal. Setup is not: people
     pipe it, capture it into issues, and run it in CI, and escape codes in a
     pasted transcript are noise.
@@ -78,7 +78,7 @@ def width() -> int:
 
 
 def rail(step: int, total: int) -> str:
-    """● ● ◆ ○ — where you are, without spending a line saying so."""
+    """● ● ◆ ○, where you are, without spending a line saying so."""
     marks = []
     for i in range(1, total + 1):
         if i < step:
@@ -210,7 +210,7 @@ def ask(question: str, *, enter_does: str, default: str = "") -> str:
 
     `enter_does` is not optional on purpose. The first version of this screen
     rendered "change them? colon-separated paths [keep]" and the first person
-    to use it did not know that pressing Enter would move on — a prompt that
+    to use it did not know that pressing Enter would move on, a prompt that
     does not name its own default is a prompt you have to guess at.
     """
     arrow = _style("›", fg(ACCENT))

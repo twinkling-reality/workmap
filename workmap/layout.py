@@ -7,7 +7,7 @@ from . import terminal
 
 
 def _usable_desktop() -> tuple[int, int, int, int]:
-    """left, top, right, bottom — leaves room for menu bar + dock."""
+    """left, top, right, bottom, leaves room for menu bar + dock."""
     x1, y1, x2, y2 = terminal.desktop_bounds()
     return x1 + 6, y1 + 28, x2 - 6, y2 - 56
 

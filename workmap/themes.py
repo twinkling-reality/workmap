@@ -2,7 +2,7 @@
 
 Three views of one table: hex swatches for anything graphical, a 256-colour
 approximation for the TUI rails, and the order new projects are assigned
-colours in. Depends on nothing — both config and terminal read it.
+colours in. Depends on nothing, so both config and terminal can read it.
 """
 from __future__ import annotations
 

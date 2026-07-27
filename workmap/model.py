@@ -146,7 +146,7 @@ def project_from_path(path: Path | None) -> tuple[str, Path | None]:
 def executable_of(cmd: str) -> str:
     """Best-effort executable path: everything before the first flag.
 
-    Split on " -" rather than whitespace — macOS executable paths are full of
+    Split on " -" rather than whitespace, macOS executable paths are full of
     spaces ("Codex (Renderer)"), so splitting on space would truncate them.
     """
     return cmd.split(" -", 1)[0].strip()
@@ -157,7 +157,7 @@ def is_gui_app(cmd: str) -> bool:
 
     A GUI application's helper processes are never terminal leftovers. They
     have a live parent that respawns them the instant they die, so "quitting"
-    them is useless *and* harmful — it force-quits pieces of a running app.
+    them is useless *and* harmful: it force-quits pieces of a running app.
 
     Checking only the executable matters: ChatGPT.app's renderer carries
     `--user-data-dir=.../Application Support/Codex --standard-schemes=...`,
@@ -169,7 +169,7 @@ def is_gui_app(cmd: str) -> bool:
 
 # A shell's arguments are an opaque program, not a command line we can read.
 # `/bin/zsh -c source ~/.claude/shell-snapshots/snapshot-zsh-….sh && …` is a
-# shell, not an agent — matching "claude" anywhere in that string is how a
+# shell, not an agent. Matching "claude" anywhere in that string is how a
 # plain shell got classified as a running claude session.
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"})
 
@@ -198,7 +198,7 @@ DEV_TOOLS = {
     "wrangler": "node-dev",
 }
 
-# Never a target, however it was invoked. Matched loosely on purpose — see
+# Never a target, however it was invoked. Matched loosely on purpose, see
 # _is_self() for why this one rule gets to look at the whole command line.
 SELF = frozenset({"workmap", "devstack"})
 
@@ -257,7 +257,7 @@ def _is_self(cmd: str) -> bool:
 def _subject(cmd: str) -> tuple[str, str]:
     """(program, what that program was asked to run).
 
-    Both are plain names taken from argv positions we can defend — the
+    Both are plain names taken from argv positions we can defend: the
     executable, and the first non-flag argument of an interpreter or package
     runner. Never a substring of an arbitrary argument.
     """
@@ -297,7 +297,7 @@ def _subject(cmd: str) -> tuple[str, str]:
 def classify_cmd(cmd: str) -> str | None:
     """What kind of work this process is, or None if it is not ours to track.
 
-    Reads the executable and — for interpreters and package runners — the one
+    Reads the executable and (for interpreters and package runners) the one
     argument naming what they run. It never searches the whole command line:
     arguments carry paths, cache directories and flag values that collide with
     every tool name worth matching. Two live examples this rule exists for:
@@ -364,10 +364,23 @@ def short_tool(label: str, kind: str) -> str:
     cleaned = clean_label(label)
     if cleaned in ("shell", "claude", "codex", "cursor-agent", "cursor"):
         return "cursor" if "cursor" in cleaned else cleaned
-    # task-style title from the agent — keep it short
+    # task-style title from the agent, keep it short
     if len(cleaned) > 42:
         return cleaned[:41] + "…"
     return cleaned
+
+
+def plural(n: int, noun: str) -> str:
+    """"1 leftover", "3 leftovers", "3 processes".
+
+    Cheaper than writing "leftover(s)", which asks the reader to do the
+    agreement in their head on every line it appears on, and which appeared on
+    every confirmation prompt in the tool.
+    """
+    if n == 1:
+        return f"{n} {noun}"
+    ending = "es" if noun.endswith(("s", "x", "z", "ch", "sh")) else "s"
+    return f"{n} {noun}{ending}"
 
 
 def fmt_mb(mb: int) -> str:

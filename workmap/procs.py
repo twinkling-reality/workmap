@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def run(cmd: list[str], *, timeout: float = 8.0, **kwargs) -> str:
-    """Capture a command's stdout. Always bounded — lsof on a stale network
+    """Capture a command's stdout. Always bounded, lsof on a stale network
     mount, or a wedged Finder, would otherwise hang the whole tool forever."""
     return subprocess.check_output(
         cmd, text=True, stderr=subprocess.DEVNULL, timeout=timeout, **kwargs
@@ -36,7 +36,7 @@ def run_partial(cmd: list[str], *, timeout: float = 8.0) -> str:
     For tools that report "I couldn't do all of it" through the exit status
     while still printing everything they *could* do. lsof is the reason this
     exists: asked about a batch of pids it exits 1 if a single one is
-    unreadable — and `login`, which sits on every macOS Terminal tab, is
+    unreadable. `login`, which sits on every macOS Terminal tab, is
     root-owned and always unreadable. Treating that as total failure threw
     away the working directory of every other process in the batch, which is
     how every project ended up in the "other" bucket.
@@ -50,7 +50,7 @@ def run_partial(cmd: list[str], *, timeout: float = 8.0) -> str:
     return proc.stdout or ""
 
 
-# `lstart` is five whitespace-separated tokens on macOS, always — even for a
+# `lstart` is five whitespace-separated tokens on macOS, always, even for a
 # single-digit day, where ps pads with a second space that split() collapses.
 # That fixed width is what lets it sit in front of the command in one pass.
 _LSTART_FIELDS = 5
@@ -128,11 +128,11 @@ def _parse_size_kb(text: str) -> int | None:
 
 
 def footprint_by_pid() -> dict[int, int]:
-    """Per-pid phys_footprint in KB — the number Activity Monitor shows.
+    """Per-pid phys_footprint in KB, the number Activity Monitor shows.
 
     `ps -o rss` is not what it sounds like on macOS. It reports resident
     *dirty* pages: it excludes the dyld shared cache a process has mapped
-    (~180 MB of shared __TEXT per process, which is right — that memory is
+    (~180 MB of shared __TEXT per process, which is right: that memory is
     shared, not per-process), but it also excludes anything the compressor has
     taken, which is wrong. On a machine under pressure that is most of the
     heap: a node process here showed 34 MB resident against 363 MB compressed.
@@ -140,7 +140,7 @@ def footprint_by_pid() -> dict[int, int]:
     phys_footprint counts compressed pages and still excludes shared clean
     ones, so it is both the honest number and the comparable one. One `top`
     pass costs ~0.9s for the whole table; callers overlap it with other work.
-    Returns {} if top is unavailable — callers fall back to ps.
+    Returns {} if top is unavailable, callers fall back to ps.
     """
     out: dict[int, int] = {}
     raw = run_partial(["top", "-l", "1", "-stats", "pid,mem"], timeout=15.0)
@@ -164,7 +164,7 @@ def tree_mb(pids: set[int], rows: list[dict],
     """Memory held by a process tree, in MB.
 
     Summing across a tree is only honest because the per-process figure
-    excludes shared pages — the framework a parent and six children all map is
+    excludes shared pages: the framework a parent and six children all map is
     counted once by the kernel, not seven times. See footprint_by_pid().
     """
     by_pid = {r["pid"]: r["rss_kb"] for r in rows}
@@ -189,11 +189,11 @@ def cwd_for_pids(pids: list[int]) -> dict[int, Path]:
             uniq.append(pid)
     if not uniq:
         return out
-    # lsof arg length limits — chunk
+    # lsof has an argument length limit, so chunk
     for i in range(0, len(uniq), 40):
         chunk = uniq[i : i + 40]
         # lsof exits non-zero when any pid in the batch is gone or unreadable,
-        # having already printed the rest — so keep stdout regardless. It can
+        # having already printed the rest. Keep stdout regardless. It can
         # also block on stale network mounts, hence the timeout.
         raw = run_partial(
             ["lsof", "-a", "-d", "cwd", "-p", ",".join(str(p) for p in chunk), "-Fn"],
@@ -288,8 +288,8 @@ def still_the_same(pids: list[int], expected: dict[int, str]) -> list[int]:
 
     A scan can sit on screen for hours before the user acts on it, and macOS
     hands pids back out after ~99k more processes. Without this, `k` signals
-    whatever inherited the number — which on a dev machine is something that
-    started *since* the scan, i.e. the newest thing the user is working on.
+    whatever inherited the number, which on a dev machine is something that
+    started *since* the scan: the newest thing the user is working on.
 
     Identity is the start time, not the command line. A command line is not an
     identity: a process can rewrite its own argv (plenty of servers do), which
@@ -320,7 +320,7 @@ def kill_pids(pids: list[int], expected: dict[int, str] | None = None, *,
     unconditionally after the grace period, so a pid that had already exited
     and been recycled by the OS could take an unrelated process with it. The
     same hazard applies to the opening SIGTERM, which is what `expected`
-    guards — see still_the_same().
+    guards. See still_the_same().
 
     `dry_run` runs every check and reports what it would do without sending a
     signal. `outcomes`, if given, is filled with one record per pid so the

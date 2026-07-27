@@ -5,8 +5,8 @@ again, because their machine is already configured. Reproducing it normally
 means deleting your own config, which is a bad enough trade that the screen
 just goes untested and undesigned.
 
-So: build a complete fake home in a temp directory — projects, config, state,
-shell rc — and run the real setup inside it, as a child process with HOME
+So: build a complete fake home in a temp directory, projects, config, state,
+shell rc, then run the real setup inside it as a child process with HOME
 pointed there. Nothing is stubbed and no code path is special-cased for demo
 mode, which is what makes what you see the actual first run.
 
@@ -61,7 +61,7 @@ def run(argv: list[str] | None = None) -> int:
 
     print()
     print("  This is a practice run on a pretend computer.")
-    print("  Answer anything you like — your real settings, shell files")
+    print("  Answer anything you like. Your real settings, shell files")
     print("  and projects are not touched.")
     print()
     # The child writes straight to this terminal; flush first or the header

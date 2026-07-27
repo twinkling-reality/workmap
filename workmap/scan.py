@@ -2,7 +2,7 @@
 
 This is the one expensive call in the tool (~1s, dominated by AppleScript).
 Everything downstream takes the result as an argument rather than calling it
-again — see actions.py."""
+again. See actions.py."""
 from __future__ import annotations
 
 import re
@@ -27,8 +27,8 @@ def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
     middle piece is worth showing, so the other two have to be recognised.
 
     The running-command piece used to be matched against a hard-coded list of
-    tool names, which failed the moment anything else was in the foreground —
-    a window doing chess work showed up as "sourcekit-lsp ◂ claude
+    tool names, which failed the moment anything else was in the foreground.
+    A window doing chess work showed up as "sourcekit-lsp ◂ claude
     --dangerously-skip-permissions". We already know what is running on this
     tty, so ask the process table instead of guessing.
     """
@@ -52,7 +52,7 @@ def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
         return ""
     # Terminal only prepends the directory/user piece when it has something to
     # prepend it to. So a lone survivor that was the *first* of several is that
-    # prefix and says nothing — while a title with no separators at all is a
+    # prefix and says nothing. A title with no separators at all is a
     # custom one somebody set, and is the whole point.
     if len(parts) > 1 and kept == parts[:1]:
         return ""
@@ -191,7 +191,7 @@ def build_projects() -> list[Project]:
     # own. When the Terminal query fails every process on the machine looks
     # unowned, which is the one situation where a kill list must not be built:
     # the tool would offer to quit the dev server of the tab you are sitting
-    # in. An empty-but-successful answer is different — that is a desk with no
+    # in. An empty-but-successful answer is different: that is a desk with no
     # windows left, which is exactly when leftovers matter most.
     if not terminal.terminal_status()["ok"]:
         return _finish(projects)
@@ -199,9 +199,9 @@ def build_projects() -> list[Project]:
     # A leftover is a process nothing owns any more. Two things count as an
     # owner, and they are different claims:
     #
-    #   a running GUI app  — it will respawn whatever you kill, so killing is
+    #   a running GUI app   it will respawn whatever you kill, so killing is
     #                        useless and force-quits part of a live app
-    #   the terminal       — the session is one somebody is sitting in
+    #   the terminal         the session is one somebody is sitting in
     #
     # The second used to be free: Terminal.app is a .app bundle, so the GUI
     # rule covered it. That made the protection an accident of this driver
@@ -222,7 +222,7 @@ def build_projects() -> list[Project]:
     # Only tree *roots* are leftovers. Walking rows in ps order and claiming
     # greedily made this depend on pid ordering: a child whose pid is lower
     # than its parent's (they wrap around) got claimed first, and the parent
-    # was then skipped for overlapping — reporting a subtree and leaving the
+    # was then skipped for overlapping. It reported a subtree and left the
     # process that respawns it alive.
     candidates = {}
     for r in rows:
@@ -253,8 +253,8 @@ def build_projects() -> list[Project]:
             # A leftover belongs to a project, and a project is a directory
             # under a configured root. Without this, any classified process
             # anywhere on the machine became a project named after whatever
-            # directory it happened to sit in, and was offered for killing —
-            # and on a machine with no roots configured at all, that is every
+            # directory it happened to sit in, and was offered for killing.
+            # On a machine with no roots configured at all, that is every
             # classified process there is.
             continue
         name, proj_path = project_from_path(path)

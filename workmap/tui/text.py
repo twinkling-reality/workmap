@@ -1,7 +1,7 @@
 """ANSI styling and the display-width model.
 
 Terminal titles carry CJK and emoji, so every pad/truncate measures display
-columns rather than len(). Pure string maths — no state, no I/O."""
+columns rather than len(). Pure string maths, no state, no I/O."""
 from __future__ import annotations
 
 import re

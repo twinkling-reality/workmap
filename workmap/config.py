@@ -18,7 +18,7 @@ SESSION_VISIBLE = 3
 # The number only means something alongside how memory is measured. It was 8,
 # chosen against `ps` RSS, where it sat *above* most real leftovers: eleven
 # orphaned astro servers holding 1.6 GB reported 1-2 MB of RSS each and were
-# silently filtered out — the tool was blind to exactly the leak it exists to
+# silently filtered out. The tool was blind to exactly the leak it exists to
 # find. Against phys_footprint the smallest genuine dev server on a real
 # machine is about 10 MB (a bare esbuild service), so this is set below that
 # on purpose. It excludes processes that are already effectively gone and
@@ -87,7 +87,7 @@ def roots_advice() -> str:
 
     Without roots the scanner cannot say which directories are projects, so it
     declines to call anything a leftover rather than treating every directory
-    on the machine as one. That is the safe answer but a silent one — a fresh
+    on the machine as one. That is the safe answer but a silent one: a fresh
     install would just never find anything and never explain why.
     """
     return "" if ROOTS else NO_ROOTS_ADVICE
@@ -99,7 +99,7 @@ def default_profile(name: str) -> str:
     Derived from the name rather than handed out in first-seen order, so it is
     the same on every scan, every machine, and whatever else is open at the
     time. The order-based version had to be written to disk to be stable,
-    which meant a scan — something that happens on every keypress — rewrote
+    which meant a scan, something that happens on every keypress, rewrote
     the config file, and every synthetic bucket name the scanner produced
     ("other", "home", and once an empty string) was saved as if it were a
     project the user cared about.
@@ -193,7 +193,7 @@ def configured_agents(cfg: dict | None = None) -> dict:
 
     Merging rather than replacing means installing workmap is enough to get
     the agents you already have offered to you. To take one off the list,
-    set it to "" or null — otherwise there would be no way to say no.
+    set it to "" or null. Otherwise there would be no way to say no.
     """
     cfg = load_config() if cfg is None else cfg
     agents = dict(AGENT_DEFAULTS)

@@ -18,7 +18,7 @@ another emulator reimplements this file and nothing else, so what counts as
 The leftover sweep decides a process is nobody's by walking its ancestry; the
 emulator is what makes a process somebody's. On this driver that happened to
 work for free, because Terminal.app is a .app bundle and the sweep already
-skips anything descended from one — so every process in every tab was
+skips anything descended from one, so every process in every tab was
 protected by accident rather than by intent. A driver whose emulator is not an
 app bundle would have quietly lost that protection and started offering live
 sessions for killing. It is explicit now.
@@ -62,7 +62,7 @@ def owner_pids(rows: list[dict]) -> set[int]:
     """The emulator's own processes, from a `ps` snapshot.
 
     Anything descended from one of these is a live session someone is sitting
-    in, not a leftover. Part of the driver contract — see the module
+    in, not a leftover. Part of the driver contract. See the module
     docstring for why this must not be left to inference.
     """
     return {r["pid"] for r in rows if HOST_EXECUTABLE in r["cmd"]}
@@ -155,8 +155,9 @@ _profiles_cache: list[dict] | None = None
 
 
 def list_profiles(*, refresh: bool = False) -> list[dict]:
-    """Terminal's settings sets. Cached — an osascript round-trip per redraw
-    for a list that only changes when you edit Terminal's preferences."""
+    """Terminal's settings sets, cached. Otherwise it is an osascript
+    round-trip per redraw for a list that only changes when you edit
+    Terminal's preferences."""
     global _profiles_cache
     if _profiles_cache is not None and not refresh:
         return list(_profiles_cache)
@@ -196,9 +197,9 @@ def available_profile_names() -> set[str]:
 def list_terminal_tabs() -> list[dict]:
     """List Terminal windows/tabs with a light, race-safe AppleScript.
 
-    Snapshot window ids first (don't iterate a live `windows` list — that
+    Snapshot window ids first (don't iterate a live `windows` list, that
     throws -1728 when tabs open/close mid-scan and blocks Shell menus).
-    Skip `busy` / `processes` — ps already has that, and those queries are
+    Skip `busy` and `processes`: ps already has that, and those queries are
     the expensive main-thread work.
 
     Properties are read for every tab at once rather than a tab at a time.
@@ -429,7 +430,7 @@ def close_windows(window_ids: list[int]) -> int:
     # A closed window stays addressable: Terminal answers for it with
     # `visible` false and no tabs rather than raising. So the test is whether
     # it still has a tab, which is also what makes a window show up on the desk
-    # map at all — one definition of "open", used in both places.
+    # map at all. One definition of "open", used in both places.
     for wid in window_ids:
         lines += ["try",
                   f"  if (count of tabs of window id {wid}) > 0 then",

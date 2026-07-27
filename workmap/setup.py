@@ -22,7 +22,7 @@ from .tui import onboarding as ui
 # Command-line coding agents worth looking for. This list only decides what
 # gets *offered*: every entry is checked with shutil.which first, so a name
 # that is wrong or that you have never heard of simply never appears. Anything
-# not here is still usable — type the command at the prompt, or put it under
+# not here is still usable: type the command at the prompt, or put it under
 # "agents" in the config file.
 AGENT_CANDIDATES = {
     "claude": "claude",
@@ -190,7 +190,7 @@ def _setup_shell(interactive: bool) -> tuple[bool, Path]:
 
     if already_wired(rc, line):
         ui.render(ui.panel("Switching on the `work` command", [
-            ui.listing(f"Already done — it's in {ui.path_label(rc)}.", ok=True),
+            ui.listing(f"Already done. It's in {ui.path_label(rc)}.", ok=True),
             "",
             ui.note("Nothing to do here."),
         ], step=3, total=3))
@@ -198,7 +198,7 @@ def _setup_shell(interactive: bool) -> tuple[bool, Path]:
 
     ui.render(ui.panel("Last thing: switching on `work`", [
         ui.note("`work` moves you into a project folder, and only your"),
-        ui.note("own shell can do that — so it lives in your shell,"),
+        ui.note("own shell can do that, so it lives in your shell"),
         ui.note("not in workmap. It needs this one line:"),
         "",
         ui.bullet(line),
@@ -213,7 +213,7 @@ def _setup_shell(interactive: bool) -> tuple[bool, Path]:
             ui.say("    " + ui.listing("Added.", ok=True))
             return True, rc
         ui.say("    " + ui.warn(
-            f"Couldn't write {ui.path_label(rc)} — add the line by hand."))
+            f"Couldn't write {ui.path_label(rc)}. Add the line by hand."))
         return True, rc
     return True, rc
 
@@ -228,8 +228,8 @@ def run(argv: list[str] | None = None) -> int:
         "Switching on the `work` command",
     ]), stagger=False)
     if not interactive:
-        ui.say(ui.note("  (Not a terminal, so this is only a preview — "
-                       "nothing will be saved.)"))
+        ui.say(ui.note("  (Not a terminal, so this is only a preview. "
+                       "Nothing will be saved.)"))
     print()
 
     roots = _setup_roots(interactive)
@@ -261,7 +261,7 @@ def run(argv: list[str] | None = None) -> int:
     rows.append(ui.note("Then try:"))
     rows.append("")
     rows.append(ui.command("work"))
-    rows.append(ui.command_note("lists your projects — pick one by number"))
+    rows.append(ui.command_note("lists your projects, pick one by number"))
     rows.append("")
     if sample:
         rows.append(ui.command(f"work {sample}"))

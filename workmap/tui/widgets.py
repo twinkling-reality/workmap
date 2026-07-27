@@ -29,7 +29,7 @@ TABLE_MIN = RAIL_W + PROJ_W + 1 + THEME_W + META_GAP + RAM_W  # 39
 
 CHIP_W = 5  # widest chip is " Esc "
 
-RAIL_OFF = "▏"  # hairline rail — distinct from the panel's own │ border
+RAIL_OFF = "▏"  # hairline rail, distinct from the panel's own │ border
 
 RAIL_ON = "▊"  # selected project's rail lights up
 
@@ -44,7 +44,7 @@ def boxed(cols: int) -> bool:
 
 
 def inner_width(cols: int) -> int:
-    """Content measure. Same column engine boxed or not — only borders differ."""
+    """Content measure. Same column engine boxed or not, only borders differ."""
     return frame_width(cols) - 4 if boxed(cols) else max(TABLE_MIN, cols - 1)
 
 # ---------------------------------------------------------------------- boxes
@@ -94,7 +94,7 @@ def chip(key: str, width: int = CHIP_W) -> str:
 
 
 def cmd_cell(key: str, label: str, width: int) -> str:
-    # Labels may carry ANSI (dim counts) — measure and pad in display columns.
+    # Labels may carry ANSI (dim counts), measure and pad in display columns.
     return chip(key) + pad_ansi(label, max(0, width - CHIP_W))
 
 
@@ -108,7 +108,7 @@ def panel(width: int, title: str, items: list[tuple], *, columns: int = 1,
     """A titled command panel exactly `width` display columns wide.
 
     min_rows pads with empty rows so side-by-side panels close on the same
-    line — uneven bottom edges read as a layout bug, not as design.
+    line, uneven bottom edges read as a layout bug, not as design.
     """
     inner = width - 4
     idx = 2 if short else 1
@@ -138,7 +138,7 @@ def flat_panel(width: int, title: str, items: list[tuple], *,
 def fit_strip(bits: list[tuple[str, str]], width: int) -> str:
     """Chip strip that sheds commands rather than getting cut mid-label.
 
-    Sheds from the back but keeps the last pair pinned — the tail is the way
+    Sheds from the back but keeps the last pair pinned, the tail is the way
     out (`q quit`), and a strip that can't tell you how to leave is a trap.
     """
     items = list(bits)
@@ -168,7 +168,7 @@ def side_by_side(left: list[str], lw: int, right: list[str], rw: int) -> list[st
 
 def project_row(name: str, theme: str, ram: str, inner: int, *,
                 rail: str, selected: bool) -> str:
-    """rail | PROJECT | THEME … RAM — identity clustered left, size anchored right."""
+    """rail | PROJECT | THEME … RAM, identity clustered left, size anchored right."""
     gutter = max(META_GAP, inner - TABLE_MIN + META_GAP)
     p = cell(name, PROJ_W)
     t = cell(theme, THEME_W)
@@ -178,7 +178,7 @@ def project_row(name: str, theme: str, ram: str, inner: int, *,
 
 
 def session_row(rail: str, label: str, extra: str, ram: str, inner: int) -> str:
-    """Session lines get the full measure — long agent titles stay readable."""
+    """Session lines get the full measure, long agent titles stay readable."""
     label_w = inner - RAIL_W - META_GAP - RAM_W
     tail = f" · {extra}" if extra else ""
     # Truncate the label, never the "· leftover" tag it's qualified by.

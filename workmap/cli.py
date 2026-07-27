@@ -1,26 +1,7 @@
-"""Command line entry point.
+"""Command line entry point: argument routing and the text-mode output.
 
-    workmap setup        first run: roots, agent, and the `work` command
-    workmap demo [--keep]  try that first run on a throwaway machine
-    workmap              interactive desk map (default)
-    workmap list         one-shot text snapshot
-    workmap <project>    gather that project's windows on screen
-    workmap paint <p>    apply the remembered colour to a project
-    workmap title <p> [what]   set the front tab to "project · what"
-    workmap titles       rename every Terminal tab to "project · what"
-    workmap kill [p]     quit leftover background processes
-    workmap kill -n [p]  show what `kill` would quit, without signalling
-    workmap log [n]      what workmap has signalled, and what happened
-    workmap organize [p] lay one project out on screen
-    workmap organize-all give every project its own screen region
-
-  Starting work (the pieces `work` is built from):
-
-    workmap projects     every project directory under your roots
-    workmap path <p>     where a project lives
-    workmap agent [name] show or set which agent `work` launches
-    workmap shell-init [zsh|bash] [--name work]
-                         print the `work` shell function; eval it in your shell
+The interactive map lives in tui/. What a user sees when they type
+`workmap --help` is help_text() below, not this docstring.
 """
 from __future__ import annotations
 
@@ -31,7 +12,8 @@ from . import actions, audit, config, layout, scan, shell, terminal
 from . import demo as demo_mod
 from . import setup as setup_mod
 from .config import roots_advice
-from .model import fmt_mb, fmt_mem
+from .model import clean_label, fmt_mb, fmt_mem, plural
+from .tui.text import cell
 
 UNNAMED = "unsorted"
 
@@ -42,6 +24,77 @@ COMMANDS = (
     "organize", "organize-all", "projects", "path", "agent", "shell-init",
     "help", "version",
 )
+
+
+def sample_project(fallback: str = "acme-api") -> str:
+    """A project of the user's own to write the examples against.
+
+    Prefers a repository, then anything that reads as a name and fits the
+    column. Both filters earn their place on a real machine: the first
+    directory under the roots here is called "1321", so `workmap kill 1321`
+    read as a command with a number in it rather than an example to copy, and
+    the next was "Music", which is a folder rather than something anyone
+    works on. A checkout is the best available guess at the difference.
+    Falls back to a made-up name only when there is nothing to point at.
+    """
+    found = [(n, p) for n, p in config.project_dirs()
+             if any(c.isalpha() for c in n) and 3 <= len(n) <= 11]
+    for name, path in found:
+        if (path / ".git").exists():
+            return name
+    if found:
+        return found[0][0]
+    return next((n for n, _ in config.project_dirs()), fallback)
+
+
+def help_text() -> str:
+    """What `workmap --help` prints.
+
+    The examples name a project you actually have wherever one is needed. A
+    placeholder is the thing people type: the setup screen used to end by
+    telling you to run `work`, which takes a project name, and the first
+    person to read it typed `work` and got a list they had not asked for.
+    Costs one directory listing, about 15ms.
+    """
+    sample = sample_project()
+    return f"""\
+workmap: a desk map for the Terminal windows you already have.
+
+Run it with no arguments for the interactive map. Everything else below is a
+one-shot command, so you can pipe it or put it in a script.
+
+  Getting set up
+    workmap setup              say where your projects are, switch on `work`
+    workmap demo               try that first run on a pretend computer first
+    workmap demo --keep        the same, but leave the pretend computer behind
+
+  Seeing what you have open
+    workmap                    the interactive map
+    workmap list               the same thing as text
+    workmap log                every process workmap has signalled, and what
+                               happened to each one
+
+  Quitting what outlived its window
+    workmap kill -n            show what would be signalled, signal nothing
+    workmap kill               quit every leftover
+    workmap kill {sample:<14}quit just that project's leftovers
+
+  Tidying the screen
+    workmap {sample:<19}lay that project's windows out
+    workmap organize-all       give every project its own region of the screen
+    workmap titles             rename every tab to "project · what"
+    workmap paint {sample:<13}put that project's colour on the front tab
+
+  Starting work (the pieces `work` is built from)
+    workmap projects           every project directory under your roots
+    workmap path {sample:<14}where a project lives
+    workmap agent              which agents you have, and which `work` starts
+    workmap agent codex        start that one from now on
+    workmap shell-init zsh     print the `work` function, for your shell to
+                               evaluate. Add --name proj if `work` is taken.
+
+Settings live in {config.CONFIG_PATH}.
+Every signal is recorded in {audit.log_path()}."""
 
 
 def flag_value(args: list[str], flag: str, default: str = "") -> str:
@@ -59,29 +112,67 @@ def flag_value(args: list[str], flag: str, default: str = "") -> str:
 
 
 def print_list() -> None:
+    """The desk as text, for reading or piping.
+
+    This used to number the projects, which read like a menu you could pick
+    from and was not one, and it left leftovers unmarked. That is the one
+    distinction the tool exists to draw: a leftover is what `kill` quits, and
+    the snapshot was the one view that would not tell you which lines those
+    were.
+    """
     snap = scan.snapshot()
     mem = snap["mem"]
+    projects = snap["projects"]
     print()
-    print(
-        f"  workmap · free {fmt_mem(mem['free_mb'])}   "
-        f"swap {fmt_mem(mem['swap_mb'])}   "
-        f"tracked {fmt_mb(snap['tracked_mb'])}"
-    )
-    print("  " + "─" * 56)
+    print(f"  {'workmap':<22}{fmt_mb(snap['tracked_mb']):>8} tracked"
+          f"   {fmt_mem(mem['free_mb'])} free"
+          f"   {fmt_mem(mem['swap_mb'])} swap")
+    print()
+
     advice = terminal.unsupported_host() or roots_advice()
     if advice:
         print(f"  {advice}")
         print()
-    for i, p in enumerate(snap["projects"], 1):
-        name = p["name"] or UNNAMED
-        print(f"  {i:>2}) {name:<18} {fmt_mb(p['mb']):>6}   {p['profile']}")
-        rows = p["sessions"]
-        for j, s in enumerate(rows):
-            mark = "├─" if j < len(rows) - 1 or p["hidden_count"] else "└─"
-            print(f"       {mark} {s['label'][:48]:<48} {fmt_mb(s['mb']):>6}")
-        if p["hidden_count"]:
-            print(f"       └─ +{p['hidden_count']} more")
+
+    if not projects:
+        if not terminal.terminal_status()["ok"]:
+            print(f"  Can't read Terminal: {terminal.terminal_status()['reason']}.")
+            print("  Allow it under System Settings > Privacy & Security >")
+            print("  Automation, then run this again.")
+        else:
+            print("  Nothing open right now.")
+            print("  Open a Terminal window in a project directory and run")
+            print("  this again, or start one with `work`.")
         print()
+        return
+
+    print(f"  {cell('PROJECT', 46)}{'RAM':>6}  THEME")
+    leftovers = 0
+    leftover_mb = 0
+    for p in projects:
+        print(f"  {cell(p['name'] or UNNAMED, 46)}{fmt_mb(p['mb']):>6}"
+              f"  {p['profile']}")
+        for s in p["sessions"]:
+            tag = "leftover" if s["kind"] == "bg" else ""
+            print(f"    {cell(clean_label(s['label']), 44)}"
+                  f"{tag:>9}{fmt_mb(s['mb']):>6}".rstrip())
+        if p["hidden_count"]:
+            print(f"    +{p['hidden_count']} more")
+        for s in p["sessions"] + p["hidden_sessions"]:
+            if s["kind"] == "bg":
+                leftovers += 1
+                leftover_mb += s["mb"]
+        print()
+
+    print(f"  {plural(len(projects), 'project')} open.")
+    if leftovers:
+        print(f"  {plural(leftovers, 'leftover')} holding "
+              f"{fmt_mb(leftover_mb)}, with no window left to close.")
+        print("  See what quitting them would signal:  workmap kill -n")
+        print("  Quit them:                            workmap kill")
+    else:
+        print("  Nothing is running without a window, so there is nothing "
+              "to clean up.")
     print()
 
 
@@ -91,30 +182,54 @@ def print_log(limit: int = 20) -> None:
     intents = {r["id"]: r for r in records if r.get("event") == "intent"}
     outcomes = {r["id"]: r for r in records if r.get("event") == "outcome"}
     if not intents:
-        print(f"\n  no kills recorded yet ({audit.log_path()})\n")
+        print()
+        print("  workmap hasn't signalled anything yet.")
+        print(f"  When it does, it goes here first: {audit.log_path()}")
+        print()
         return
     print()
     for event_id, intent in list(intents.items())[-limit:]:
         done = outcomes.get(event_id)
-        tag = "DRY RUN" if intent.get("dry_run") else "kill"
+        tag = "dry run" if intent.get("dry_run") else "quit"
         print(f"  {intent['at']}  {tag}  {intent['reason']}  "
-              f"({intent['count']} pids)")
+              f"({plural(intent['count'], 'process')})")
         if done is None:
-            print("      no outcome recorded: workmap did not finish this kill")
+            # The intent is written before anything is signalled precisely so
+            # this case can be told apart from a kill that went wrong.
+            print("      No outcome recorded, so workmap did not get as far "
+                  "as signalling these.")
             continue
         by_pid = {t["pid"]: t for t in intent.get("targets", [])}
         for o in done.get("outcomes", []):
             cmd = by_pid.get(o["pid"], {}).get("cmd", "")
-            sig = o.get("signal") or "-"
-            print(f"      {o['pid']:>7}  {sig:<8} {o['result']:<18} {cmd[:60]}")
+            print(f"      {o['pid']:>7}  {cell(outcome_words(o), 21)}"
+                  f"{cell(cmd, 46)}".rstrip())
         print()
+
+
+# What each recorded outcome meant, in words. The stored values are terse
+# because they are a data format; this is the only place they are read by a
+# person, and "skipped-recycled" is not a sentence.
+OUTCOME_WORDS = {
+    "sent": "{signal} sent",
+    "dry-run": "would send {signal}",
+    "already-gone": "already gone",
+    "not-permitted": "not ours to signal",
+    "skipped-recycled": "pid was reused",
+    "skipped-protected": "protected",
+}
+
+
+def outcome_words(outcome: dict) -> str:
+    words = OUTCOME_WORDS.get(outcome["result"], outcome["result"])
+    return words.format(signal=outcome.get("signal") or "")
 
 
 def pick_agent() -> str:
     """Ask which agent to launch, remembering the answer as the new default.
 
     The prompt goes to stderr because the caller is a shell function capturing
-    stdout — the only thing on stdout is the answer.
+    stdout. The only thing on stdout is the answer.
     """
     agents = config.available_agents()
     if not agents:
@@ -146,10 +261,10 @@ def print_no_such_project(name: str) -> str:
     if not known:
         return (f"There's no project called \"{name}\".\n"
                 + (config.roots_advice() or
-                   "In fact there are no projects yet — check your roots."))
+                   "In fact there are no projects yet. Check your roots."))
     lower = name.lower()
     # Substring first (typing a fragment is deliberate), then edit distance
-    # for actual typos — "seorack" is not a substring of "seorak".
+    # for actual typos: "seorack" is not a substring of "seorak".
     close = [n for n in known if lower in n.lower() or n.lower() in lower]
     close += [n for n in difflib.get_close_matches(name, known, n=3, cutoff=0.6)
               if n not in close]
@@ -189,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd = args[0]
 
     if cmd in ("-h", "--help", "help"):
-        print(__doc__)
+        print(help_text())
         return 0
 
     if cmd in ("-V", "--version"):
@@ -219,15 +334,38 @@ def main(argv: list[str] | None = None) -> int:
         rest = [a for a in args[1:] if a not in ("-n", "--dry-run")]
         dry = len(rest) != len(args) - 1
         name = rest[0] if rest else None
+        found = scan.background_sessions(name)
+        where = f"on {name}" if name else "across every project"
+        if not found:
+            print(f"Nothing is running without a window {where}, so there is "
+                  "nothing to quit.")
+            return 0
         result = actions.kill_background(name, dry_run=dry)
-        verb = "would quit" if dry else "quit"
-        print(
-            f"{verb} {result['sessions']} leftover(s) on {name or 'all projects'} "
-            f"(~{fmt_mb(result['mb'])}, {result['pids']} pids)"
-        )
+        # What, not how many. A dry run that prints a column of pid numbers
+        # answers the question nobody asked: the reason to run it is to find
+        # out whether the thing about to be signalled is the thing you meant.
+        commands = {}
+        for _, session in found:
+            commands.update(session.cmds)
+        print()
+        print("These have no Terminal window left to close:")
+        print()
+        for outcome in result["outcomes"]:
+            pid = outcome["pid"]
+            what = commands.get(pid, "")
+            print(f"  {pid:>7}  {cell(what, 68)}".rstrip())
+            if outcome["result"] not in ("dry-run", "sent"):
+                print(f"           {outcome['result']}")
+        print()
+        verb = "Would quit" if dry else "Quit"
+        print(f"{verb} {plural(result['sessions'], 'leftover')} {where}, "
+              f"{plural(result['pids'], 'process')}, about "
+              f"{fmt_mb(result['mb'])}.")
         if dry:
-            for o in result["outcomes"]:
-                print(f"    {o['pid']:>7}  {o['result']}")
+            print("Nothing was signalled. Run the same command without -n "
+                  "to do it.")
+        else:
+            print(f"Written to {audit.log_path()}; `workmap log` reads it back.")
         return 0
 
     if cmd == "log":
@@ -308,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # A bare word means a project: lay that project's windows out on screen.
-    # Before paying a second for a desk scan, rule out the likelier reading —
+    # Before paying a second for a desk scan, rule out the likelier reading:
     # that it was meant to be one of the commands above and got mistyped.
     mistyped = difflib.get_close_matches(cmd, COMMANDS, n=1, cutoff=0.7)
     if cmd.startswith("-") or (mistyped and config.project_path(cmd) is None):

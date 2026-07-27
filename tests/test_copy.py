@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""What the tool says, checked against the rules it is supposed to follow.
+
+The frame tests in test_tui.py feed the screen invented message strings,
+because what they are measuring is geometry. That leaves the actual wording
+pinned by nothing, which is how half of it stayed in a register the rest had
+moved on from. These drive the real handlers and read the real strings.
+"""
+from __future__ import annotations
+
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from _helpers import proj, sess
+
+from workmap import cli, model
+from workmap.tui import app as tui
+from workmap.tui import onboarding as ui
+from workmap.tui.text import strip_ansi
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def desk():
+    d = tui.Desk.__new__(tui.Desk)
+    d.projects = [
+        proj("seorak", "Homebrew", [
+            sess("window", "Redesign the bottom bar", 862, wid=1),
+            sess("bg", "npm dev:worker", 479, pids=[50479]),
+            sess("bg", "npm dev:web", 83, pids=[42141]),
+        ]),
+        proj("chesstinker", "Ocean", [sess("window", "Refine it", 469, wid=2)]),
+    ]
+    d.mem = {"free_mb": 109, "swap_mb": "9800.5"}
+    d.tracked, d.bg_all = 1414, 2
+    d.profiles = ["Ocean", "Grass", "Homebrew"]
+    d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+    d.expanded, d.mode = set(), "list"
+    d.message, d.pending, d.blocked, d.advice = "", None, "", ""
+    d._armed_sessions = []
+    return d
+
+
+def messages() -> dict:
+    """Every message the list-mode handlers can produce, by the key that made
+    it. Driven through _handle_list so these are the strings users get."""
+    out = {}
+    for key in ("k", "s", "w", "f", "o", "r", "t"):
+        d = desk()
+        with mock.patch.object(tui.actions, "retitle_all", return_value=3), \
+             mock.patch.object(tui.actions, "focus_project"), \
+             mock.patch.object(tui.actions, "organize_project",
+                               return_value={"ok": True, "windows": 2}), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list(key)
+        if d.message:
+            out[key] = strip_ansi(d.message)
+    # The two that need a project with nothing to act on.
+    d = desk()
+    d.projects[0].sessions = [s for s in d.projects[0].sessions
+                              if s.kind != "bg"]
+    d._handle_list("k")
+    out["k/none"] = strip_ansi(d.message)
+    d = desk()
+    d.cursor = -1
+    d._handle_list("k")
+    out["k/all"] = strip_ansi(d.message)
+    return out
+
+
+class EveryMessage(unittest.TestCase):
+    def setUp(self):
+        self.said = messages()
+        self.assertTrue(self.said, "no messages were produced")
+
+    def test_none_of_them_make_the_reader_do_the_agreement(self):
+        """"3 leftover(s)" asks the reader to pick the ending themselves, on
+        every line it appears on. model.plural() exists so they do not."""
+        for key, text in self.said.items():
+            self.assertNotIn("(s)", text, f"{key}: {text}")
+
+    def test_none_of_them_contain_an_em_dash(self):
+        for key, text in self.said.items():
+            self.assertNotIn("—", text, f"{key}: {text}")
+
+    def test_they_are_sentences_not_log_lines(self):
+        for key, text in self.said.items():
+            self.assertTrue(text[0].isupper(), f"{key} starts lowercase: {text}")
+
+    def test_every_confirmation_names_what_it_will_act_on(self):
+        """A count and a size are not consent. The prompt has to say which
+        project, because `k` means something different with and without one."""
+        for key in ("k", "s", "w"):
+            d = desk()
+            d._handle_list(key)
+            self.assertTrue(d.pending, f"{key} did not arm a confirmation")
+            text = strip_ansi(d.message)
+            self.assertIn("seorak", text, f"{key}: {text}")
+            # A question mark, not necessarily the last character: `w` asks
+            # and then says who will ask again about what is still running.
+            self.assertIn("?", text, f"{key} is not a question: {text}")
+
+    def test_quitting_everything_says_so_rather_than_naming_a_project(self):
+        d = desk()
+        d.cursor = -1
+        d._handle_list("k")
+        self.assertIn("every project", strip_ansi(d.message))
+
+    def test_a_confirmation_names_the_processes_it_will_signal(self):
+        d = desk()
+        d._handle_list("k")
+        preview = " ".join(strip_ansi(x) for x in d._armed_preview(70))
+        self.assertIn("50479", preview)
+        self.assertIn("42141", preview)
+
+
+class Pluralisation(unittest.TestCase):
+    def test_one_is_singular(self):
+        self.assertEqual(model.plural(1, "leftover"), "1 leftover")
+        self.assertEqual(model.plural(1, "process"), "1 process")
+
+    def test_the_rest_are_not(self):
+        self.assertEqual(model.plural(0, "leftover"), "0 leftovers")
+        self.assertEqual(model.plural(3, "leftover"), "3 leftovers")
+
+    def test_words_ending_in_a_sibilant_take_es(self):
+        self.assertEqual(model.plural(3, "process"), "3 processes")
+        self.assertEqual(model.plural(2, "box"), "2 boxes")
+
+
+class NoEmDashesAnywhereAUserCanSee(unittest.TestCase):
+    """The owner asked for none, repeatedly, and they kept coming back.
+
+    Only string literals are checked. Comments and docstrings are for whoever
+    reads the source, and scan.py splits Terminal's own window titles on an
+    em dash, which is data rather than prose and must stay.
+    """
+
+    @staticmethod
+    def literals(path: Path):
+        import ast
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                yield node
+
+    def test_no_string_a_user_sees_contains_one(self):
+        docstrings = set()
+        import ast
+        offenders = []
+        for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
+            tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef,
+                                     ast.FunctionDef, ast.AsyncFunctionDef)):
+                    doc = ast.get_docstring(node, clean=False)
+                    if doc is not None:
+                        docstrings.add(doc)
+            for node in self.literals(path):
+                text = node.value
+                if "—" not in text or text in docstrings:
+                    continue
+                if path.name == "scan.py":
+                    continue      # Terminal's own title separator
+                offenders.append(f"{path.name}:{node.lineno}: {text[:60]}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_the_readme_has_none(self):
+        body = REPO.joinpath("README.md").read_text()
+        bad = [ln for ln in body.splitlines() if "—" in ln]
+        self.assertEqual(bad, [], "\n".join(bad))
+
+    def test_scan_still_splits_terminal_titles_on_one(self):
+        """The exemption above is only safe while that is what it is for."""
+        from workmap import scan
+        # Terminal builds a window name out of em-dash separated pieces: the
+        # user or directory, the custom title, and what is running on the tty.
+        # Only the middle one is worth showing, and finding it means splitting
+        # on that character.
+        self.assertEqual(
+            scan.title_label("glendonchin — my task — -zsh", [{"cmd": "-zsh"}]),
+            "my task")
+
+
+class Onboarding(unittest.TestCase):
+    def test_every_prompt_says_what_enter_does(self):
+        """ask() makes enter_does a required keyword for this reason: the
+        first person to use the screen did not know Enter would move on."""
+        import inspect
+        sig = inspect.signature(ui.ask)
+        param = sig.parameters["enter_does"]
+        self.assertEqual(param.kind, inspect.Parameter.KEYWORD_ONLY)
+        self.assertIs(param.default, inspect.Parameter.empty,
+                      "enter_does must stay required")
+
+    def test_a_prompt_renders_what_enter_does(self):
+        with mock.patch("builtins.input", return_value=""):
+            with mock.patch.object(ui, "colour", return_value=False):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    ui.ask("Use these?", enter_does="yes", default="d")
+        # input() writes the prompt itself, so check the composed string.
+        with mock.patch("builtins.input") as fake:
+            fake.return_value = ""
+            with mock.patch.object(ui, "colour", return_value=False):
+                ui.ask("Use these?", enter_does="yes", default="d")
+        self.assertIn("Enter = yes", fake.call_args[0][0])
+
+
+class HelpExamples(unittest.TestCase):
+    def test_the_examples_use_a_project_the_user_has(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "acme-api").mkdir()
+        (root / "acme-api" / ".git").mkdir()
+        with mock.patch.object(cli.config, "ROOTS", [root]):
+            self.assertEqual(cli.sample_project(), "acme-api")
+            self.assertIn("workmap kill acme-api", cli.help_text())
+
+    def test_a_repository_is_preferred_to_a_plain_folder(self):
+        """"Music" is a directory under a root on a real machine and is not
+        something anyone runs a dev server in."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "Music").mkdir()
+        (root / "seorak").mkdir()
+        (root / "seorak" / ".git").mkdir()
+        with mock.patch.object(cli.config, "ROOTS", [root]):
+            self.assertEqual(cli.sample_project(), "seorak")
+
+    def test_with_no_projects_it_still_reads(self):
+        with mock.patch.object(cli.config, "ROOTS", []):
+            self.assertEqual(cli.sample_project(), "acme-api")
+            self.assertIn("acme-api", cli.help_text())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
