@@ -6,10 +6,11 @@
 
 Two commands.
 
-### `work acme-api` starts a session
+### `work` starts a session
 
-Puts you in the project directory, colours and titles the tab, and launches
-the agent you pick.
+Pick a project from the list, or name one: `work myproject`. Either way it
+puts you in that directory, colours and titles the tab, and launches the agent
+you pick.
 
 <img src="docs/work.gif" alt="running work, picking a project and an agent from a numbered list" width="640">
 
@@ -69,10 +70,10 @@ sent and the outcome after, so a kill that surprises you can be read back.
 ## `work`
 
 ```sh
-work                     # pick a project, then an agent
-work acme-api            # that project, ask which agent
-work acme-api claude     # no questions
-work acme-api "npm test" # anything unrecognised is run literally
+work                       # pick a project, then an agent
+work <project>             # that project, ask which agent
+work <project> claude      # no questions
+work <project> "npm test"  # anything unrecognised is run literally
 ```
 
 Only your own shell can change its own directory, so `work` is a shell
