@@ -333,5 +333,56 @@ class ContextSensitiveK(unittest.TestCase):
         self.assertIsNone(d.pending)
 
 
+class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
+    """A project with more sessions than the viewport has lines."""
+
+    def desk(self, expanded=True):
+        d = tui.Desk.__new__(tui.Desk)
+        big = proj("seorak", "Ocean", [sess("window", "claude", 500, wid=1)]
+                   + [sess("bg", f"astro {i}", 100, pids=[9000 + i])
+                      for i in range(20)])
+        d.projects = [proj("first", "Ocean", [sess("window", "x", 10, wid=9)]),
+                      big]
+        d.mem, d.tracked, d.bg_all = {}, 2500, 20
+        d.profiles = []
+        d.expanded = {"seorak"} if expanded else set()
+        d.cursor, d.scroll, d.color_cursor = 1, 0, 0
+        d.mode, d.message, d.pending = "list", "", None
+        d.blocked, d.blocked_fix, d.advice = "", "", ""
+        d._armed_sessions = []
+        return d
+
+    def test_the_selected_project_is_still_named_on_screen(self):
+        """It used to scroll the name, the theme and the total off the top so
+        the project's *last* session could be visible: you were reading rows
+        belonging to something the screen no longer named."""
+        for cols in (80, 44):
+            with self.subTest(cols=cols):
+                frame = [T.strip_ansi(l) for l in self.desk()._compose(cols, 20)]
+                self.assertTrue(any("seorak" in l for l in frame),
+                                "the selected project's own row scrolled away")
+
+    @staticmethod
+    def scroll_hint(frame):
+        """The "↓ more" that says the list continues past the viewport, as
+        opposed to the "+N more" that says a project has collapsed rows."""
+        return [l for l in frame if "↓ more" in l or "↑ more" in l]
+
+    def test_a_list_that_continues_says_so_at_every_width(self):
+        """The hint rides the bottom edge, and a narrow terminal has none."""
+        for cols in (80, 44):
+            with self.subTest(cols=cols):
+                frame = [T.strip_ansi(l) for l in self.desk()._compose(cols, 20)]
+                self.assertTrue(self.scroll_hint(frame),
+                                "nothing said the list continues")
+
+    def test_a_list_that_fits_says_nothing(self):
+        for cols in (80, 44):
+            with self.subTest(cols=cols):
+                frame = [T.strip_ansi(l)
+                         for l in self.desk(expanded=False)._compose(cols, 40)]
+                self.assertEqual(self.scroll_hint(frame), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -468,7 +468,12 @@ class Desk:
         if start < scroll:
             scroll = start
         elif end > scroll + view_h:
-            scroll = max(0, end - view_h)
+            # Never past the project's own row. It carries the name, the theme
+            # and the total, and a project with more sessions than the viewport
+            # has lines used to scroll all three off the top so that its last
+            # session could be on screen: you were looking at rows belonging to
+            # something the screen no longer named.
+            scroll = min(start, max(0, end - view_h))
         if start >= scroll + view_h:
             scroll = start
         return clamp(scroll)
@@ -567,14 +572,21 @@ class Desk:
         window = body[self.scroll : self.scroll + view_h]
         more_below = self.scroll + len(window) < len(body)
         more_above = self.scroll > 0
+        hint = ("↑" if more_above else " ") + ("↓" if more_below else " ")
         if close and (more_above or more_below):
-            hint = ("↑" if more_above else " ") + ("↓" if more_below else " ")
             close = [box_bot(inner, tail=f"{DIM}{hint.strip()} more{RESET}")]
 
         rendered = (
             [pad_ansi(ln, inner) for ln in window] if narrow
             else [box_row(inner, ln) for ln in window]
         )
+        if narrow and (more_above or more_below):
+            # The hint rides the bottom edge, and a narrow terminal has no
+            # edges. Without this the list simply stopped, with nothing saying
+            # there was more of it: the one place the desk can hide a project
+            # is the one place it never said so.
+            rendered = rendered[:-1] + [
+                f"{DIM}{hint.strip()} more{RESET}"] if len(rendered) > 1 else rendered
         return header + rendered + close + footer
 
     # ------------------------------------------------------------------ input
