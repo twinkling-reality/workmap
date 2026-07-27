@@ -198,7 +198,7 @@ def _setup_shell(interactive: bool) -> tuple[bool, Path]:
 
     ui.render(ui.panel("Last thing: switching on `work`", [
         ui.note("`work` moves you into a project folder, and only your"),
-        ui.note("own shell can do that, so it lives in your shell"),
+        ui.note("own shell can do that, so it lives in your shell,"),
         ui.note("not in workmap. It needs this one line:"),
         "",
         ui.bullet(line),

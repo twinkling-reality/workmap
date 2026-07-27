@@ -108,6 +108,48 @@ class UnknownWords(unittest.TestCase):
         self.assertIn("acme-api", err, "should suggest the real project")
 
 
+class ScanOnce(unittest.TestCase):
+    """Building the map costs about a second, so no command may pay twice.
+
+    For `kill` it is not only about the second: describing what is about to be
+    signalled from a different scan than the one being signalled means printing
+    one set of processes and quitting another, which is exactly what
+    kill_sessions() takes its sessions by argument to prevent.
+    """
+
+    def test_kill_scans_exactly_once(self):
+        from workmap.model import Project, Session
+        session = Session(kind="bg", label="vite", mb=90, pids=[4242],
+                          cmds={4242: "node vite"}, starts={4242: "t"})
+        desk = [Project(name="api", path=None, sessions=[session])]
+        with mock.patch.object(cli.scan, "build_projects",
+                               return_value=desk) as scan_, \
+             mock.patch.object(cli.actions, "kill_pids", return_value=0):
+            code, out, _ = run("kill", "-n")
+        self.assertEqual(code, 0)
+        self.assertEqual(scan_.call_count, 1)
+
+    def test_kill_names_the_processes_from_that_same_scan(self):
+        from workmap.model import Project, Session
+        session = Session(kind="bg", label="vite", mb=90, pids=[4242],
+                          cmds={4242: "node /p/node_modules/.bin/vite"},
+                          starts={4242: "t"})
+        desk = [Project(name="api", path=None, sessions=[session])]
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk):
+            code, out, _ = run("kill", "-n")
+        self.assertIn("4242", out)
+        self.assertIn("node /p/node_modules/.bin/vite", out)
+        self.assertIn("Nothing was signalled", out)
+
+    def test_nothing_to_quit_says_so_without_a_kill(self):
+        with mock.patch.object(cli.scan, "build_projects", return_value=[]), \
+             mock.patch.object(cli.actions, "kill_background",
+                               side_effect=AssertionError("killed nothing")):
+            code, out, _ = run("kill")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to quit", out)
+
+
 class ProjectHelp(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

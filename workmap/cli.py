@@ -334,13 +334,18 @@ def main(argv: list[str] | None = None) -> int:
         rest = [a for a in args[1:] if a not in ("-n", "--dry-run")]
         dry = len(rest) != len(args) - 1
         name = rest[0] if rest else None
-        found = scan.background_sessions(name)
+        # One scan, used for both the report and the kill. Fetching a second
+        # one to describe what the first is about to signal would mean
+        # printing one set of processes and signalling another, which is the
+        # same mistake kill_sessions() exists to prevent.
+        desk = scan.build_projects()
+        found = scan.background_sessions(name, projects=desk)
         where = f"on {name}" if name else "across every project"
         if not found:
             print(f"Nothing is running without a window {where}, so there is "
                   "nothing to quit.")
             return 0
-        result = actions.kill_background(name, dry_run=dry)
+        result = actions.kill_background(name, projects=desk, dry_run=dry)
         # What, not how many. A dry run that prints a column of pid numbers
         # answers the question nobody asked: the reason to run it is to find
         # out whether the thing about to be signalled is the thing you meant.
