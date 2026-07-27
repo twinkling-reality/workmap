@@ -278,8 +278,11 @@ WORKMAP_LIVE_APPLESCRIPT=1 python3 -m unittest discover -s tests -t tests
 - Of the eight agents offered, only claude, codex and cursor-agent have been
   confirmed to exist under those names. `shutil.which` gates all of them, so
   a wrong name costs nothing, but it is still a wrong name.
-- Verified on one machine, against about 1000 live processes and up to 49
-  Terminal tabs.
+- The behaviour is verified on one machine: about 1000 live processes and up
+  to 49 Terminal tabs, one roots setting, one user. CI runs the suite and the
+  install on a clean macOS runner with none of these agents present, which
+  catches tests that quietly depend on the author's laptop but says nothing
+  about a different desk.
 
 ## Licence
 
