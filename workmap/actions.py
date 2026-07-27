@@ -8,7 +8,7 @@ from __future__ import annotations
 import subprocess
 
 from . import audit, terminal
-from .config import ensure_project_profile, load_config, save_config
+from .config import load_config, remembered_profile, save_config
 from .layout import _usable_desktop, _grid_shape, tile_windows_in_rect
 from .model import Project, Session, short_tool
 from .procs import kill_pids
@@ -18,6 +18,17 @@ from .scan import background_sessions, build_projects
 def focus_project(project: Project) -> None:
     if project.window_ids:
         terminal.focus_window(project.window_ids[0])
+
+
+def ensure_project_profile(name: str, cfg: dict) -> str:
+    """The colour this project is painted in, chosen and remembered once.
+
+    The join between the settings file and the terminal driver, which is what
+    this module is for. config.py holds the preference and terminal.py knows
+    which colours the emulator actually has; neither is allowed to reach for
+    the other, so the pairing happens here.
+    """
+    return remembered_profile(name, cfg, terminal.available_profile_names())
 
 
 def paint_project(name: str, *, all_windows: bool = False,

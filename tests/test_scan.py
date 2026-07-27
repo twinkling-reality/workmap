@@ -2,6 +2,7 @@
 """Reading the machine: process parsing, classification, formatting."""
 from __future__ import annotations
 
+import ast
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -98,8 +99,55 @@ class Formatting(unittest.TestCase):
 
 
 class Layering(unittest.TestCase):
-    """AppleScript stays behind the driver seam, so another terminal emulator
-    only ever needs a new terminal.py."""
+    """The layer order in the README, checked rather than described.
+
+    The old version of this asserted two things by grep: that only terminal.py
+    said "tell application", and that two named leaves did not import two named
+    modules. Both passed while config.py imported terminal.py, which is a
+    module reaching four layers down for the driver. Reading the imports means
+    the test cannot be true of a layering that is not.
+    """
+
+    # Each may import only from the ones above it.
+    LAYERS = ["themes", "config", "model", "procs", "terminal", "scan",
+              "layout", "actions", "tui"]
+
+    @staticmethod
+    def local_imports(path: Path) -> set:
+        """Sibling modules this file imports, by top-level name."""
+        tree = ast.parse(path.read_text())
+        found = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.level:
+                continue
+            if node.module:                       # from .scan import x
+                found.add(node.module.split(".")[0])
+            else:                                 # from . import scan
+                found.update(a.name.split(".")[0] for a in node.names)
+        return found
+
+    def test_every_module_imports_only_from_above_it(self):
+        rank = {name: i for i, name in enumerate(self.LAYERS)}
+        offenders = []
+        for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
+            name = "tui" if path.parent.name == "tui" else path.stem
+            if name not in rank or path.stem == "__init__":
+                continue
+            for dep in sorted(self.local_imports(path)):
+                if dep in rank and rank[dep] >= rank[name]:
+                    offenders.append(f"{path.name} imports {dep}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_the_layer_list_matches_the_modules_that_exist(self):
+        """A layer nobody kept up to date would let anything through."""
+        on_disk = {p.stem for p in REPO.joinpath("workmap").glob("*.py")
+                   if p.stem != "__init__"}
+        on_disk.add("tui")
+        # Entry points and leaves that sit outside the stack, by design.
+        outside = {"cli", "setup", "demo", "shell", "audit"}
+        self.assertEqual(sorted(on_disk - outside), sorted(self.LAYERS),
+                         "a module appeared or moved without the layer list "
+                         "or the README being updated")
 
     def test_only_terminal_py_speaks_applescript(self):
         offenders = []
@@ -107,15 +155,26 @@ class Layering(unittest.TestCase):
             if path.name == "terminal.py":
                 continue
             body = path.read_text()
-            if 'tell application' in body or "osascript" in body:
+            if "tell application" in body or "osascript" in body:
                 offenders.append(path.name)
         self.assertEqual(offenders, [])
 
-    def test_pure_layers_import_nothing_from_the_impure_ones(self):
-        for leaf in ("themes.py", "procs.py"):
+    def test_the_applescript_check_can_actually_fail(self):
+        """The grep above is only worth having if it catches something. This
+        is the same check run against a file that does speak AppleScript."""
+        body = REPO.joinpath("workmap", "terminal.py").read_text()
+        self.assertTrue("tell application" in body or "osascript" in body)
+
+    def test_the_rules_cannot_run_or_signal_anything(self):
+        """The rules that decide what a process is are the rules that decide
+        what gets killed, so they have to be testable without a machine under
+        them. model.py does touch the filesystem, to resolve a path against
+        the configured roots, and says so; what it must never do is act."""
+        for leaf in ("themes.py", "model.py"):
             body = REPO.joinpath("workmap", leaf).read_text()
-            self.assertNotIn("from .terminal", body)
-            self.assertNotIn("from .scan", body)
+            for forbidden in ("subprocess", "os.kill", "signal."):
+                self.assertNotIn(forbidden, body,
+                                 f"{leaf} can act on the machine")
 
 
 if __name__ == "__main__":

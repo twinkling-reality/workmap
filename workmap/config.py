@@ -7,7 +7,6 @@ import os
 import shutil
 from pathlib import Path
 
-from . import terminal
 from .themes import ASSIGN_ORDER, PROFILE_SWATCHES
 
 CONFIG_DIR = Path.home() / ".config" / "workmap"
@@ -228,18 +227,22 @@ def set_default_agent(name: str) -> str:
     return name
 
 
-def ensure_project_profile(name: str, cfg: dict) -> str:
-    """profile_for(), but remember the answer.
+def remembered_profile(name: str, cfg: dict, available: set) -> str:
+    """profile_for(), but remember the answer, and only pick a real colour.
 
-    Only for paths where the user has expressed intent about this project —
+    Only for paths where the user has expressed intent about this project:
     painting it, organizing it, choosing its colour. Writing is the point
     here, so unlike profile_for() this one is not safe to call from a scan.
+
+    `available` is passed in rather than looked up. Which colours exist is a
+    question for the terminal driver, and this module sits above the driver:
+    it used to import terminal to ask, which put the settings file underneath
+    the thing that reads it and made the layer order in the README false.
     """
     profiles = cfg.setdefault("profiles", {})
     if name in profiles:
         return profiles[name]
     pick = default_profile(name)
-    available = terminal.available_profile_names()
     if pick not in available:
         pick = "Basic" if "Basic" in available else (next(iter(available), "Basic"))
     profiles[name] = pick

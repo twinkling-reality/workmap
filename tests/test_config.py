@@ -91,14 +91,38 @@ class ProfileAssignment(unittest.TestCase):
         for name in ("api", "web", "", "other", "home", "a" * 200, "é"):
             self.assertIn(config.profile_for(name, {}), themes.PROFILE_ANSI)
 
-    def test_ensure_still_persists_when_the_user_means_it(self):
+    def test_remembering_a_colour_still_persists_when_the_user_means_it(self):
         cfg = {"profiles": {}}
-        with mock.patch.object(config, "save_config") as save, \
-             mock.patch.object(config.terminal, "available_profile_names",
-                               return_value=set(themes.PROFILE_ANSI)):
-            got = config.ensure_project_profile("api", cfg)
+        with mock.patch.object(config, "save_config") as save:
+            got = config.remembered_profile("api", cfg,
+                                            set(themes.PROFILE_ANSI))
         save.assert_called_once()
         self.assertEqual(cfg["profiles"]["api"], got)
+
+    def test_a_colour_the_terminal_does_not_have_falls_back(self):
+        """Which colours exist is the driver's answer, so it is passed in.
+        Looking it up here is what used to put config underneath terminal."""
+        cfg = {"profiles": {}}
+        with mock.patch.object(config, "save_config"):
+            got = config.remembered_profile("api", cfg, {"Basic"})
+        self.assertEqual(got, "Basic")
+
+    def test_a_colour_already_chosen_is_never_second_guessed(self):
+        cfg = {"profiles": {"api": "Something Custom"}}
+        with mock.patch.object(config, "save_config") as save:
+            got = config.remembered_profile("api", cfg, {"Basic"})
+        self.assertEqual(got, "Something Custom")
+        save.assert_not_called()
+
+    def test_the_join_between_settings_and_driver_lives_in_actions(self):
+        from workmap import actions
+        cfg = {"profiles": {}}
+        with mock.patch.object(config, "save_config"), \
+             mock.patch.object(actions.terminal, "available_profile_names",
+                               return_value={"Ocean", "Basic"}) as ask:
+            got = actions.ensure_project_profile("api", cfg)
+        ask.assert_called_once()
+        self.assertIn(got, {"Ocean", "Basic"})
 
 
 class LeftoverFloor(unittest.TestCase):

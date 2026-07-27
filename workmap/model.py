@@ -1,8 +1,15 @@
-"""Data shapes and the pure classification rules.
+"""Data shapes and the classification rules.
 
-No I/O of any kind lives here — every function is a total function of its
-arguments, which is why this is the easiest module to test and the one that
-changes least."""
+Nothing here runs a program or signals one, which is the property that
+matters: the rules that decide what a process *is* are the rules that decide
+what gets killed, and they are worth being able to test without a machine
+underneath them. Every classification function is a total function of its
+arguments.
+
+The exception is honest rather than hidden. project_from_path() asks the
+filesystem to resolve a path and reads the configured roots, because deciding
+which project a directory belongs to is a question about a real disk. It is
+the one function here that a test has to set up rather than just call."""
 from __future__ import annotations
 
 import re
@@ -89,6 +96,28 @@ def tty_short(tty: str) -> str:
     return tty.replace("/dev/", "") if tty else ""
 
 
+_resolved_roots: dict = {}
+
+
+def _resolve(root: Path) -> Path:
+    """A root's real path, resolved once rather than once per lookup.
+
+    project_from_path() runs for every Terminal tab and every leftover
+    candidate, and it resolved every configured root each time. With forty
+    roots configured that measured 1.3ms a call, which is a syscall storm to
+    answer a question whose answer cannot change during a scan. Keyed on the
+    root itself so patching ROOTS in a test still works.
+    """
+    hit = _resolved_roots.get(root)
+    if hit is None:
+        try:
+            hit = root.resolve()
+        except OSError:
+            hit = root
+        _resolved_roots[root] = hit
+    return hit
+
+
 def project_from_path(path: Path | None) -> tuple[str, Path | None]:
     if path is None:
         return "other", None
@@ -97,10 +126,7 @@ def project_from_path(path: Path | None) -> tuple[str, Path | None]:
     except Exception:
         resolved = path
     for root in ROOTS:
-        try:
-            root_r = root.resolve()
-        except Exception:
-            root_r = root
+        root_r = _resolve(root)
         if resolved == root_r:
             return root_r.name, root_r
         try:
