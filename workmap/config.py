@@ -217,6 +217,16 @@ def project_dirs() -> list[tuple[str, Path]]:
     one with nothing open. A project is the first directory under a root, same
     definition as everywhere else.
     """
+    def resolved(path: Path) -> Path:
+        try:
+            return path.resolve()
+        except OSError:
+            return path
+
+    # A directory that is itself a configured root holds projects, it is not
+    # one. With ~/dev and ~/dev/Company both set, "Company" was offered as a
+    # project and `work Company` landed in the folder holding the real ones.
+    root_paths = {resolved(r) for r in ROOTS}
     seen: dict[str, Path] = {}
     for root in ROOTS:
         try:
@@ -227,6 +237,8 @@ def project_dirs() -> list[tuple[str, Path]]:
             if entry.name.startswith(".") or not addressable(entry.name):
                 continue
             if not entry.is_dir():
+                continue
+            if resolved(entry) in root_paths:
                 continue
             seen.setdefault(entry.name, entry)
     return sorted(seen.items())

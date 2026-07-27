@@ -118,6 +118,18 @@ def _resolve(root: Path) -> Path:
     return hit
 
 
+def roots_most_specific_first() -> list[Path]:
+    """The configured roots, innermost first.
+
+    With both ~/dev and ~/dev/Company set, which one claimed a project used to
+    depend on which was listed first: a server in ~/dev/Company/api was "api"
+    one way round and "Company" the other, and nothing on screen said which
+    had happened, so `workmap kill api` did nothing on half of the two
+    orderings. The more specific root is the one that was meant either way.
+    """
+    return sorted(ROOTS, key=lambda r: len(str(_resolve(r))), reverse=True)
+
+
 def project_from_path(path: Path | None) -> tuple[str, Path | None]:
     if path is None:
         return "other", None
@@ -125,7 +137,7 @@ def project_from_path(path: Path | None) -> tuple[str, Path | None]:
         resolved = path.resolve()
     except Exception:
         resolved = path
-    for root in ROOTS:
+    for root in roots_most_specific_first():
         root_r = _resolve(root)
         if resolved == root_r:
             return root_r.name, root_r
@@ -459,7 +471,7 @@ def path_in_cmd(cmd: str) -> Path | None:
     `my project` was meant is a question about the disk, so it asks the disk,
     longest first, and answers None rather than guessing short.
     """
-    for root in ROOTS:
+    for root in roots_most_specific_first():
         prefix = str(root) + "/"
         idx = cmd.find(prefix)
         if idx < 0:

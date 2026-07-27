@@ -243,17 +243,42 @@ class NestedRoots(unittest.TestCase):
     OUTER = Path("/Users/someone/dev")
     INNER = OUTER / "Company"
 
-    def test_the_more_specific_root_can_be_put_first(self):
-        with mock.patch.object(model, "ROOTS", [self.INNER, self.OUTER]):
-            name, _ = project_from_path(self.INNER / "api" / "web")
-        self.assertEqual(name, "api", "the inner root should win when listed first")
+    def test_the_more_specific_root_wins_whichever_order_they_are_in(self):
+        """This used to depend on the order they were listed in, and a test
+        pinned that as a deliberate choice. It is a trap rather than a choice:
+        one way round a server in ~/dev/Company/api is "api" and the other it
+        is "Company", nothing on screen says which happened, and `workmap kill
+        api` quietly does nothing on one of the two. Configuring both roots
+        can only mean "these are both places projects live"."""
+        for order in ([self.INNER, self.OUTER], [self.OUTER, self.INNER]):
+            with self.subTest(order=[str(p) for p in order]):
+                with mock.patch.object(model, "ROOTS", order):
+                    name, path = project_from_path(self.INNER / "api" / "web")
+                self.assertEqual(name, "api")
+                self.assertEqual(path, self.INNER / "api")
 
-    def test_the_outer_root_first_names_everything_after_the_company(self):
-        """Documented in configured_roots(): this is why roots are configured
-        rather than guessed. Pin the behaviour so it is a choice, not a bug."""
-        with mock.patch.object(model, "ROOTS", [self.OUTER, self.INNER]):
-            name, _ = project_from_path(self.INNER / "api" / "web")
-        self.assertEqual(name, "Company")
+    def test_the_outer_root_still_claims_what_is_only_under_it(self):
+        for order in ([self.INNER, self.OUTER], [self.OUTER, self.INNER]):
+            with self.subTest(order=[str(p) for p in order]):
+                with mock.patch.object(model, "ROOTS", order):
+                    name, _ = project_from_path(self.OUTER / "solo" / "src")
+                self.assertEqual(name, "solo")
+
+    def test_a_root_is_not_offered_as_a_project_inside_another_root(self):
+        """`work Company` used to land in the folder holding the projects."""
+        import tempfile
+        from workmap import config
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        outer = Path(tmp.name)
+        inner = outer / "Company"
+        (inner / "api").mkdir(parents=True)
+        (outer / "solo").mkdir()
+        with mock.patch.object(config, "ROOTS", [outer, inner]):
+            names = [n for n, _ in config.project_dirs()]
+        self.assertIn("api", names)
+        self.assertIn("solo", names)
+        self.assertNotIn("Company", names)
 
     def test_a_root_itself_is_named_after_itself(self):
         with mock.patch.object(model, "ROOTS", [self.OUTER]):
