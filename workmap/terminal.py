@@ -87,6 +87,34 @@ def _note_terminal(ok: bool, reason: str = "") -> None:
     _terminal_status["reason"] = reason
 
 
+def as_string(value: str) -> str:
+    """A Python string as the body of an AppleScript string literal.
+
+    Backslash first, then quote. The other order is not a style preference:
+    it escapes the quote, then escapes the backslash it just wrote, and the
+    literal reopens. Any function here that builds a script by concatenation
+    has to go through this.
+
+    The bug this closes was real and reachable. Escaping only quotes left a
+    name ending in a backslash able to close the literal early, after which
+    the rest of the name was parsed as AppleScript rather than data:
+
+        profile = 'Basic\\" & (do shell script "...") --'
+
+    ran the shell command. Profile names come from the config file and from
+    Terminal's own settings sets, so this is not attacker-facing on a healthy
+    machine, but it is arbitrary code execution from a string this module
+    treats as untrusted everywhere else.
+
+    Control characters are dropped rather than escaped. A tab title with a
+    newline in it is not a title anyone wanted, and leaving them in means
+    every caller has to reason about a second way to end a line.
+    """
+    cleaned = "".join(" " if ch in "\t\n\r" else ch
+                      for ch in value if ch >= " " or ch in "\t\n\r")
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _osascript(script: str, *, timeout: float = 8.0) -> str:
     """Run AppleScript against Terminal under a process lock + timeout.
 
@@ -243,7 +271,7 @@ def desktop_bounds() -> tuple[int, int, int, int]:
 
 
 def paint_front_window(profile: str) -> None:
-    safe = profile.replace('"', '\\"')
+    safe = as_string(profile)
     script = f'''
 tell application "Terminal"
   set current settings of selected tab of front window to settings set "{safe}"
@@ -255,8 +283,7 @@ end tell
 def apply_profile(window_ids: list[int], profile: str) -> None:
     if not window_ids:
         return
-    # escape quotes in profile name
-    safe = profile.replace('"', '\\"')
+    safe = as_string(profile)
     lines = ['tell application "Terminal"']
     for wid in window_ids:
         lines.append(f"set w to first window whose id is {wid}")
@@ -277,7 +304,7 @@ def set_window_titles(titles: dict[int, str]) -> None:
         return
     lines = ['tell application "Terminal"']
     for wid, title in titles.items():
-        safe = title.replace("\\", "\\\\").replace('"', '\\"')
+        safe = as_string(title)
         lines.append("try")
         lines.append(f"  set w to first window whose id is {wid}")
         lines.append("  repeat with t in tabs of w")
@@ -289,7 +316,7 @@ def set_window_titles(titles: dict[int, str]) -> None:
 
 
 def set_front_title(title: str) -> None:
-    safe = title.replace("\\", "\\\\").replace('"', '\\"')
+    safe = as_string(title)
     script = f'''
 tell application "Terminal"
   set custom title of selected tab of front window to "{safe}"
@@ -315,8 +342,8 @@ def simplify_title_settings() -> None:
     ]
     lines = ['tell application "Terminal"']
     for n in names:
-        safe = n.replace('"', '\\"')
-        lines.append(f'try')
+        safe = as_string(n)
+        lines.append('try')
         lines.append(f'  tell settings set "{safe}"')
         lines.append("    set title displays window size to false")
         lines.append("    set title displays shell path to false")

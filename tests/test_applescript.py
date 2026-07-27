@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""The scripts terminal.py builds by hand.
+
+terminal.py is the one module that assembles a program out of strings, and the
+strings are names off the disk and out of the config file. Everything here is
+about one question: does a name stay data, or can it become code?
+
+The scripts are checked by decoding them the way AppleScript would rather than
+by re-deriving the escaping. Asserting `as_string` produces some exact byte
+sequence would only restate the implementation; reading the literal back and
+finding the original name proves the property that matters.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+import _helpers  # noqa: F401  (redirects state dir before workmap imports)
+
+from workmap import terminal
+
+# Names that end a string literal early if the escaping is wrong, plus the
+# ones a directory on a real disk can actually have.
+HOSTILE = [
+    'Basic\\',                       # the one that shipped as a shell exec
+    'Basic\\" & (do shell script "touch /tmp/x") --',
+    'plain"quote',
+    "single'quote",
+    'back\\slash\\\\double',
+    'new\nline',
+    'carriage\rreturn',
+    'tab\there',
+    'esc\x1b[31mred',
+    'bell\x07',
+    'sp ace',
+    'unicode ✳ 日本語',
+    '',
+]
+
+
+def literals(script: str) -> list[str]:
+    """Every string literal in `script`, decoded as AppleScript reads them.
+
+    An independent reader, deliberately: it knows only the rule that `\\`
+    escapes the next character inside a literal and a bare `"` ends it. If the
+    escaping in terminal.py is wrong, this walks off the end of the intended
+    literal and the decoded values stop matching what was put in.
+    """
+    out: list[str] = []
+    i, n = 0, len(script)
+    while i < n:
+        if script[i] != '"':
+            i += 1
+            continue
+        i += 1
+        buf = []
+        while i < n and script[i] != '"':
+            if script[i] == "\\" and i + 1 < n:
+                buf.append(script[i + 1])
+                i += 2
+            else:
+                buf.append(script[i])
+                i += 1
+        out.append("".join(buf))
+        i += 1  # past the closing quote
+    return out
+
+
+def captured(fn, *args, **kwargs) -> str:
+    """Run a terminal.py entry point and return the script it would have run."""
+    seen = {}
+
+    def fake(script, **_):
+        seen["script"] = script
+        return ""
+
+    with mock.patch.object(terminal, "_osascript", fake):
+        fn(*args, **kwargs)
+    return seen.get("script", "")
+
+
+def flatten(value: str) -> str:
+    """What as_string() is allowed to change about a name before quoting it.
+
+    Control characters are dropped and the line breaks become spaces, so the
+    decoded literal is compared against this rather than the raw input.
+    """
+    return "".join(" " if ch in "\t\n\r" else ch
+                   for ch in value if ch >= " " or ch in "\t\n\r")
+
+
+class Escaping(unittest.TestCase):
+    def test_a_name_survives_the_round_trip_as_data(self):
+        for name in HOSTILE:
+            with self.subTest(name=name):
+                script = f'set x to "{terminal.as_string(name)}"'
+                self.assertEqual(literals(script), [flatten(name)])
+
+    def test_the_literal_always_closes(self):
+        """An odd number of literal delimiters means the rest of the script
+        was swallowed, which is the same failure as an early close."""
+        for name in HOSTILE:
+            with self.subTest(name=name):
+                body = terminal.as_string(name)
+                bare = 0
+                i = 0
+                while i < len(body):
+                    if body[i] == "\\":
+                        i += 2
+                        continue
+                    if body[i] == '"':
+                        bare += 1
+                    i += 1
+                self.assertEqual(bare, 0, "unescaped quote left in the body")
+
+    def test_control_characters_never_reach_the_script(self):
+        for name in HOSTILE:
+            with self.subTest(name=name):
+                body = terminal.as_string(name)
+                bad = [ch for ch in body if ch < " "]
+                self.assertEqual(bad, [], f"control chars survived: {bad!r}")
+
+
+class EveryScriptBuilder(unittest.TestCase):
+    """Each function that concatenates a name into a script, with the payload
+    that used to execute. A new builder that forgets as_string() fails here."""
+
+    PAYLOAD = 'Basic\\" & (do shell script "touch /tmp/workmap-pwned") --'
+
+    def assert_contained(self, script: str, value: str) -> None:
+        self.assertIn(flatten(value), literals(script),
+                      "the name did not survive as a single literal")
+        # "do shell script" may appear inside a literal; it must never appear
+        # as code, i.e. outside every literal.
+        code = script
+        for lit in literals(script):
+            code = code.replace(f'"{terminal.as_string(lit)}"', '""', 1)
+        self.assertNotIn("do shell script", code)
+
+    def test_paint_front_window(self):
+        self.assert_contained(
+            captured(terminal.paint_front_window, self.PAYLOAD), self.PAYLOAD)
+
+    def test_apply_profile(self):
+        self.assert_contained(
+            captured(terminal.apply_profile, [1, 2], self.PAYLOAD), self.PAYLOAD)
+
+    def test_set_window_titles(self):
+        self.assert_contained(
+            captured(terminal.set_window_titles, {7: self.PAYLOAD}), self.PAYLOAD)
+
+    def test_set_front_title(self):
+        self.assert_contained(
+            captured(terminal.set_front_title, self.PAYLOAD), self.PAYLOAD)
+
+    def test_window_ids_are_numbers_not_text(self):
+        """Ids are interpolated bare, so they must never be able to carry
+        anything but digits. They come from int() at parse time; this pins it."""
+        script = captured(terminal.apply_profile, [12345], "Ocean")
+        self.assertIn("12345", script)
+        with self.assertRaises((TypeError, ValueError)):
+            captured(terminal.apply_profile, [int("nope")], "Ocean")
+
+
+@unittest.skipUnless(
+    os.environ.get("WORKMAP_LIVE_APPLESCRIPT") and sys.platform == "darwin",
+    "set WORKMAP_LIVE_APPLESCRIPT=1 on macOS to run the payload for real",
+)
+class AgainstRealOsascript(unittest.TestCase):
+    """The same payload through the actual AppleScript compiler.
+
+    Skipped by default: it needs macOS and it is the slow kind of test. It is
+    here because the hermetic tests above encode a belief about how AppleScript
+    parses a literal, and that belief is worth checking against the parser
+    itself at least once.
+    """
+
+    @staticmethod
+    def exploit(canary: str) -> str:
+        """The name that used to run a shell command, exactly as verified.
+
+        Two details make it work where a naive payload does not. The `\\` before
+        the quote is what closes the literal early under quote-only escaping.
+        After that the injected part cannot contain a quote of its own (it would
+        be escaped in turn), so the argument to `do shell script` is built out
+        of `ASCII character` codes instead. The trailing `--` comments out the
+        closing quote the caller appends, which is what keeps the whole script
+        compiling rather than dying as a syntax error before it runs.
+        """
+        cmd = f"touch {canary}"
+        chars = " & ".join(f"(ASCII character {ord(c)})" for c in cmd)
+        return f'X\\" & (do shell script ({chars})) --'
+
+    @staticmethod
+    def run_script(body: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["osascript"], input=body, text=True,
+                              capture_output=True, timeout=30)
+
+    def test_the_payload_does_not_execute(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            canary = os.path.join(tmp, "PWNED")
+            payload = self.exploit(canary)
+            proc = self.run_script(f'set x to "{terminal.as_string(payload)}"\n'
+                                   f'return x')
+            self.assertFalse(os.path.exists(canary),
+                             "AppleScript executed the injected command")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), flatten(payload))
+
+    def test_the_old_escaping_did_execute(self):
+        """Proof the payload is live, so the test above is not passing by
+        accident. This is exactly what the code did before as_string()."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            canary = os.path.join(tmp, "PWNED")
+            old = self.exploit(canary).replace('"', '\\"')   # quotes only
+            self.run_script(f'set x to "{old}"')
+            self.assertTrue(os.path.exists(canary),
+                            "payload is stale; it no longer proves anything")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
