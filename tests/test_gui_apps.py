@@ -92,6 +92,82 @@ class RealLeftoversStillDetected(unittest.TestCase):
             self.assertFalse(is_gui_app(cmd), cmd)
 
 
+class AnInterpreterIsNotAnApplication(unittest.TestCase):
+    """A .app around an interpreter is packaging, not an application.
+
+    Every Python on macOS lives inside one, including /usr/bin/python3, so
+    the bundle rule made every Python dev server invisible to the sweep. That
+    is a whole language's worth of exactly what the tool exists to find, and
+    it was verified by starting a detached one and watching workmap report
+    that there was nothing to quit.
+    """
+
+    SYSTEM_PYTHON = (
+        "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/"
+        "Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/"
+        "Python /Users/x/dev/app/node_modules/.bin/vite"
+    )
+    BREW_PYTHON = (
+        "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/"
+        "Versions/3.14/Resources/Python.app/Contents/MacOS/Python "
+        "/Users/x/dev/app/server.py"
+    )
+
+    def test_the_bundle_is_still_there(self):
+        """Premise: these really do sit inside a .app, which is why the old
+        rule caught them."""
+        for cmd in (self.SYSTEM_PYTHON, self.BREW_PYTHON):
+            self.assertIn(".app/Contents/", executable_of(cmd))
+
+    def test_but_they_are_not_applications(self):
+        for cmd in (self.SYSTEM_PYTHON, self.BREW_PYTHON):
+            self.assertFalse(is_gui_app(cmd), cmd)
+
+    def test_so_a_python_dev_server_is_visible_again(self):
+        self.assertEqual(classify_cmd(self.SYSTEM_PYTHON), "vite")
+
+    def test_a_real_application_is_untouched_by_the_exception(self):
+        """The narrowing keys on the executable being an interpreter. None of
+        the processes the original incident was about are."""
+        for cmd in (CHATGPT_RENDERER, CHATGPT_CODEX_CLI, CURSOR_HELPER,
+                    CLAUDE_DESKTOP):
+            self.assertTrue(is_gui_app(cmd), cmd)
+            self.assertIsNone(classify_cmd(cmd), cmd)
+
+    def test_an_interpreter_a_real_app_launched_is_still_owned(self):
+        """What protects an app's helpers is the ancestry walk, not this rule.
+
+        Verbatim from the live table: ChatGPT.app ships its own node, which
+        this exception does un-exempt, and it stays protected because the app
+        itself is above it.
+        """
+        rows = [
+            {"pid": 75885, "ppid": 1,
+             "cmd": "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"},
+            {"pid": 75919, "ppid": 75885,
+             "cmd": "/Applications/ChatGPT.app/Contents/Resources/codex "
+                    "-c features.code_mode_host=true app-server"},
+            {"pid": 92998, "ppid": 75919,
+             "cmd": "/Applications/ChatGPT.app/Contents/Resources/cua_node/"
+                    "bin/node --experimental-vm-modules /var/folders/x/k.js"},
+        ]
+        gui = {r["pid"] for r in rows if is_gui_app(r["cmd"])}
+        parent = {r["pid"]: r["ppid"] for r in rows}
+        self.assertNotIn(92998, gui, "premise: the bundled node is un-exempt")
+
+        def owned(pid):
+            seen = set()
+            while pid and pid > 1 and pid not in seen:
+                if pid in gui:
+                    return True
+                seen.add(pid)
+                pid = parent.get(pid, 0)
+            return False
+
+        self.assertTrue(owned(92998),
+                        "a bundled interpreter lost its app's protection")
+
+
 class Ancestry(unittest.TestCase):
     """Second line of defence: a plain binary spawned BY a GUI app is still
     owned by it, even though its own path is not bundled."""

@@ -153,7 +153,7 @@ def executable_of(cmd: str) -> str:
 
 
 def is_gui_app(cmd: str) -> bool:
-    """Does this command's executable live inside a macOS .app bundle?
+    """Is this a piece of a running macOS application?
 
     A GUI application's helper processes are never terminal leftovers. They
     have a live parent that respawns them the instant they die, so "quitting"
@@ -163,8 +163,26 @@ def is_gui_app(cmd: str) -> bool:
     `--user-data-dir=.../Application Support/Codex --standard-schemes=...`,
     whose literal `codex --` fragment matched the agent patterns below and got
     six of its processes SIGKILLed on a loop.
+
+    An interpreter is the exception, because a `.app` around one is packaging
+    rather than an application. Every Python on macOS lives in
+    `Python.framework/.../Python.app/Contents/MacOS/Python`, including the one
+    at /usr/bin/python3, so treating that as an app made every Python dev
+    server invisible to the sweep. The tool was blind to a whole language's
+    worth of exactly what it exists to find.
+
+    That narrowing is safe because it is not what protects an app's helpers.
+    scan.build_projects() walks a candidate's ancestry looking for an owner,
+    and an interpreter a real application launched still has that application
+    above it. Checked against the live process table: of ~1050 processes only
+    five change answer here, and the two that are genuinely ChatGPT.app's
+    (`Contents/Resources/cua_node/bin/node`) stay owned through their parent.
     """
-    return ".app/Contents/" in executable_of(cmd)
+    if ".app/Contents/" not in executable_of(cmd):
+        return False
+    tokens = cmd.split()
+    program = _program_name(tokens[0]) if tokens else ""
+    return program not in INTERPRETERS
 
 
 # A shell's arguments are an opaque program, not a command line we can read.
