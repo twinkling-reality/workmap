@@ -170,6 +170,77 @@ class EveryScriptBuilder(unittest.TestCase):
             captured(terminal.apply_profile, [int("nope")], "Ocean")
 
 
+class TheListingScriptAsksForTheWholeDesk(unittest.TestCase):
+    """What the desk is *built from*, which no test read at all.
+
+    Everything else here stubs `_osascript` and hands the parser a canned
+    string, so the parsing is well covered and the query it parses was not
+    checked in any way. Three separate one-word changes to it kept all 548
+    tests green while emptying or misattributing the desk.
+
+    Measured on the machine this was written on: 9 Terminal windows, every one
+    of them holding exactly one tab, and two further entries in `every window`
+    that answer `missing value` to `id` and raise on every other property.
+    Those two are why the enumeration is wrapped in `try` and keyed on id.
+    """
+
+    def script(self) -> str:
+        return captured(terminal.list_terminal_tabs)
+
+    def test_it_asks_every_window_and_not_a_subset(self):
+        """`whose visible is true` reads like a safe narrowing and is not:
+        Terminal sets `visible` false for a minimised window, and for every
+        window while the application is hidden. Those windows and their
+        memory would leave the desk, and their ttys would leave the set the
+        orphan sweep treats as accounted for."""
+        script = self.script()
+        self.assertIn("id of every window", script)
+        self.assertNotIn("whose visible", script)
+        self.assertNotIn("visible is true", script)
+
+    def test_it_reads_each_window_own_tabs_and_not_the_front_one(self):
+        """`tty of every tab of front window` returns the same ttys for every
+        window on the desk, so every tab is attributed to whichever project
+        happens to be in front."""
+        script = self.script()
+        self.assertIn("tty of every tab of w", script)
+        self.assertIn("name of current settings of every tab of w", script)
+        self.assertNotIn("front window", script)
+
+    def test_it_walks_every_tab_and_not_all_but_one(self):
+        """Off by one here costs the last tab of every window, which on a
+        desk of single-tab windows is the entire desk."""
+        self.assertIn("repeat with i from 1 to (count of ttys)", self.script())
+
+    def test_it_survives_a_window_that_will_not_answer(self):
+        """Terminal lists windows that are not terminal windows. On this
+        machine two of the eleven raise on every property including `name`,
+        so an enumeration without `try` around it returns nothing at all."""
+        script = self.script()
+        self.assertIn("try", script)
+        self.assertGreaterEqual(script.count("try"), 2,
+                                "the per-window body needs its own guard")
+
+    def test_every_record_it_prints_is_one_the_parser_reads(self):
+        """The script and the parser are two halves of one format written in
+        two languages, and only one half was pinned."""
+        script = self.script()
+        for tag in ("WINDOW|", "TAB|"):
+            self.assertIn(tag, script)
+        self.assertIn("profile=", script)
+
+    def test_the_free_text_field_is_last_in_both_records(self):
+        """A window title is written by whatever is running in the tab, so it
+        can contain the separator. The parser splits up to a fixed count and
+        keeps the remainder whole, which only works while the free text is
+        last in the line."""
+        script = self.script()
+        self.assertIn('"WINDOW|" & wid & "|" & (name of w)', script,
+                      "the window id has to come before the title")
+        self.assertIn('"|profile=" & sn', script,
+                      "the profile name has to be the last field on a TAB row")
+
+
 class ReadingTheDesk(unittest.TestCase):
     """Parsing what the listing script prints back.
 
