@@ -489,6 +489,16 @@ class EveryNumberInTheDocs(unittest.TestCase):
     thing it can see is not trustworthy about the things it cannot.
     """
 
+    def test_the_table_of_claims_lists_every_kind_there_is(self):
+        """A kind added to the code and not to the table is a document that is
+        wrong about the thing it is describing, which is worse than one that
+        does not describe it. They are listed in the order that decides which
+        claim a process keeps, so the table has to keep that order too."""
+        import re
+        body = REPO.joinpath("ARCHITECTURE.md").read_text()
+        listed = re.findall(r"^\| `(\w+)` \|", body, re.M)
+        self.assertEqual(listed, list(model.SPECIFIC))
+
     def test_the_test_count_is_the_number_of_tests(self):
         import re
         import unittest as ut

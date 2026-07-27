@@ -41,16 +41,20 @@ in several places at once by rules that had drifted apart.
 
 The sweep asks one thing of every process it recognises: is there still a way
 back to this. A yes is a `model.Hold`, and it carries what produced it, because
-the four answers are not the same fact:
+the answers are not the same fact. Least specific first, which is the order
+`model.SPECIFIC` puts them in and the order that decides which one a process
+keeps when two of them reach it:
 
 | kind | what it means | for how long |
 | --- | --- | --- |
 | `app` | it belongs to a running application | while the app runs |
 | `window` | a Terminal window has it | while the tab is open |
-| `pane` | a multiplexer pane has it | while the pane exists |
 | `multiplexer` | something is running and could not be asked what it holds | until it can be |
+| `shown` | a multiplexer that answered is drawing this, without giving it a pane | while it is on screen |
+| `pane` | a multiplexer pane has it | while the pane exists |
 
-That last row is why this is a record and not the `set[int]` it replaced. A set
+The `multiplexer` row is why this is a record and not the `set[int]` it
+replaced. A set
 can say held and not held. It cannot say **I could not find out**, so the code
 answered the third case by permanently treating every multiplexer server as a
 pane. Naming it makes the fallback both conservative and temporary: the moment
@@ -293,7 +297,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-514 tests, about eight seconds, no Terminal and no real processes and no tmux:
+515 tests, about eight seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
