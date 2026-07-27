@@ -151,18 +151,37 @@ def up() -> int:
 
 
 def staged_pids() -> list[int]:
-    """Every live process running out of the staged tree.
+    """Every live process *running* out of the staged tree.
 
-    By path, not by the ledger: the windows run servers this script never got
-    a pid for, and ROOT is a temp directory nothing else has any reason to
-    appear in. Anything matching it is ours by construction.
+    By path, because the windows run servers this script never got a pid for.
+    But by the path it is executing, not by the path appearing anywhere in its
+    command line: `str(ROOT) in cmd` is membership of a substring in an
+    arbitrary argument, which is the mistake this repository has now shipped
+    three times, and here it decides what gets SIGTERMed. Anything holding the
+    staged root in a `--config`, a log path or an editor argument was ours to
+    kill by that rule, including the editor you are reading this in.
+
+    So: the executable, or the one argument an interpreter runs. Same
+    discipline as workmap.model, and workmap is right here to ask.
     """
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from workmap.model import executable_of, _script_words, _program_name
+    from workmap.model import INTERPRETERS
+
+    root = str(ROOT)
     out = subprocess.run(["ps", "-axo", "pid=,command="],
                          capture_output=True, text=True).stdout
     found = []
     for line in out.splitlines():
         pid, _, cmd = line.strip().partition(" ")
-        if pid.isdigit() and str(ROOT) in cmd:
+        if not pid.isdigit() or not cmd:
+            continue
+        runs_here = executable_of(cmd).startswith(root)
+        tokens = cmd.split()
+        if not runs_here and tokens and _program_name(tokens[0]) in INTERPRETERS:
+            script = " ".join(_script_words(tokens[1:]))
+            runs_here = script.startswith(root)
+        if runs_here:
             found.append(int(pid))
     return found
 
