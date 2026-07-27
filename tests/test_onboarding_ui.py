@@ -190,14 +190,21 @@ class SpeaksToTheUser(unittest.TestCase):
     Enter is what moves you on. The first person to use it did not know.
     """
 
-    def prompts(self) -> list[str]:
-        """Every question setup can ask, as rendered."""
+    def prompts(self) -> list[tuple[str, str]]:
+        """Every question setup can ask, as (question, what Enter does).
+
+        The two are kept apart on purpose. This used to hand back one string
+        the stub had built itself, `f"{question}  (Enter = {enter_does})"`,
+        and the test below then looked for "Enter =" in it. That is a fact
+        about the stub: it held whatever setup passed in, including nothing
+        at all, so the check could not fail and did not for months.
+        """
         import io
         from workmap import setup
         asked = []
 
         def record(question, *, enter_does, default=""):
-            asked.append(f"{question}  (Enter = {enter_does})")
+            asked.append((question, enter_does))
             return default
 
         with mock.patch.object(setup.ui, "ask", record), \
@@ -212,12 +219,36 @@ class SpeaksToTheUser(unittest.TestCase):
     def test_every_question_says_what_enter_will_do(self):
         found = self.prompts()
         self.assertTrue(found, "setup asked nothing at all")
-        for question in found:
-            self.assertIn("Enter =", question,
-                          f"this prompt leaves you guessing: {question!r}")
+        for question, enter_does in found:
+            self.assertTrue(enter_does.strip(),
+                            f"this prompt leaves you guessing: {question!r}")
+
+    def test_what_enter_does_reads_as_an_answer_and_not_a_label(self):
+        """"[keep]" was the version nobody understood. What goes here is the
+        answer Enter picks, in the words the question was asked in."""
+        for question, enter_does in self.prompts():
+            with self.subTest(question=question):
+                self.assertNotIn("Enter", enter_does,
+                                 f"says Enter twice: {enter_does!r}")
+                self.assertEqual(enter_does, enter_does.strip())
+                self.assertFalse(enter_does.startswith(("[", "(")),
+                                 f"a label, not an answer: {enter_does!r}")
+
+    def test_the_hint_reaches_the_screen_beside_the_question(self):
+        """The check above reads what setup hands to ask(). This one reads
+        what the person actually sees, because a prompt that names its
+        default and never prints it is the prompt that failed the first time.
+        """
+        seen = []
+        with mock.patch("builtins.input", lambda p="": seen.append(p) or ""):
+            ui.ask("Where do you keep your code?", enter_does="keep ~/dev")
+        self.assertEqual(len(seen), 1)
+        shown = T.strip_ansi(seen[0])
+        self.assertIn("Where do you keep your code?", shown)
+        self.assertIn("Enter = keep ~/dev", shown)
 
     def test_every_question_is_addressed_to_a_person(self):
-        for question in self.prompts():
+        for question, _ in self.prompts():
             self.assertTrue(question[0].isupper(),
                             f"reads like a log line, not a question: {question!r}")
             self.assertTrue(question.split("(")[0].strip().endswith("?"),

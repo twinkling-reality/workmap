@@ -200,6 +200,54 @@ class Agents(unittest.TestCase):
         self.assertEqual(config.available_agents(cfg).get("agent"),
                          "sh -c 'echo hello' --with-flags")
 
+    def picked(self, typed, *, current="agent", offered=("agent",)):
+        """Run the picker against a typed answer. Returns (choice, screen)."""
+        import io
+        from workmap import cli
+        err = io.StringIO()
+        out = io.StringIO()
+        with mock.patch.object(cli.config, "available_agents",
+                               return_value={k: "sh" for k in offered}), \
+             mock.patch.object(cli.config, "default_agent", return_value=current), \
+             mock.patch.object(cli.config, "set_default_agent") as saved, \
+             mock.patch("builtins.input", return_value=typed), \
+             mock.patch.object(cli.sys, "stderr", err), \
+             mock.patch.object(cli.sys, "stdout", out):
+            choice = cli.pick_agent()
+        self.assertEqual(out.getvalue(), "",
+                         "the caller captures stdout, so only the answer goes there")
+        return choice, err.getvalue(), saved
+
+    def test_the_agent_picker_says_what_enter_will_do(self):
+        """`work` asks this before it launches anything, and every word of it
+        was checked by nothing at all."""
+        choice, shown, saved = self.picked("")
+        self.assertEqual(choice, "agent")
+        self.assertIn("Enter=agent", shown.replace(" ", ""))
+        saved.assert_called_once_with("agent")
+
+    def test_the_picker_offers_each_agent_on_its_own_numbered_line(self):
+        _, shown, _ = self.picked("", offered=("first", "second"))
+        self.assertIn("1) first", shown)
+        self.assertIn("2) second", shown)
+        self.assertIn("3) none", shown, "declining has to be one of the choices")
+
+    def test_the_picker_marks_which_one_enter_would_take(self):
+        _, shown, _ = self.picked("", current="second",
+                                  offered=("first", "second"))
+        self.assertIn("2) second  (default)", shown)
+        self.assertNotIn("1) first  (default)", shown)
+
+    def test_a_number_picks_the_agent_on_that_line(self):
+        choice, _, saved = self.picked("2", offered=("first", "second"))
+        self.assertEqual(choice, "second")
+        saved.assert_called_once_with("second")
+
+    def test_a_number_nobody_offered_is_kept_as_typed(self):
+        """Out of range is not silently rounded into a neighbour."""
+        choice, _, _ = self.picked("9", offered=("first", "second"))
+        self.assertEqual(choice, "9")
+
     def test_no_agent_test_here_depends_on_what_is_installed(self):
         """The guard for the rest of this class, run rather than inspected.
 
