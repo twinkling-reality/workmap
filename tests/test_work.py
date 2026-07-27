@@ -392,5 +392,39 @@ class Onboarding(unittest.TestCase):
             self.assertEqual(self.setup.run([]), 0)
 
 
+class TheShellArgumentIsPositional(unittest.TestCase):
+    """`--name` used to be filtered out of the positionals by value.
+
+    So `shell-init bash --name bash` lost the shell and silently generated
+    for zsh, and `shell-init fish --name fish` skipped the supported-shell
+    check and handed a fish user POSIX source their shell cannot parse.
+    """
+
+    def run_cli(self, *argv):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from workmap import cli
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_name_equal_to_the_shell_keeps_both(self):
+        code, out, _ = self.run_cli("shell-init", "bash", "--name", "bash")
+        self.assertEqual(code, 0)
+        self.assertIn("bash() {", out)
+
+    def test_an_unsupported_shell_is_refused_even_when_it_names_the_function(self):
+        code, out, err = self.run_cli("shell-init", "fish", "--name", "fish")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "", "it must not print shell source fish cannot parse")
+        self.assertIn("fish", err)
+
+    def test_the_flag_may_come_first(self):
+        code, out, _ = self.run_cli("shell-init", "--name", "proj")
+        self.assertEqual(code, 0)
+        self.assertIn("proj() {", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

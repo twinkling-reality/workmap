@@ -89,8 +89,8 @@ def shell_init(shell: str = "zsh", *, name: str = "work") -> str:
     """
     if shell not in SUPPORTED_SHELLS:
         raise ValueError(
-            f"unsupported shell {shell!r}; expected one of "
-            + ", ".join(SUPPORTED_SHELLS)
+            f"workmap can't generate a `work` function for {shell}. "
+            f"It knows {' and '.join(SUPPORTED_SHELLS)}."
         )
     if not _usable_function_name(name):
         raise ValueError(

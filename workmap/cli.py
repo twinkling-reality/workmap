@@ -155,6 +155,28 @@ def flag_value(args: list[str], flag: str, default: str = "") -> str:
     return args[i + 1] if i + 1 < len(args) else default
 
 
+def without_flag(args: list[str], flag: str) -> list[str]:
+    """`args` with `flag` and the word after it removed, by position.
+
+    Removing them by *value* instead took out any positional that happened to
+    equal the flag's value: `workmap shell-init bash --name bash` lost the
+    shell and silently generated for zsh, and `shell-init fish --name fish`
+    skipped the unsupported-shell check altogether and handed a fish user
+    POSIX source their shell cannot parse.
+    """
+    out: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if arg == flag:
+            skip = True
+            continue
+        out.append(arg)
+    return out
+
+
 def print_list() -> None:
     """The desk as text, for reading or piping.
 
@@ -563,8 +585,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "shell-init":
         name = flag_value(args, "--name", "work")
-        skip = {"--name", name}
-        rest = [a for a in args[1:] if not a.startswith("--") and a not in skip]
+        rest = [a for a in without_flag(args[1:], "--name")
+                if not a.startswith("-")]
         try:
             print(shell.shell_init(rest[0] if rest else "zsh", name=name))
         except (ValueError, IndexError) as exc:
