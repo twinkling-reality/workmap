@@ -171,6 +171,29 @@ def strongest(seen: "Hold | None", fresh: Hold) -> Hold:
     return fresh if SPECIFIC.index(fresh.kind) > SPECIFIC.index(seen.kind) else seen
 
 
+def ancestry(pid: int, parent_of: dict) -> "tuple[list[int], bool]":
+    """Every pid from this one upward, and whether the walk got to the top.
+
+    The top is pid 1 or pid 0. Reaching it means the table really did have
+    the whole line, so "nothing up there has a claim" is an answer. The walk
+    ends early in two other ways, and they are the same fact wearing two
+    hats: `ps` had no row for the next parent, or the links turned back on
+    themselves. Either way the table does not say what is above this process,
+    and the honest reading of that is not "nothing".
+
+    `ps` is a snapshot of a moving target. A parent that exits while the walk
+    is being generated leaves a child pointing at a row that never gets
+    emitted, so this is a race rather than an impossibility.
+    """
+    chain: list[int] = []
+    seen: set = set()
+    while pid and pid > 1 and pid not in seen:
+        seen.add(pid)
+        chain.append(pid)
+        pid = parent_of.get(pid, -1)
+    return chain, pid in (0, 1)
+
+
 def holder(pid: int, holds: dict, parent_of: dict, *,
            on_a_tty: bool = True) -> "Hold | None":
     """What has a claim on this process, walking up from it. None if nothing.
@@ -183,18 +206,25 @@ def holder(pid: int, holds: dict, parent_of: dict, *,
     walk carries on past it rather than stopping, because a claim that does
     not apply is not an answer.
 
-    Bounded by a `seen` set rather than by trusting the table to be a tree:
-    `ps` is a snapshot of a moving target and its parent links can disagree
-    with themselves.
+    None here means "found nothing on the way up", which is not the same as
+    "there is nothing". Ask `traceable()` before reading it as the second.
     """
-    seen: set = set()
-    while pid and pid > 1 and pid not in seen:
-        hit = holds.get(pid)
+    for up in ancestry(pid, parent_of)[0]:
+        hit = holds.get(up)
         if hit is not None and (on_a_tty or not hit.needs_tty):
             return hit
-        seen.add(pid)
-        pid = parent_of.get(pid, 0)
     return None
+
+
+def traceable(pid: int, parent_of: dict) -> bool:
+    """Did the walk above this process reach the top of the tree.
+
+    Shares `ancestry()` with `holder()` on purpose. Deciding "nobody holds
+    this" and deciding "the table could say" are two readings of one walk,
+    and two walks written separately are how `under_a_root()` and
+    `project_from_path()` drifted apart.
+    """
+    return ancestry(pid, parent_of)[1]
 
 
 def executable_of(cmd: str) -> str:

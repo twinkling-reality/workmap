@@ -16,7 +16,7 @@ from .config import (LEFTOVER_FLOOR_MB, build_project_index, load_config,
 from .model import (REPORTABLE_HOLDS, SHELLS, Hold, Project, Session,
                     _program_name, classify_cmd, clean_label, held_note,
                     holder, is_gui_app, is_self_process, multiplexer_name,
-                    strongest, tty_short)
+                    strongest, traceable, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
                     footprint_by_pid, process_snapshot, tree_mb)
 
@@ -292,6 +292,14 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
             # under_a_root() and project_from_path() drifted apart.
             hold = holder(r["pid"], holds, parent_of, on_a_tty=bool(r["tty"]))
             if hold is None:
+                # Nothing was found on the way up, which is only an answer if
+                # the way up was there to walk. A chain that ran out of table
+                # or turned back on itself has not said "nobody has this", it
+                # has failed to look, and the difference matters because the
+                # word for a process nobody has is a target. Same rule as the
+                # multiplexer nobody could ask: not knowing protects.
+                if not traceable(r["pid"], parent_of):
+                    continue
                 candidates[r["pid"]] = kind
             elif held is not None and hold.kind in REPORTABLE_HOLDS:
                 held.append(hold)

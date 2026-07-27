@@ -470,6 +470,45 @@ class GuiOwnershipThroughTheRealScan(unittest.TestCase):
         found = self._bg(ps)
         self.assertEqual([s.label for s in found], ["npm dev:web"])
 
+    def test_a_process_whose_parent_is_missing_from_ps_is_left_alone(self):
+        """`ps` is a snapshot of a moving target, so a parent that exits while
+        the listing is being generated leaves its child pointing at a row that
+        never gets emitted. The walk up then stops early and finds nothing,
+        and "found nothing" used to be read as "nobody has this", which is the
+        word for a target. It reads as "could not look" now."""
+        ps = ps_table([
+            dict(pid=100, rss_kb=10240,
+                 cmd="/Applications/X.app/Contents/MacOS/X"),
+            dict(pid=400, ppid=399, cmd="npm run dev:web"),
+        ])
+        self.assertEqual(
+            self._bg(ps), [],
+            "a process whose ancestry cannot be read is not known to be free")
+
+    def test_a_parent_chain_that_turns_back_on_itself_is_left_alone(self):
+        """Two rows each claiming the other as parent. The walk is bounded by
+        a seen set so it terminates, and terminating that way is not the same
+        as reaching the top."""
+        ps = ps_table([
+            dict(pid=500, ppid=501, cmd="npm run dev:web"),
+            dict(pid=501, ppid=500, cmd="npm run dev:api"),
+        ])
+        self.assertEqual(self._bg(ps), [])
+
+    def test_a_process_that_is_its_own_parent_is_left_alone(self):
+        ps = ps_table([dict(pid=600, ppid=600, cmd="npm run dev:web")])
+        self.assertEqual(self._bg(ps), [])
+
+    def test_the_sparing_needs_a_broken_chain_and_not_just_a_deep_one(self):
+        """The guard has to cost nothing on a machine whose table is whole,
+        or it would quietly stop the tool finding anything at all."""
+        ps = ps_table([
+            dict(pid=700, ppid=1, cmd="/bin/sleep 1"),
+            dict(pid=701, ppid=700, cmd="/bin/sleep 1"),
+            dict(pid=702, ppid=701, cmd="npm run dev:web"),
+        ])
+        self.assertEqual([s.label for s in self._bg(ps)], ["npm dev:web"])
+
 
 class TitleLabel(unittest.TestCase):
     """The window-name heuristic. Terminal appends the running command list;
