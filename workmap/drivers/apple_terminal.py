@@ -49,9 +49,15 @@ _TERMINAL_LOCK = Path.home() / ".local" / "state" / "workmap" / "terminal.lock"
 
 _titles_simplified = False
 
-# Why the last Terminal query failed, so the UI can say so instead of
-# rendering an empty desk and implying nothing is open.
-_terminal_status: dict = {"ok": True, "reason": ""}
+# Why the last Terminal query failed, and what the reader can do about it, so
+# the UI can say so instead of rendering an empty desk and implying nothing is
+# open. Only one of the failures is a permission problem, and the Automation
+# instructions used to be printed for all of them.
+_terminal_status: dict = {"ok": True, "reason": "", "fix": ""}
+
+# The action only. Each surface adds its own "then run this again" or "then
+# press r", because the two do not retry the same way.
+AUTOMATION_FIX = "Allow it under System Settings > Privacy & Security > Automation."
 
 
 def terminal_status() -> dict:
@@ -82,9 +88,10 @@ def unsupported_host() -> str:
     return f"showing {HOST_APP} windows only: this looks like {current}"
 
 
-def _note_terminal(ok: bool, reason: str = "") -> None:
+def _note_terminal(ok: bool, reason: str = "", fix: str = "") -> None:
     _terminal_status["ok"] = ok
     _terminal_status["reason"] = reason
+    _terminal_status["fix"] = fix
 
 
 def as_string(value: str) -> str:
@@ -137,18 +144,20 @@ def _osascript(script: str, *, timeout: float = 8.0) -> str:
             _note_terminal(True)
             return out
         except subprocess.TimeoutExpired:
-            _note_terminal(False, "Terminal isn't responding")
+            _note_terminal(False, "Terminal isn't responding",
+                           "It may be busy; give it a moment.")
         except subprocess.CalledProcessError as exc:
             err = (exc.stderr or "").strip()
             if "-1743" in err or "not allowed" in err.lower():
-                reason = "macOS hasn't authorised Terminal automation"
+                reason, fix = ("macOS hasn't authorised Terminal automation",
+                               AUTOMATION_FIX)
             elif "-600" in err or "not running" in err.lower():
-                reason = "Terminal isn't running"
+                reason, fix = "Terminal isn't running", "Open Terminal."
             else:
-                reason = "Terminal automation failed"
-            _note_terminal(False, reason)
+                reason, fix = "Terminal automation failed", ""
+            _note_terminal(False, reason, fix)
         except OSError:
-            _note_terminal(False, "could not run osascript")
+            _note_terminal(False, "could not run osascript", "")
         return ""
 
 _profiles_cache: list[dict] | None = None

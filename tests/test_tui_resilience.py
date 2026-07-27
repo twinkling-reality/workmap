@@ -8,6 +8,7 @@ ended the session with a traceback.
 from __future__ import annotations
 
 import io
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -16,6 +17,7 @@ from _helpers import proj, sess
 
 from workmap.tui import app as tui
 from workmap.tui import text as T
+from workmap.tui.text import strip_ansi
 
 
 FAKE_TERMIOS = [0, 0, 0, 0, 0, 0, []]  # shape of termios.tcgetattr
@@ -173,6 +175,77 @@ class OnlyNamesWhatItShips(unittest.TestCase):
         for text in seen:
             self.assertNotIn("work <name>", text)
             self.assertNotIn("devstack", text)
+
+
+class TheHeaderSaysTheSameThingAtEveryWidth(unittest.TestCase):
+    """The wide header was rewritten to drop "tracked" and "free"; the narrow
+    one was not, so under 46 columns it still said both, long after the
+    reasons for removing them were written down next door."""
+
+    def head(self, cols, **state):
+        from _helpers import proj, sess
+        d = tui.Desk.__new__(tui.Desk)
+        d.projects = [proj("a", sessions=[sess("bg", "vite", 120, pids=[1])])]
+        d.mem = {"free_mb": 214, "swap_mb": "6704.5"}
+        d.tracked, d.bg_all = 900, 1
+        d.profiles, d.expanded = [], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending = "list", "", None
+        d.blocked, d.blocked_fix, d.advice = "", "", ""
+        d._armed_sessions = []
+        for k, v in state.items():
+            setattr(d, k, v)
+        return strip_ansi(d._header_lines(cols)[0])
+
+    def test_neither_width_says_tracked_or_free(self):
+        for cols in (40, 44, 46, 60, 80, 200):
+            with self.subTest(cols=cols):
+                head = self.head(cols)
+                self.assertNotIn("tracked", head)
+                self.assertNotIn("free", head)
+
+    def test_both_widths_say_what_is_held_and_what_is_orphaned(self):
+        for cols in (40, 44, 46, 60, 80, 200):
+            with self.subTest(cols=cols):
+                head = self.head(cols)
+                self.assertIn("in use", head)
+                self.assertIn("orphaned", head)
+
+    def test_neither_width_claims_a_figure_it_could_not_read(self):
+        """An unreadable Terminal has no orphan count, and "nothing orphaned"
+        on the same screen as "Can't read Terminal" is a contradiction."""
+        for cols in (40, 80):
+            with self.subTest(cols=cols):
+                head = self.head(cols, blocked="Terminal isn't responding",
+                                 projects=[], tracked=0)
+                self.assertNotIn("orphaned", head)
+
+
+class AFailureSaysWhatToDoAboutThatFailure(unittest.TestCase):
+    """The Automation instructions were printed for every Terminal failure,
+    including the four that are not a permission problem."""
+
+    def test_only_the_permission_failure_sends_you_to_automation(self):
+        from workmap.drivers import apple_terminal as driver
+        cases = {
+            "execution error: Not allowed to send Apple events (-1743)": True,
+            "execution error: Application isn't running (-600)": False,
+            "execution error: something else entirely (-1)": False,
+        }
+        for err, expects_automation in cases.items():
+            with self.subTest(err=err):
+                exc = subprocess.CalledProcessError(1, "osascript", stderr=err)
+                with mock.patch.object(driver.subprocess, "check_output",
+                                       side_effect=exc):
+                    driver._osascript("return 1")
+                status = driver.terminal_status()
+                self.assertFalse(status["ok"])
+                self.assertEqual("Automation" in status["fix"],
+                                 expects_automation, status)
+
+    def tearDown(self):
+        from workmap.drivers import apple_terminal as driver
+        driver._note_terminal(True)
 
 
 if __name__ == "__main__":

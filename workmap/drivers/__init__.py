@@ -26,9 +26,12 @@ CONTRACT = {
         "-> [{window_id:int, title:str, tty:str, profile:str}] for every tab "
         "open. The desk is built from this and nothing else.",
     "terminal_status":
-        '-> {"ok": bool, "reason": str}. Why the last query failed, so the UI '
-        "can say so instead of drawing an empty desk and implying the machine "
-        "is idle.",
+        '-> {"ok": bool, "reason": str, "fix": str}. Why the last query '
+        "failed, so the UI can say so instead of drawing an empty desk and "
+        "implying the machine is idle, and what the reader can do about it. "
+        "`fix` is empty when there is nothing useful to suggest: only one of "
+        "these failures is a permission problem, and the Automation "
+        "instructions were once printed for all of them.",
     "owner_pids":
         "(ps rows) -> pids of the emulator itself. The orphan sweep decides "
         "a process is nobody's by walking its ancestry, and this is what "

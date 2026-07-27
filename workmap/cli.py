@@ -171,9 +171,12 @@ def print_list() -> None:
     orphan_mb = sum(s["mb"] for p in projects
                     for s in p["sessions"] + p["hidden_sessions"]
                     if s["kind"] == "bg")
+    # "0M orphaned" is a claim about a machine nobody managed to look at, and
+    # it was printed above the line saying Terminal could not be read.
+    readable = terminal.terminal_status()["ok"]
+    orphaned = f"   {fmt_mb(orphan_mb)} orphaned" if readable else ""
     print(f"  workmap   {fmt_mb(snap['tracked_mb'])} in "
-          f"{plural(len(projects), 'project')}"
-          f"   {fmt_mb(orphan_mb)} orphaned"
+          f"{plural(len(projects), 'project')}{orphaned}"
           f"   swap {fmt_mem(mem['swap_mb'])}")
     print()
 
@@ -183,10 +186,15 @@ def print_list() -> None:
         print()
 
     if not projects:
-        if not terminal.terminal_status()["ok"]:
-            print(f"  Can't read Terminal: {terminal.terminal_status()['reason']}.")
-            print("  Allow it under System Settings > Privacy & Security >")
-            print("  Automation, then run this again.")
+        status = terminal.terminal_status()
+        if not status["ok"]:
+            # The follow-up belongs to the reason, not to "something failed".
+            # Only one of the driver's failures is a permission problem, and
+            # the Automation instructions were printed for all of them.
+            print(f"  Can't read Terminal: {status['reason']}.")
+            if status.get("fix"):
+                print(f"  {status['fix']}")
+            print("  Then run this again.")
         else:
             print("  Nothing open right now.")
             print("  Open a Terminal window in a project directory and run")

@@ -49,6 +49,7 @@ class Desk:
         self.pending: str | None = None  # confirm: kill_bg | stop | close_wins
         self._armed_sessions: list[Session] = []  # exactly what `y` will kill
         self.blocked = ""  # why Terminal couldn't be read, if it couldn't
+        self.blocked_fix = ""  # and what the reader can do about that one
         self.advice = ""   # why nothing can be an orphan, if nothing can
         self._fd = sys.stdin.fileno()
         self._old = None
@@ -71,6 +72,7 @@ class Desk:
         # an empty desk and a desk with no roots configured, where nothing can
         # ever be a leftover.
         self.blocked = "" if status["ok"] else status["reason"]
+        self.blocked_fix = "" if status["ok"] else status.get("fix", "")
         self.advice = terminal.unsupported_host() or roots_advice()
         if cleared:
             self.cursor = -1
@@ -250,6 +252,29 @@ class Desk:
         return ([f" {head}"] if head else []) + [f" {strip}"]
 
     # ----------------------------------------------------------------- render
+    def _headline(self) -> tuple[str, str]:
+        """The two figures the header exists to show, wherever it is drawn.
+
+        One function for both widths. The wide header was rewritten to drop
+        "tracked" and "free", and the narrow one was not, so a terminal under
+        46 columns still said "workmap · 2.1G tracked · free 214M" long after
+        the reasons for removing both were written down next door.
+
+        The second figure is empty when Terminal could not be read: an empty
+        desk and an unreadable one look identical from here, and "nothing
+        orphaned" is a claim about a machine nobody managed to look at.
+        """
+        held = f"{BOLD}{fmt_mb(self.tracked)}{RESET} {DIM}in use{RESET}"
+        if self.blocked:
+            return held, ""
+        orphan_mb = sum(s.mb for p in self.projects
+                        for s in p.sessions if s.kind == "bg")
+        # Amber only when there is something to reclaim, so the eye goes to it
+        # exactly when pressing `k` would do something.
+        freeable = (f"{AMBER}{fmt_mb(orphan_mb)} orphaned{RESET}" if orphan_mb
+                    else f"{DIM}nothing orphaned{RESET}")
+        return held, freeable
+
     def _top_bar(self, inner: int) -> str:
         """Two numbers worth having, in words that mean something.
 
@@ -264,23 +289,18 @@ class Desk:
         much of that is already dead and can be had back. The second number is
         the one the whole tool exists to produce.
         """
-        orphan_mb = sum(s.mb for p in self.projects
-                        for s in p.sessions if s.kind == "bg")
+        held, freeable = self._headline()
         swap_raw = self.mem.get("swap_mb", "?")
         try:
             swap_warn = float(swap_raw) > 3000
         except (TypeError, ValueError):
             swap_warn = False
         swap_bit = f"{AMBER if swap_warn else DIM}swap {fmt_mem(swap_raw)}{RESET}"
-        held = f"{BOLD}{fmt_mb(self.tracked)}{RESET} {DIM}in use{RESET}"
-        # Amber only when there is something to reclaim, so the eye goes to it
-        # exactly when pressing `k` would do something.
-        freeable = (f"{AMBER}{fmt_mb(orphan_mb)} orphaned{RESET}" if orphan_mb
-                    else f"{DIM}nothing orphaned{RESET}")
         title = f"{BOLD}workmap{RESET}"
         stats = [
-            f"{held}   {freeable}   {swap_bit}",
-            f"{held}   {freeable}",
+            f"{held}   {freeable}   {swap_bit}" if freeable else
+            f"{held}   {swap_bit}",
+            f"{held}   {freeable}" if freeable else f"{held}",
             f"{held}",
         ]
         for tail in stats:
@@ -305,15 +325,14 @@ class Desk:
         inner = inner_width(cols)
         p = self.current()
         if not boxed(cols):
-            free = fmt_mem(self.mem.get("free_mb", "?"))
             if self.mode == "color":
                 who = self.label_of(p) if p else ""
                 return [f"{BOLD}Theme{RESET} {DIM}for{RESET} {BOLD}{who}{RESET}",
                         DIM + "─" * inner + RESET]
-            head = (
-                f"{BOLD}workmap{RESET} {DIM}·{RESET} {BOLD}{fmt_mb(self.tracked)}"
-                f"{RESET} {DIM}tracked · free {free}{RESET}"
-            )
+            held, freeable = self._headline()
+            head = f"{BOLD}workmap{RESET}  {held}"
+            if freeable and visible_len(head) + visible_len(freeable) + 3 <= inner:
+                head = f"{head}   {freeable}"
             if not self.projects:
                 return [head, DIM + "─" * inner + RESET]
             return [head, self._column_head(inner)]
@@ -386,13 +405,17 @@ class Desk:
             return self._color_body(inner), []
         if not self.projects:
             if self.blocked:
+                # The follow-up belongs to the reason. Only one of the
+                # driver's failures is a permission problem, and these lines
+                # sent everyone to Automation whatever had gone wrong.
+                fix = getattr(self, "blocked_fix", "")
                 return [
                     "",
                     f"{AMBER}{BOLD}Can't read Terminal{RESET}",
                     "",
                     f"{DIM}{self.blocked}.{RESET}",
-                    f"{DIM}Check System Settings → Privacy & Security →{RESET}",
-                    f"{DIM}Automation, then press{RESET} {BOLD}r{RESET}{DIM}.{RESET}",
+                ] + ([f"{DIM}{fix}{RESET}"] if fix else []) + [
+                    f"{DIM}Press{RESET} {BOLD}r{RESET}{DIM} to try again.{RESET}",
                     "",
                 ], []
             msg = self.message or "Nothing open right now"
