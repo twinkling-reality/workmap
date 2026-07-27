@@ -330,6 +330,159 @@ class ContextSensitiveK(unittest.TestCase):
         self.assertIsNone(d.pending)
 
 
+class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
+    """The last thing between a person and SIGKILL is what this panel says.
+
+    The existing checks used a desk of one pid per project, so "name five and
+    count the rest" was pinned only by a documentation screenshot with two
+    processes on it, and a preview that named the session label instead of
+    each pid's real command looked identical to one that did not.
+    """
+
+    def desk(self):
+        d = bare_desk()
+        d.projects = [
+            proj("seorak", sessions=[
+                # A live window, which `k` must never arm.
+                sess("window", "claude", 500, wid=11),
+                self.bg("npm dev:web", 90, {701: "npm run dev:web"}),
+                self.bg("npm dev:api", 80, {702: "npm run dev:api",
+                                            703: "esbuild --watch",
+                                            704: "node server.js",
+                                            705: "node worker.js",
+                                            706: "node cron.js"}),
+            ]),
+            proj("api", sessions=[self.bg("vite", 70, {801: "node vite"})]),
+        ]
+        d.mem, d.tracked, d.bg_all = {}, 740, 3
+        d.profiles, d.expanded = [], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        return d
+
+    @staticmethod
+    def bg(label, mb, cmds):
+        s = sess("bg", label, mb, pids=sorted(cmds))
+        s.cmds = dict(cmds)
+        return s
+
+    def preview(self, d):
+        return [T.strip_ansi(x) for x in d._armed_preview(70)]
+
+    def test_a_live_window_is_never_armed_by_the_kill_key(self):
+        d = self.desk()
+        d._handle_list("k")
+        armed = [p for s in d._armed_sessions for p in s.pids]
+        self.assertNotIn(11, armed)
+        self.assertEqual(armed, [701, 702, 703, 704, 705, 706])
+
+    def test_the_prompt_names_five_processes_and_counts_the_rest(self):
+        """The footer cannot scroll, so it stops at five and says how many
+        it did not name, and where the whole list is."""
+        d = self.desk()
+        d._handle_list("k")
+        named = [ln for ln in self.preview(d) if ln.strip()]
+        pids = [ln.split()[0] for ln in named if ln.split()[0].isdigit()]
+        self.assertEqual(pids, ["701", "702", "703", "704", "705"])
+        self.assertIn("+1 more", named[-1])
+        self.assertIn("workmap kill -n", named[-1],
+                      "it has to say where the rest of the list is")
+
+    def test_nothing_is_hidden_when_everything_fits(self):
+        d = self.desk()
+        d.cursor = 1                       # `api`, one process
+        d._handle_list("k")
+        joined = " ".join(self.preview(d))
+        self.assertIn("801", joined)
+        self.assertNotIn("more", joined)
+
+    def test_the_prompt_shows_each_process_own_command_not_the_label(self):
+        """Six processes all reading "npm dev:api" is a list nobody can use
+        to decide anything."""
+        d = self.desk()
+        d._handle_list("k")
+        joined = " ".join(self.preview(d))
+        for cmd in ("npm run dev:web", "npm run dev:api", "esbuild --watch"):
+            self.assertIn(cmd, joined)
+
+    def test_the_question_counts_orphans_and_the_list_names_processes(self):
+        """Two different numbers on purpose: an orphan is a tree, and the
+        list underneath is every process in it. The question has to match the
+        sessions armed, and the list has to match their pids, or one of the
+        two is describing something that will not happen."""
+        d = self.desk()
+        d._handle_list("k")
+        self.assertIn("2 orphans", T.strip_ansi(d.message))
+        self.assertEqual(len(d._armed_sessions), 2)
+        self.assertEqual(sum(len(s.pids) for s in d._armed_sessions), 6)
+        self.assertIn("170M", T.strip_ansi(d.message))
+
+    def test_what_is_named_is_exactly_what_is_signalled(self):
+        """A prompt that lists one set and a call that takes another is the
+        failure this whole panel exists to prevent."""
+        d = self.desk()
+        d._handle_list("k")
+        shown = {int(ln.split()[0]) for ln in self.preview(d)
+                 if ln.split() and ln.split()[0].isdigit()}
+        with mock.patch.object(
+                actions, "kill_sessions",
+                return_value={"sessions": 3, "pids": 6, "mb": 170}) as ks, \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list("y")
+        passed = [p for s in ks.call_args.args[0] for p in s.pids]
+        self.assertEqual(passed, [701, 702, 703, 704, 705, 706])
+        self.assertTrue(shown <= set(passed),
+                        "the prompt named a process the kill will not touch")
+
+    def test_arming_a_second_time_does_not_inherit_the_first_list(self):
+        d = self.desk()
+        d._handle_list("k")            # seorak: six processes
+        d._handle_list("n")
+        d.cursor = 1
+        d._handle_list("k")            # api: one
+        self.assertEqual([p for s in d._armed_sessions for p in s.pids], [801])
+
+    def test_arming_after_a_kill_does_not_inherit_the_list_it_just_killed(self):
+        """Confirming leaves the armed list where it was, so this is the path
+        where a stale one could be re-offered: the second prompt would name
+        processes that were signalled a moment ago and are already gone."""
+        d = self.desk()
+        d._handle_list("k")
+        with mock.patch.object(
+                actions, "kill_sessions",
+                return_value={"sessions": 2, "pids": 6, "mb": 170}), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list("y")
+        d.cursor = 1
+        d._handle_list("k")
+        self.assertEqual([p for s in d._armed_sessions for p in s.pids], [801])
+        joined = " ".join(self.preview(d))
+        for dead in ("701", "702", "706"):
+            self.assertNotIn(dead, joined,
+                             "the prompt named a process already killed")
+
+    def test_a_key_that_is_not_an_answer_neither_kills_nor_dismisses(self):
+        d = self.desk()
+        d._handle_list("k")
+        with mock.patch.object(actions, "kill_sessions",
+                               side_effect=AssertionError("must not kill")):
+            for key in ("x", "k", "s", "t", "1", "Y".lower()[:0] or "z"):
+                d._handle_list(key)
+        self.assertEqual(d.pending, "kill_bg", "the question went away")
+
+    def test_the_kill_all_prompt_counts_every_project(self):
+        d = self.desk()
+        d.cursor = -1
+        d._handle_list("k")
+        self.assertEqual(d.pending, "kill_bg_all")
+        self.assertIn("3 orphans", T.strip_ansi(d.message))
+        self.assertIn("every project", T.strip_ansi(d.message))
+        self.assertEqual([p for s in d._armed_sessions for p in s.pids],
+                         [701, 702, 703, 704, 705, 706, 801])
+
+
 class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
     """A project with more sessions than the viewport has lines."""
 
