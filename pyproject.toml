@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "workmap"
 version = "0.1.0"
-description = "A desk map for the Terminal windows you already have — projects, RAM, and one key to clean up."
+description = "A desk map for the Terminal windows you already have: projects, RAM, and one key to clean up."
 readme = "README.md"
 requires-python = ">=3.9"
 # macOS is a hard requirement, not a preference. See "Known limits".

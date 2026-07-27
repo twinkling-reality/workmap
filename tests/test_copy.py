@@ -274,9 +274,18 @@ class NoEmDashesAnywhereAUserCanSee(unittest.TestCase):
                 offenders.append(f"{path.name}:{node.lineno}: {text[:60]}")
         self.assertEqual(offenders, [], "\n".join(offenders))
 
-    def test_the_readme_has_none(self):
-        body = REPO.joinpath("README.md").read_text()
-        bad = [ln for ln in body.splitlines() if "—" in ln]
+    def test_no_document_or_packaging_file_has_one(self):
+        """The guard covered README.md and the package's own .py files, so
+        ARCHITECTURE.md, tools/README.md and pyproject.toml were unchecked.
+        One shipped in the package description, which is what `pip show` and
+        every index page print."""
+        bad = []
+        for path in sorted(REPO.rglob("*.md")) + [REPO / "pyproject.toml"]:
+            if ".git" in path.parts or not path.exists():
+                continue
+            for i, line in enumerate(path.read_text().splitlines(), 1):
+                if "—" in line:
+                    bad.append(f"{path.relative_to(REPO)}:{i}: {line.strip()[:70]}")
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_scan_still_splits_terminal_titles_on_one(self):
