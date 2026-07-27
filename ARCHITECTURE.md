@@ -127,6 +127,12 @@ locally for weeks and failed the first time CI saw it.
 
 ## Recording the screenshots
 
-`tools/stage_desk.py` builds a believable desk out of a sandbox root, so the
-GIFs in the README are not somebody's private repositories. The processes in
-it are real. See `tools/README.md`.
+`tools/render_svg.py` and `tools/render_gif.py` draw the README's stills and
+animations by composing real frames through the real render path against a
+process table that never existed. No recording, no private repository names,
+and nothing that can claim a layout the tool does not have. A test regenerates
+the SVGs and fails if what is committed has drifted.
+
+`tools/stage_desk.py` is the other half: it builds a real desk out of a
+sandbox root, for when you want to record an actual screen rather than
+generate one. See `tools/README.md`.

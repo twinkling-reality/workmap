@@ -6,19 +6,24 @@
 
 Two commands.
 
-**`work acme-api`** starts a session. It puts you in the project directory,
-colours and titles the tab, and launches the agent you pick.
+### `work acme-api` starts a session
 
-**`workmap`** shows every session you have open, grouped by project, with what
-each one is using in RAM.
+Puts you in the project directory, colours and titles the tab, and launches
+the agent you pick.
 
-<img src="docs/desk.svg" alt="workmap showing Terminal sessions grouped by project with the RAM each is using" width="100%">
+<img src="docs/work.gif" alt="running work, picking a project and an agent from a numbered list" width="640">
 
-The lines marked **leftover** are dev servers and agents that are still running
-with no Terminal window left to close. They are usually most of the total. `k`
-quits them, and names every process it will signal first.
+### `workmap` shows you everything you have open
 
-<img src="docs/confirm.svg" alt="the confirmation prompt naming each process it will signal" width="100%">
+Grouped by project, with what each one is using in RAM.
+
+<img src="docs/desk.gif" alt="the workmap desk: sessions grouped by project, selecting one, quitting its orphaned processes and watching the memory come back" width="820">
+
+Rows marked **orphaned** are dev servers and agents still running with no
+Terminal window left to close. They are usually most of the total. `k` quits
+them, and names every process it will signal before it does:
+
+<img src="docs/confirm.svg" alt="the confirmation prompt naming each process it will signal, by pid" width="820">
 
 It doesn't own your sessions. No tmux, no wrapper, no new way to open a
 terminal. It reads the windows you already have.

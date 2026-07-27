@@ -108,8 +108,8 @@ one-shot command, so you can pipe it or put it in a script.
 
   Quitting what outlived its window
     workmap kill -n            show what would be signalled, signal nothing
-    workmap kill               quit every leftover
-    workmap kill {sample:<14}quit just that project's leftovers
+    workmap kill               quit every orphan
+    workmap kill {sample:<14}quit just that project's orphans
 
   Tidying the screen
     workmap {sample:<19}lay that project's windows out
@@ -147,8 +147,8 @@ def print_list() -> None:
     """The desk as text, for reading or piping.
 
     This used to number the projects, which read like a menu you could pick
-    from and was not one, and it left leftovers unmarked. That is the one
-    distinction the tool exists to draw: a leftover is what `kill` quits, and
+    from and was not one, and it left the orphans unmarked. That is the one
+    distinction the tool exists to draw: an orphan is what `kill` quits, and
     the snapshot was the one view that would not tell you which lines those
     were.
     """
@@ -156,9 +156,13 @@ def print_list() -> None:
     mem = snap["mem"]
     projects = snap["projects"]
     print()
-    print(f"  {'workmap':<22}{fmt_mb(snap['tracked_mb']):>8} tracked"
-          f"   {fmt_mem(mem['free_mb'])} free"
-          f"   {fmt_mem(mem['swap_mb'])} swap")
+    orphan_mb = sum(s["mb"] for p in projects
+                    for s in p["sessions"] + p["hidden_sessions"]
+                    if s["kind"] == "bg")
+    print(f"  workmap   {fmt_mb(snap['tracked_mb'])} in "
+          f"{plural(len(projects), 'project')}"
+          f"   {fmt_mb(orphan_mb)} orphaned"
+          f"   swap {fmt_mem(mem['swap_mb'])}")
     print()
 
     advice = terminal.unsupported_host() or roots_advice()
@@ -185,7 +189,7 @@ def print_list() -> None:
         print(f"  {cell(p['name'] or UNNAMED, 46)}{fmt_mb(p['mb']):>6}"
               f"  {p['profile']}")
         for s in p["sessions"]:
-            tag = "leftover" if s["kind"] == "bg" else ""
+            tag = "orphaned" if s["kind"] == "bg" else ""
             print(f"    {cell(clean_label(s['label']), 44)}"
                   f"{tag:>9}{fmt_mb(s['mb']):>6}".rstrip())
         if p["hidden_count"]:
@@ -198,8 +202,9 @@ def print_list() -> None:
 
     print(f"  {plural(len(projects), 'project')} open.")
     if leftovers:
-        print(f"  {plural(leftovers, 'leftover')} holding "
-              f"{fmt_mb(leftover_mb)}, with no window left to close.")
+        print(f"  {plural(leftovers, 'orphan')} holding "
+              f"{fmt_mb(leftover_mb)}: dev servers and agents with no")
+        print("  Terminal window left to close.")
         print("  See what quitting them would signal:  workmap kill -n")
         print("  Quit them:                            workmap kill")
     else:
@@ -420,7 +425,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"           {outcome['result']}")
         print()
         verb = "Would quit" if dry else "Quit"
-        print(f"{verb} {plural(result['sessions'], 'leftover')} {where}, "
+        print(f"{verb} {plural(result['sessions'], 'orphan')} {where}, "
               f"{plural(result['pids'], 'process')}, about "
               f"{fmt_mb(result['mb'])}.")
         if dry:

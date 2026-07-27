@@ -306,7 +306,7 @@ class TheReadmeImages(unittest.TestCase):
     def readme_images(self):
         import re
         body = REPO.joinpath("README.md").read_text()
-        return sorted(set(re.findall(r'(docs/[\w.-]+\.svg)', body)))
+        return sorted(set(re.findall(r'(docs/[\w.-]+\.(?:svg|gif|png))', body)))
 
     def test_every_image_the_readme_points_at_exists(self):
         referenced = self.readme_images()
@@ -322,6 +322,9 @@ class TheReadmeImages(unittest.TestCase):
         render = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(render)
 
+        # SVGs only. The GIFs go through Chrome and ffmpeg, whose output is
+        # not byte-stable, so they are checked for existence rather than
+        # equality and rebuilt by hand with tools/render_gif.py.
         fresh = {
             "docs/desk.svg": render.to_svg(
                 render.frame(render.desk(), 94, 30), "workmap: the desk map"),
@@ -337,8 +340,17 @@ class TheReadmeImages(unittest.TestCase):
                     REPO.joinpath(name).read_text(), expected,
                     f"{name} is out of date. Run: python3 tools/render_svg.py")
 
-    def test_the_desk_picture_shows_a_leftover(self):
+    def test_the_readme_leads_with_motion(self):
+        """A still cannot show the thing worth showing, which is the total
+        dropping when the orphans go."""
+        body = REPO.joinpath("README.md").read_text()
+        self.assertIn("docs/desk.gif", body)
+        self.assertIn("docs/work.gif", body)
+
+    def test_the_desk_picture_shows_an_orphan_and_says_what_one_is(self):
         """It is the whole point of the tool, so it had better be in the
-        picture of the tool."""
+        picture of the tool, and the picture had better define the word.
+        The first person shown this screen asked what a marked row meant."""
         body = REPO.joinpath("docs", "desk.svg").read_text()
-        self.assertIn("leftover", body)
+        self.assertIn("orphaned", body)
+        self.assertIn("no Terminal window left to close", body)

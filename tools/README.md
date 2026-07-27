@@ -18,6 +18,24 @@ it true.
 
 Re-run it after any change to `tui/`, and commit the result.
 
+## `render_gif.py`
+
+Animates the desk, also without a desk.
+
+```sh
+python3 tools/render_gif.py     # writes docs/desk.gif, docs/work.gif
+```
+
+Drives the real key handlers through a short session and renders every frame
+the way draw() would. Press `k` in it and the real handler arms the real
+confirmation with the real processes on it; `y` runs the real kill path with
+only the signal stubbed. The memory figures move because the code computed
+them, not because somebody typed a smaller number in.
+
+Needs Chrome to rasterise and ffmpeg to assemble, both build-time only. Their
+output is not byte-stable, so unlike the SVGs no test compares them; re-run it
+after a change to `tui/` and look at the result.
+
 ## `stage_desk.py`
 
 Builds a desk worth photographing, out of projects nobody owns.

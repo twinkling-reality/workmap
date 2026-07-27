@@ -183,7 +183,7 @@ def session_row(rail: str, label: str, extra: str, ram: str, inner: int) -> str:
     tail = f" · {extra}" if extra else ""
     # Truncate the label, never the "· leftover" tag it's qualified by.
     keep = max(1, min(disp_width(label), label_w - disp_width(tail)))
-    accent = TAG if extra == "leftover" else DIM
+    accent = TAG if extra == "orphaned" else DIM
     body = f"{DIM}{cell(label, keep)}{RESET}{accent}{cell(tail, label_w - keep)}{RESET}"
     r = cell(ram, RAM_W, align="right")
     return f"{rail}{body}{' ' * META_GAP}{DIM}{r}{RESET}"

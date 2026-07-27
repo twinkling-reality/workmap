@@ -37,7 +37,7 @@ CHIP_TX = "\033[38;5;231m"
 
 AMBER = "\033[38;5;208m"  # real warnings only: swap pressure, confirmations
 
-TAG = "\033[38;5;137m"  # muted marker for inline "leftover" tags
+TAG = "\033[38;5;137m"  # muted marker for the inline "orphaned" tag
 
 GOOD = "\033[38;5;114m"
 

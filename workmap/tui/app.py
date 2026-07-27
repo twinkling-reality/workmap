@@ -49,7 +49,7 @@ class Desk:
         self.pending: str | None = None  # confirm: kill_bg | stop | close_wins
         self._armed_sessions: list[Session] = []  # exactly what `y` will kill
         self.blocked = ""  # why Terminal couldn't be read, if it couldn't
-        self.advice = ""   # why nothing can be a leftover, if nothing can
+        self.advice = ""   # why nothing can be an orphan, if nothing can
         self._fd = sys.stdin.fileno()
         self._old = None
 
@@ -114,8 +114,8 @@ class Desk:
             # Nothing selected: `k` means every project, and there is no
             # selection to clear, so don't offer a key that does nothing.
             count = f" {DIM}·{self.bg_all}{RESET}" if self.bg_all else ""
-            items.insert(1, ("k", "quit all leftovers" + count,
-                             "quit leftovers" + count))
+            items.insert(1, ("k", "quit all orphans" + count,
+                             "quit orphans" + count))
         else:
             items.insert(3, ("Esc", "clear selection", "clear pick"))
         return items
@@ -130,8 +130,8 @@ class Desk:
             ("c", "change theme", "change theme"),
             ("x", "collapse sessions" if expanded else "expand sessions",
              "collapse" if expanded else "expand"),
-            ("k", "quit leftovers" + tag, "quit leftovers" + tag),
-            ("s", "stop servers + leftovers", "stop servers"),
+            ("k", "quit orphans" + tag, "quit orphans" + tag),
+            ("s", "stop servers + orphans", "stop servers"),
             ("w", "close windows", "close windows"),
         ]
 
@@ -235,10 +235,10 @@ class Desk:
         if self.pending:
             bits = [("y", "yes"), ("n", "cancel")]
         elif p is None:
-            bits = [("k", "quit all leftovers"), ("t", "rename tabs"),
+            bits = [("k", "quit all orphans"), ("t", "rename tabs"),
                     ("r", "refresh"), ("q", "quit")]
         else:
-            bits = [("f", "front"), ("k", "leftovers"), ("c", "theme"),
+            bits = [("f", "front"), ("k", "orphans"), ("c", "theme"),
                     ("r", "refresh"), ("q", "quit")]
         strip = fit_strip(bits, cols - 2)
         head = (
@@ -248,20 +248,37 @@ class Desk:
 
     # ----------------------------------------------------------------- render
     def _top_bar(self, inner: int) -> str:
-        free = fmt_mem(self.mem.get("free_mb", "?"))
+        """Two numbers worth having, in words that mean something.
+
+        This used to read "2.1G tracked   free 214M   swap 6.5G", which is
+        three figures a reader cannot act on. "tracked" is an internal word for
+        the sum of what happens to be on screen. Worse, macOS keeps free
+        memory deliberately low, so "free 214M" looks alarming on a machine
+        that is perfectly happy, and reading it as a problem is the wrong
+        lesson to teach on the first screen.
+
+        What is worth knowing is how much the sessions are holding, and how
+        much of that is already dead and can be had back. The second number is
+        the one the whole tool exists to produce.
+        """
+        orphan_mb = sum(s.mb for p in self.projects
+                        for s in p.sessions if s.kind == "bg")
         swap_raw = self.mem.get("swap_mb", "?")
-        swap = fmt_mem(swap_raw)
         try:
             swap_warn = float(swap_raw) > 3000
         except (TypeError, ValueError):
             swap_warn = False
-        swap_bit = f"{AMBER if swap_warn else DIM}swap {swap}{RESET}"
+        swap_bit = f"{AMBER if swap_warn else DIM}swap {fmt_mem(swap_raw)}{RESET}"
+        held = f"{BOLD}{fmt_mb(self.tracked)}{RESET} {DIM}in use{RESET}"
+        # Amber only when there is something to reclaim, so the eye goes to it
+        # exactly when pressing `k` would do something.
+        freeable = (f"{AMBER}{fmt_mb(orphan_mb)} orphaned{RESET}" if orphan_mb
+                    else f"{DIM}nothing orphaned{RESET}")
         title = f"{BOLD}workmap{RESET}"
         stats = [
-            f"{BOLD}{fmt_mb(self.tracked)}{RESET} {DIM}tracked{RESET}"
-            f"   {DIM}free {free}{RESET}   {swap_bit}",
-            f"{BOLD}{fmt_mb(self.tracked)}{RESET} {DIM}tracked{RESET}  {swap_bit}",
-            f"{BOLD}{fmt_mb(self.tracked)}{RESET}",
+            f"{held}   {freeable}   {swap_bit}",
+            f"{held}   {freeable}",
+            f"{held}",
         ]
         for tail in stats:
             if 4 + visible_len(title) + visible_len(tail) + 4 <= inner + 2:
@@ -328,8 +345,8 @@ class Desk:
             last = j == len(visible) - 1 and hidden == 0
             branch = "└─" if last else "├─"
             # A window is the norm and goes unmarked; only flag the exception,
-            # in the same word the command uses: a "leftover" is what `k` quits.
-            where = "" if s.kind == "window" else "leftover"
+            # in the same word the command uses: an "orphan" is what `k` quits.
+            where = "" if s.kind == "window" else "orphaned"
             label = clean_label(s.label.replace("\n", " "))
             out.append(session_row(rail, f" {branch} {label}", where,
                                    fmt_mb(s.mb), inner))
@@ -437,6 +454,14 @@ class Desk:
             note = [f" {AMBER}{cell(self.advice, max(0, cols - 2))}{RESET}"]
         elif self.message and self.projects:
             note = [f" {GOOD}{cell(self.message, max(0, cols - 2))}{RESET}"]
+        elif self.bg_all:
+            # The row above the commands was a blank line for spacing. It is
+            # better spent saying what the word on those rows means: the first
+            # person shown this screen asked what a marked row was, and there
+            # was nowhere on it that said.
+            legend = ("orphaned: still running, with no Terminal window left "
+                      "to close")
+            note = [f" {DIM}{cell(legend, max(0, cols - 2))}{RESET}"]
         else:
             note = [""]  # one breath between the map and its commands
         return note + self._command_block(cols)
@@ -623,7 +648,7 @@ class Desk:
                                            reason="tui:leftovers:all")
             self.refresh_data()
             self.message = (
-                f"Quit {plural(result['sessions'], 'leftover')} across every "
+                f"Quit {plural(result['sessions'], 'orphan')} across every "
                 f"project, freeing about {fmt_mb(result['mb'])}"
             )
             return
@@ -632,7 +657,7 @@ class Desk:
                                            reason=f"tui:leftovers:{p.name}")
             self.refresh_data()
             self.message = (
-                f"Quit {plural(result['sessions'], 'leftover')} on "
+                f"Quit {plural(result['sessions'], 'orphan')} on "
                 f"{self.label_of(p)}, freeing about {fmt_mb(result['mb'])}"
             )
             return
@@ -642,11 +667,11 @@ class Desk:
             self.refresh_data()
             if result["servers_stopped"]:
                 self.message = (f"Stopped the servers and "
-                                f"{plural(quit_n, 'leftover')} on "
+                                f"{plural(quit_n, 'orphan')} on "
                                 f"{self.label_of(p)}")
             else:
                 why = result["reason"] or "no servers to stop"
-                self.message = (f"Quit {plural(quit_n, 'leftover')} on "
+                self.message = (f"Quit {plural(quit_n, 'orphan')} on "
                                 f"{self.label_of(p)}. Servers: {why}")
             return
         if kind == "close_wins" and p:
@@ -724,7 +749,7 @@ class Desk:
                 mb = sum(s.mb for s in sessions)
                 self._arm(
                     "kill_bg",
-                    f"Quit {plural(len(sessions), 'leftover')} on "
+                    f"Quit {plural(len(sessions), 'orphan')} on "
                     f"{self.label_of(p)}, holding about {fmt_mb(mb)}?",
                     sessions,
                 )
@@ -739,7 +764,7 @@ class Desk:
             mb = sum(s.mb for s in sessions)
             self._arm(
                 "kill_bg_all",
-                f"Quit all {plural(len(sessions), 'leftover')}, across every "
+                f"Quit all {plural(len(sessions), 'orphan')}, across every "
                 f"project, holding about {fmt_mb(mb)}?",
                 sessions,
             )
