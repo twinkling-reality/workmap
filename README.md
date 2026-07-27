@@ -1,30 +1,27 @@
 # workmap
 
-**Keep six projects and their coding agents running at once without your Mac
-falling over.**
+**Manage your coding agents across projects, in Terminal.**
 
 `macOS` · `Terminal.app` · `Python 3.9+, no dependencies`
 
-If you run agents in Terminal tabs, you know the state this gets into. Twenty
-tabs, every one of them called `-zsh`. A dev server you closed the tab on last
-Tuesday, still holding a port and 300MB. macOS saying it's out of application
-memory while Activity Monitor shows forty `node` processes and no hint which
-project any of them belongs to.
+Two commands.
 
-workmap reads the Terminal windows you already have, groups them by project,
-and shows what each project is costing you.
+**`work acme-api`** starts a session. It puts you in the project directory,
+colours and titles the tab, and launches the agent you pick.
 
-<img src="docs/desk.svg" alt="workmap grouping Terminal windows by project with the RAM each is using" width="100%">
+**`workmap`** shows every session you have open, grouped by project, with what
+each one is using in RAM.
 
-The lines marked **leftover** have no Terminal window left to close: the dev
-server or agent that outlived its tab. They are usually most of the total.
-`k` quits them, and tells you exactly which processes it means first, because
-a count and a size are not something you can check.
+<img src="docs/desk.svg" alt="workmap showing Terminal sessions grouped by project with the RAM each is using" width="100%">
+
+The lines marked **leftover** are dev servers and agents that are still running
+with no Terminal window left to close. They are usually most of the total. `k`
+quits them, and names every process it will signal first.
 
 <img src="docs/confirm.svg" alt="the confirmation prompt naming each process it will signal" width="100%">
 
 It doesn't own your sessions. No tmux, no wrapper, no new way to open a
-terminal. It reads what's already there and gets out of the way.
+terminal. It reads the windows you already have.
 
 ## Install
 
@@ -64,10 +61,7 @@ workmap log             # everything workmap has ever signalled
 Every signal is written to `~/.local/state/workmap/kills.jsonl` before it's
 sent and the outcome after, so a kill that surprises you can be read back.
 
-## `work`: starting a session
-
-The other half is getting *into* a project: pick one, land in its directory,
-colour and title the tab, launch your agent.
+## `work`
 
 ```sh
 work                     # pick a project, then an agent
