@@ -355,6 +355,88 @@ always true: five files defined classes below their `if __name__` guard, which
 skipped 38 tests. `test_scan.EveryTestInAFileActuallyRuns` now fails if it
 comes back.
 
+## What the suite was measured against, and what it still does not catch
+
+A passing suite is not evidence that a test can fail. The way to find out is
+to change the code on purpose and see whether anything notices, so every
+module outside the two redesigned last time was put through that: copy the
+repository, apply one textual change, run all of it, put the change back,
+record whether anything went red. Mutations that flip a decision, never ones
+that break syntax, because a syntax error is caught by everything and proves
+nothing.
+
+**398 of them, and 258 survived.** The survivors were not spread evenly. They
+sat almost entirely in the places where being wrong costs a process, for one
+recurring reason: the fixtures were too small to tell a scoped action from an
+unscoped one. Every kill fixture put orphans on exactly one project, so
+`background_sessions(name)` and `background_sessions(None)` returned the same
+list and six separate mutations widening a kill to the whole desk all passed.
+Every TUI fixture gave its window sessions no pids, so arming the orphans and
+arming everything produced the same list. A fixture that cannot distinguish
+two behaviours is not a weak test, it is not a test.
+
+What that found, all of it now closed and each closure re-checked by
+re-applying the mutation:
+
+- `workmap kill <project>` could signal every other project's orphans, and so
+  could the desk's `s` key. Nothing compared the pids it was given with the
+  pids of the project named.
+- The kill prompt could name one set of processes and hand a different one to
+  `kill_sessions`, including the complement: every live Terminal window rather
+  than the orphans it asked about.
+- The AppleScript the desk is built from was read by no test at all. Every
+  test stubbed `osascript` and handed the parser a canned string, so the query
+  itself was unchecked, and three one-word changes to it emptied or
+  misattributed the desk while the suite stayed green. On this machine every
+  window holds exactly one tab, so dropping "the last tab of each window"
+  drops the whole desk.
+- `killable_pids()`, the last check before `os.kill`, was patched out by every
+  test of the kill path, so it ran in the suite exactly never. It is what
+  refuses a negative pid, which signals a whole process group.
+- The audit log's rotation was executed by nothing. Keeping the wrong end of
+  the file, losing the trailing newline the next record needs, or renaming the
+  log out of existence were all invisible.
+- `main()` was never called the way the installed binary calls it, so reading
+  `sys.argv` instead of `sys.argv[1:]` broke every real invocation and no test.
+- `work` was checked for parsing and never run. It is now run in both zsh and
+  bash against a stub `workmap`, which is what catches an unquoted `cd` into a
+  project directory with a space in its name.
+- Setup's prompts promised one thing and could do another: Enter on "(Enter =
+  skip)" could edit a shell startup file, and Enter on "Use these? (Enter =
+  yes)" could wipe the roots it was showing.
+
+### Left open, on purpose
+
+These survived and are not worth a test, which is a different claim from "not
+a bug". Each is written down so the next person does not have to find it
+again.
+
+- **Mutations of `layout.py` and `themes.py` geometry.** A wrong rectangle
+  makes the screen ugly. Nothing there can signal a process, close a window it
+  was not asked about, or misreport what happened, and pinning exact pixel
+  arithmetic would fail on the next display somebody plugs in.
+- **The `organize` family's exact placement.** Which window lands in which
+  cell is checked for non-overlap and for staying on screen, and beyond that
+  it is a preference. The tests that would pin it are tests of a layout
+  opinion.
+- **Error-path text in `drivers/apple_terminal.py`.** Most of the uncovered
+  lines there are the branches that turn an `osascript` failure into a
+  sentence. The failures are real and the sentences are checked; which of two
+  near-identical phrasings comes back for a given error code is not.
+- **`demo.py` beyond its sandbox.** What matters is that it cannot touch the
+  real home or a real process, and that is checked. The rest of it is a
+  scripted walkthrough whose only reader is a person watching it.
+- **Equivalent mutations.** Some survivors change nothing: widening "the top
+  of the process tree" from pid 0 or 1 to also include pid 2 survives because
+  pid 2 is never a parent on macOS. These are recorded as equivalent rather
+  than as holes, and the harness distinguishes a mutation that did not apply
+  from one that applied and survived, so a spec that matched nothing can never
+  be counted as either.
+
+`cli.py` remains the least covered module at roughly seven lines in ten, and
+`drivers/apple_terminal.py` next. Both are mostly one-shot text output and
+`osascript` error branches. That is the honest place to look next.
+
 ## Recording the screenshots
 
 `tools/render_svg.py` and `tools/render_gif.py` draw the README's stills and
