@@ -16,7 +16,7 @@ from _helpers import index_for, ps_table
 
 from pathlib import Path
 
-from workmap import model, procs, scan
+from workmap import model, multiplexer, procs, scan
 from workmap.drivers import apple_terminal
 from workmap.model import Session, classify_cmd
 
@@ -47,12 +47,24 @@ FAKE_ROOT = Path("/Users/x/dev")
 FAKE_CWD = FAKE_ROOT / "app"
 
 
-def scan_with(ps_output: str, *, terminal_ok: bool = True):
+def scan_with(ps_output: str, *, terminal_ok: bool = True, tmux: str = "",
+              sockets=None, held=None):
     """build_projects() over a fixed process table, with no desk and no OS.
 
-    Nothing real is read: Terminal, lsof, top and ps are all stubbed, and the
-    projects are handed over rather than listed off a disk.
+    Nothing real is read: Terminal, lsof, top, ps and tmux are all stubbed,
+    and the projects are handed over rather than listed off a disk.
+
+    `tmux` is what a real `tmux list-panes -a` would print, and `sockets` what
+    lsof would say each multiplexer is listening on. They are stubbed at the
+    subprocess boundary rather than at panes.live_panes(), so a test that says
+    "a pane holds this" exercises the parsing and the fallback rather than a
+    mock that agrees with itself.
     """
+    def fake_sockets(pids):
+        if sockets is not None:
+            return dict(sockets)
+        return {pid: ["/tmp/wm-test-socket"] for pid in pids}
+
     with mock.patch.object(scan, "build_project_index",
                            return_value=index_for(FAKE_ROOT, "app")), \
          mock.patch.object(scan.terminal, "list_terminal_tabs",
@@ -64,8 +76,10 @@ def scan_with(ps_output: str, *, terminal_ok: bool = True):
          mock.patch.object(scan, "cwd_for_pids",
                            side_effect=lambda pids: {p: FAKE_CWD for p in pids}), \
          mock.patch.object(scan, "cwd_for_pid", return_value=FAKE_CWD), \
+         mock.patch.object(multiplexer, "unix_socket_paths", side_effect=fake_sockets), \
+         mock.patch.object(multiplexer, "run_partial", return_value=tmux), \
          mock.patch.object(scan, "profile_for", return_value="Basic"):
-        return scan.build_projects()
+        return scan.build_projects(held=held)
 
 
 class ShellsAreNotAgents(unittest.TestCase):
@@ -488,6 +502,39 @@ class TerminalOwnershipIsDeclared(unittest.TestCase):
         self.assertEqual([s.label for s in bg], ["npm dev"])
 
 
+class WhatEachClaimIsWorth(unittest.TestCase):
+    """One pid can attract two claims, and which it keeps must not depend on
+    the order three lines happen to be written in.
+
+    Terminal.app's own process is both a running application and the
+    emulator. A tmux server running inside another one's pane is both a
+    multiplexer nobody could ask and a pane somebody can reach. Under the flat
+    set of pids that preceded this the overlap was invisible and harmless;
+    once each claim carries a sentence the desk shows, the wrong one is a
+    wrong answer on screen.
+    """
+
+    def hold(self, kind):
+        return model.Hold(pid=7, kind=kind, why=kind)
+
+    def test_the_one_that_says_more_wins_whichever_arrives_first(self):
+        for weaker, stronger in (("app", "window"), ("window", "pane"),
+                                 ("multiplexer", "pane"), ("app", "pane")):
+            with self.subTest(pair=(weaker, stronger)):
+                a, b = self.hold(weaker), self.hold(stronger)
+                self.assertEqual(model.strongest(a, b).kind, stronger)
+                self.assertEqual(model.strongest(b, a).kind, stronger)
+
+    def test_the_first_claim_on_a_pid_is_kept(self):
+        self.assertEqual(model.strongest(None, self.hold("app")).kind, "app")
+
+    def test_every_kind_the_desk_reports_has_a_place_in_that_order(self):
+        """A kind nobody ranked would raise from inside a scan."""
+        self.assertEqual(len(set(model.SPECIFIC)), len(model.SPECIFIC))
+        for kind in model.REPORTABLE_HOLDS:
+            self.assertIn(kind, model.SPECIFIC)
+
+
 class APsThatSaidNothingIsNotAnIdleMachine(unittest.TestCase):
     """The same guard the Terminal query already has, for the other input.
 
@@ -518,39 +565,117 @@ class APaneIsSomebodysToo(unittest.TestCase):
     descended from the emulator. Both protections missed at once, and a live
     `vite` in an attached pane was offered for killing. Reproduced on the real
     machine before this existed.
+
+    The claim used to sit on the *server*, which is far more than a pane: a
+    server outlives its panes, so everything it had ever started stayed
+    claimed for as long as it ran. Reproduced on a private socket: a
+    `tmux run-shell -b` job hangs directly off the server, is in no pane, and
+    was invisible to the sweep for good. Every case below was measured that
+    way before it was written down; the topology is
+    server(ppid 1, no tty) -> pane shell(tty) -> vite(tty), beside
+    server -> sh -c(no tty) -> vite(no tty) for the run-shell job.
     """
 
     TMUX = "/opt/homebrew/bin/tmux -L work new-session -d"
+    # `tmux list-panes -a` naming pid 200 and nothing else.
+    ONE_PANE = "200 0 0 work:0.0\n"
+    VITE = "node /Users/x/dev/app/node_modules/.bin/vite"
+
+    def bg(self, ps, **kw):
+        return [s for p in scan_with(ps, **kw) for s in p.sessions
+                if s.kind == "bg"]
 
     def test_a_pane_is_not_offered_for_killing(self):
         ps = ps_table([
             dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
             dict(pid=200, ppid=100, tty="ttys008", cmd="npm run dev"),
         ])
-        found = scan_with(ps)
-        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
-        self.assertEqual(bg, [], "a process in a live pane is not an orphan")
+        self.assertEqual(self.bg(ps, tmux=self.ONE_PANE), [],
+                         "a process in a live pane is not an orphan")
 
     def test_and_its_children_are_not_either(self):
         ps = ps_table([
             dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
             dict(pid=200, ppid=100, tty="ttys008", cmd="/bin/zsh"),
-            dict(pid=300, ppid=200, tty="ttys008",
-                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+            dict(pid=300, ppid=200, tty="ttys008", cmd=self.VITE),
         ])
-        found = scan_with(ps)
-        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
-        self.assertEqual(bg, [])
+        self.assertEqual(self.bg(ps, tmux=self.ONE_PANE), [])
+
+    def test_a_detached_session_holds_exactly_as_an_attached_one_does(self):
+        """Surviving the terminal is the whole point of a multiplexer, and
+        `tmux attach` reaches a detached session, which is what an orphan
+        cannot offer. So attached is read and decides nothing."""
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=200, ppid=100, tty="ttys008", cmd="/bin/zsh"),
+            dict(pid=300, ppid=200, tty="ttys008", cmd=self.VITE),
+        ])
+        for attached in ("0", "1"):
+            with self.subTest(attached=attached):
+                panes = f"200 0 {attached} work:0.0\n"
+                self.assertEqual(self.bg(ps, tmux=panes), [])
+
+    def test_a_job_the_server_runs_with_no_pane_is_an_orphan(self):
+        """The case server-level ownership hid for as long as tmux ran.
+
+        `tmux run-shell -b` is a direct child of the server with no pane and
+        no controlling terminal. Measured on a private socket: pid 1479, ppid
+        the server, tty `??`, absent from `list-panes -a`.
+        """
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=200, ppid=100, tty="ttys008", cmd="/bin/zsh"),
+            dict(pid=400, ppid=100, tty="??", cmd=self.VITE),
+        ])
+        self.assertEqual([s.label for s in self.bg(ps, tmux=self.ONE_PANE)],
+                         ["vite"])
+
+    def test_but_what_the_server_is_showing_is_not(self):
+        """`tmux display-popup -E <cmd>` is drawn on somebody's screen and is
+        in no pane. tmux gives a terminal to what it displays and to nothing
+        it merely runs, so the same shape with a tty is still held."""
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=200, ppid=100, tty="ttys008", cmd="/bin/zsh"),
+            dict(pid=400, ppid=100, tty="ttys009", cmd=self.VITE),
+        ])
+        self.assertEqual(self.bg(ps, tmux=self.ONE_PANE), [])
+
+    def test_a_server_that_could_not_be_asked_still_holds_everything(self):
+        """The fallback, and the reason removing the server claim is safe.
+
+        With no answer from tmux the sweep must be exactly as blind as it was
+        before, not less: an unanswered query is not an empty one.
+        """
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=400, ppid=100, tty="??", cmd=self.VITE),
+        ])
+        self.assertEqual(self.bg(ps, tmux=""), [])
+
+    def test_the_desk_is_told_why_it_is_not_showing_them(self):
+        """"Nothing here" and "something has it" used to read the same."""
+        ps = ps_table([
+            dict(pid=100, ppid=1, tty="??", cmd=self.TMUX),
+            dict(pid=200, ppid=100, tty="ttys008", cmd="/bin/zsh"),
+            dict(pid=300, ppid=200, tty="ttys008", cmd=self.VITE),
+        ])
+        held = []
+        scan_with(ps, tmux=self.ONE_PANE, held=held)
+        self.assertEqual([(h.kind, h.why) for h in held],
+                         [("pane", "open in tmux work:0.0")])
+
+        held = []
+        scan_with(ps, tmux="", held=held)
+        self.assertEqual([h.kind for h in held], ["multiplexer"])
+        self.assertIn("could not say", held[0].why)
 
     def test_when_the_multiplexer_is_gone_they_are_orphans_again(self):
         """The rule protects a live server, not the word tmux."""
         ps = ps_table([
-            dict(pid=300, ppid=1, tty="ttys008",
-                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+            dict(pid=300, ppid=1, tty="ttys008", cmd=self.VITE),
         ])
-        found = scan_with(ps)
-        bg = [s for p in found for s in p.sessions if s.kind == "bg"]
-        self.assertEqual([s.label for s in bg], ["vite"])
+        self.assertEqual([s.label for s in self.bg(ps)], ["vite"])
 
     def test_it_reads_the_executable_not_a_substring(self):
         """`screencapture` is not `screen`."""
@@ -558,27 +683,6 @@ class APaneIsSomebodysToo(unittest.TestCase):
         self.assertTrue(is_multiplexer("/usr/bin/screen -S build"))
         self.assertFalse(is_multiplexer("/usr/sbin/screencapture -x out.png"))
         self.assertFalse(is_multiplexer("npm run dev --reporter=tmux"))
-
-    def test_a_subcommand_does_not_hide_the_executable(self):
-        """`tmux new-session -d` is how a server is usually started.
-
-        The executable was read as everything before the first flag, and a
-        subcommand carries no leading dash, so the name came out
-        "new-session" and the whole server was not a multiplexer at all. Every
-        pane under it was offered for killing.
-        """
-        from workmap.model import multiplexer_name
-        for cmd in ("tmux new-session -d -s work",
-                    "/opt/homebrew/bin/tmux new-session",
-                    "screen -S build",
-                    "/usr/bin/SCREEN -d -m -S build /bin/zsh",
-                    "/Users/ada smith/bin/tmux -L work"):
-            with self.subTest(cmd=cmd):
-                self.assertIn(multiplexer_name(cmd), ("tmux", "screen"), cmd)
-        for cmd in ("npm run dev --reporter=tmux", "/usr/sbin/screencapture -x",
-                    "node /x/tmux/index.js"):
-            with self.subTest(cmd=cmd):
-                self.assertEqual(multiplexer_name(cmd), "", cmd)
 
     def test_a_subcommand_does_not_hide_the_executable(self):
         """`tmux new-session -d` is how a server is usually started.

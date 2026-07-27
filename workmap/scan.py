@@ -10,12 +10,13 @@ import threading
 from collections import defaultdict
 from pathlib import Path
 
-from . import procs, terminal
+from . import multiplexer, procs, terminal
 from .config import (LEFTOVER_FLOOR_MB, build_project_index, load_config,
                      profile_for, same_name)
-from .model import (SHELLS, Project, Session, _program_name, classify_cmd,
-                    clean_label, is_gui_app, is_multiplexer, is_self_process,
-                    tty_short)
+from .model import (REPORTABLE_HOLDS, SHELLS, Hold, Project, Session,
+                    _program_name, classify_cmd, clean_label, held_note,
+                    holder, is_gui_app, is_self_process, multiplexer_name,
+                    strongest, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
                     footprint_by_pid, process_snapshot, tree_mb)
 
@@ -68,10 +69,17 @@ def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
     return pretty
 
 
-def build_projects() -> list[Project]:
+def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
     """The desk: every project with something running, and what it is holding.
 
-"""
+    `held` is filled, if given, with one Hold per process this scan recognised
+    and declined to offer because something has a claim on it that the desk
+    does not show. That is how a caller can tell "nothing is running here"
+    apart from "something is running here and a tmux pane has it", which read
+    identically before and are not the same news. Same out-parameter shape as
+    procs.kill_pids(outcomes=), for the same reason: the answer is a side
+    channel, not the thing the caller asked for.
+    """
     cfg = load_config()
     # One directory listing per configured root, and one resolve() per project
     # in them. Measured at 2ms for 44 projects against a scan of about a
@@ -211,38 +219,55 @@ def build_projects() -> list[Project]:
     if not terminal.terminal_status()["ok"]:
         return _finish(projects)
 
-    # A leftover is a process nothing owns any more. Three things count as an
-    # owner, and they are different claims:
+    # An orphan is a process nothing has a claim on any more. What can have
+    # one, and why each is a different fact with a different lifetime, is
+    # written down in model.Hold. Built here, most general first, so the most
+    # specific claim on a pid is the one that survives.
     #
-    #   a running GUI app   it will respawn whatever you kill, so killing is
-    #                        useless and force-quits part of a live app
-    #   the terminal         the session is one somebody is sitting in
-    #   a multiplexer        so is a pane, and neither the driver nor the tty
-    #                        list can see one
+    # A running application was free once: Terminal.app is a .app bundle, so
+    # the application rule covered the terminal too. That made the protection
+    # an accident of this driver rather than a property of the tool, and a
+    # driver whose emulator is a plain binary would have had none of it.
+    # terminal.owner_pids() states it instead.
     #
-    # The second used to be free: Terminal.app is a .app bundle, so the GUI
-    # rule covered it. That made the protection an accident of this driver
-    # rather than a property of the tool. terminal.owner_pids() states it.
-    #
-    # The third is not the driver's to answer, which is why it is here rather
-    # than behind the seam: a multiplexer is not the terminal you are in, it
-    # is a second one running inside it, and every driver inherits the same
-    # blind spot. Without this the sweep offered a live `vite` in an attached
-    # tmux pane for killing, because the pane hangs off a server with ppid 1
-    # on a pty Terminal never reported.
-    owner_roots = {r["pid"] for r in rows if is_gui_app(r["cmd"])}
-    owner_roots |= terminal.owner_pids(rows)
-    owner_roots |= {r["pid"] for r in rows if is_multiplexer(r["cmd"])}
-    parent_of = {r["pid"]: r["ppid"] for r in rows}
+    # A multiplexer is not the driver's to answer, which is why it is here
+    # rather than behind that seam: a multiplexer is not the terminal you are
+    # in, it is a second one running inside it, and every driver inherits the
+    # same blind spot. What changed is which part of it holds anything. The
+    # server used to, which is far too much: a server outlives its panes, so
+    # everything it ever started stayed claimed forever. Measured: a
+    # `tmux run-shell -b` job hangs directly off the server with no pane at
+    # all, and was invisible to the sweep for as long as the server ran.
+    # A live pane holds its own subtree, and the server holds nothing unless
+    # it could not be asked.
+    holds: dict[int, Hold] = {}
 
-    def owned(pid: int) -> bool:
-        seen: set[int] = set()
-        while pid and pid > 1 and pid not in seen:
-            if pid in owner_roots:
-                return True
-            seen.add(pid)
-            pid = parent_of.get(pid, 0)
-        return False
+    def claim(hold: Hold) -> None:
+        """Record a claim. Which one survives is model.strongest()'s to say,
+        not the order these lines happen to be written in."""
+        holds[hold.pid] = strongest(holds.get(hold.pid), hold)
+
+    for r in rows:
+        if is_gui_app(r["cmd"]):
+            claim(Hold(r["pid"], "app", "part of a running app"))
+    for pid in terminal.owner_pids(rows):
+        claim(Hold(pid, "window", "open in a Terminal window"))
+    found = multiplexer.live_panes(rows)
+    for pid in found.unasked:
+        name = next((multiplexer_name(r["cmd"]) for r in rows
+                     if r["pid"] == pid), "") or "a terminal multiplexer"
+        claim(Hold(pid, "multiplexer",
+                   f"inside {name}, which could not say what it holds"))
+    for pid in found.asked:
+        # A server that answered keeps only what it is showing. Everything in
+        # a pane is claimed by that pane below; this covers what tmux draws
+        # without giving it a pane of its own, which is a popup, and it is
+        # told apart from a job the server merely runs by whether the server
+        # gave it a terminal. See model.Hold.
+        claim(Hold(pid, "shown", "shown by tmux", needs_tty=True))
+    for pane in found.live:
+        claim(Hold(pane.pid, "pane", f"open in {pane.where}"))
+    parent_of = {r["pid"]: r["ppid"] for r in rows}
 
     # Only tree *roots* are orphans. Walking rows in ps order and claiming
     # greedily made this depend on pid ordering: a child whose pid is lower
@@ -253,8 +278,16 @@ def build_projects() -> list[Project]:
     for r in rows:
         if r["pid"] not in claimed_pids:
             kind = classify_cmd(r["cmd"])
-            if kind and not owned(r["pid"]):
+            if not kind:
+                continue
+            # Asked once, read twice. Deciding "not an orphan" and reporting
+            # why are the same fact, and computing them separately is how
+            # under_a_root() and project_from_path() drifted apart.
+            hold = holder(r["pid"], holds, parent_of, on_a_tty=bool(r["tty"]))
+            if hold is None:
                 candidates[r["pid"]] = kind
+            elif held is not None and hold.kind in REPORTABLE_HOLDS:
+                held.append(hold)
 
     def has_candidate_ancestor(pid: int) -> bool:
         seen: set[int] = set()
@@ -346,7 +379,8 @@ def background_sessions(
 
 
 def snapshot() -> dict:
-    projects = build_projects()
+    held: list[Hold] = []
+    projects = build_projects(held=held)
     # Read before list_profiles(), which is cheaper than the desk query and
     # writes the same status. Asking afterwards reported the profile query's
     # success in place of the desk query's failure.
@@ -359,4 +393,6 @@ def snapshot() -> dict:
         "tracked_mb": tracked,
         "profiles": terminal.list_profiles(),
         "projects": [p.to_dict() for p in projects if p.sessions],
+        # Why the list above is shorter than the machine, if it is.
+        "held": held_note(held),
     }

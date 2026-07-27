@@ -12,7 +12,7 @@ from . import actions, audit, config, layout, scan, shell, terminal
 from . import demo as demo_mod
 from . import setup as setup_mod
 from .config import roots_advice
-from .model import clean_label, fmt_mb, fmt_mem, plural
+from .model import clean_label, fmt_mb, fmt_mem, held_note, plural
 from .tui.text import cell, disp_width
 
 UNNAMED = "unsorted"
@@ -271,6 +271,11 @@ def print_list() -> None:
     else:
         print("  Nothing is running without a window, so there is nothing "
               "to clean up.")
+    # Said whether or not any orphan was found, because it changes what both
+    # answers mean. An empty list on a machine with a tmux pane holding a dev
+    # server is not the same news as an empty list on a quiet one.
+    if snap.get("held"):
+        print(f"  {snap['held']}")
     print()
 
 
@@ -492,7 +497,8 @@ def main(argv: list[str] | None = None) -> int:
         # one to describe what the first is about to signal would mean
         # printing one set of processes and signalling another, which is the
         # same mistake kill_sessions() exists to prevent.
-        desk = scan.build_projects()
+        held: list = []
+        desk = scan.build_projects(held=held)
         # A name that is not a project reads exactly like a project with
         # nothing to quit, and `kill` was the one name-taking command that did
         # not say which it was: `workmap kill seorack` answered "nothing to
@@ -506,9 +512,15 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         found = scan.background_sessions(name, projects=desk)
         where = f"on {name}" if name else "across every project"
+        note = held_note(held)
         if not found:
             print(f"Nothing is running without a window {where}, so there is "
                   "nothing to quit.")
+            # The one place an all clear can be a lie. Something recognised is
+            # running and a multiplexer has it, which reads exactly like a
+            # quiet machine and is not one.
+            if note:
+                print(note)
             return 0
         result = actions.kill_background(name, projects=desk, dry_run=dry)
         # What, not how many. A dry run that prints a column of pid numbers
@@ -531,6 +543,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{verb} {plural(result['sessions'], 'orphan')} {where}, "
               f"{plural(result['pids'], 'process')}, about "
               f"{fmt_mb(result['mb'])}.")
+        if note:
+            print(note)
         if dry:
             print("Nothing was signalled. Run the same command without -n "
                   "to do it.")

@@ -14,7 +14,7 @@ from unittest import mock
 
 from _helpers import ps_row, ps_table
 
-from workmap import config, model, procs, scan
+from workmap import config, model, multiplexer, procs, scan
 from workmap.config import ProjectId, ProjectIndex
 from workmap.model import classify_cmd
 
@@ -51,6 +51,7 @@ def scan_with(ps_output, roots, *, terminal_ok=True, cwd=None, tabs=(),
              scan, "cwd_for_pids",
              side_effect=lambda pids: ({p: cwd for p in pids} if cwd else {})), \
          mock.patch.object(scan, "cwd_for_pid", return_value=cwd), \
+         mock.patch.object(multiplexer, "unix_socket_paths", return_value={}), \
          mock.patch.object(scan, "profile_for", return_value="Basic"):
         return scan.build_projects()
 

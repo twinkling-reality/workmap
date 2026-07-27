@@ -9,7 +9,7 @@ import tty
 
 from .. import actions, procs, scan, terminal
 from ..themes import PROFILE_ANSI
-from ..model import Project, Session, fmt_mb, fmt_mem, plural
+from ..model import Project, Session, fmt_mb, fmt_mem, held_note, plural
 from ..config import SESSION_VISIBLE, roots_advice
 from ..model import clean_label
 from .text import (ALT_OFF, ALT_ON, AMBER, BOLD, BORDER, CLEAR_LINE, DIM, GOOD,
@@ -51,6 +51,7 @@ class Desk:
         self.blocked = ""  # why Terminal couldn't be read, if it couldn't
         self.blocked_fix = ""  # and what the reader can do about that one
         self.advice = ""   # why nothing can be an orphan, if nothing can
+        self.held = ""     # why something running is not on the desk
         self._fd = sys.stdin.fileno()
         self._old = None
 
@@ -60,7 +61,9 @@ class Desk:
         keep = self.current().name if self.current() else None
         cleared = self.cursor < 0
         # One build_projects() pass (snapshot() would scan again for dict export).
-        self.projects = [p for p in scan.build_projects() if p.sessions]
+        held: list = []
+        self.projects = [p for p in scan.build_projects(held=held)
+                         if p.sessions]
         # Immediately: every driver call writes the same status global, and
         # list_profiles() below is cheaper than the desk query and can succeed
         # where it failed. Reading afterwards erased the failure this field
@@ -78,6 +81,8 @@ class Desk:
         self.blocked = "" if status["ok"] else status["reason"]
         self.blocked_fix = "" if status["ok"] else status.get("fix", "")
         self.advice = terminal.unsupported_host() or roots_advice()
+        # Why the desk is shorter than the machine, if it is.
+        self.held = held_note(held)
         if cleared:
             self.cursor = -1
         elif keep is not None:
@@ -489,6 +494,12 @@ class Desk:
             note = [f" {AMBER}{cell(self.advice, max(0, cols - 2))}{RESET}"]
         elif self.message and self.projects:
             note = [f" {GOOD}{cell(self.message, max(0, cols - 2))}{RESET}"]
+        elif self.held:
+            # Above the legend, because the legend explains a word that is on
+            # screen and this explains something that is not. A desk with
+            # nothing on it and a desk whose orphans are all inside a tmux
+            # pane drew the same picture.
+            note = [f" {AMBER}{cell(self.held, max(0, cols - 2))}{RESET}"]
         elif self.bg_all:
             # The row above the commands was a blank line for spacing. It is
             # better spent saying what the word on those rows means: the first

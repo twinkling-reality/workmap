@@ -240,6 +240,43 @@ def cwd_for_pids(pids: list[int]) -> dict[int, Path]:
     return out
 
 
+def unix_socket_paths(pids: list[int]) -> dict[int, list[str]]:
+    """Which unix-domain sockets each of these processes is listening on.
+
+    cwd_for_pids() batched the same way for the same reason: one lsof, not one
+    per pid. This one answers "where do I talk to that server", which is how
+    panes.py reaches a multiplexer without guessing at a socket directory.
+
+    Only names that are paths are kept. lsof reports the other end of a
+    connected socket as a kernel address (`->0xcfedb109393bb6a6`), which names
+    nothing anything can be asked through.
+    """
+    out: dict[int, list[str]] = {}
+    uniq = [p for p in dict.fromkeys(pids) if p]
+    if not uniq:
+        return out
+    for i in range(0, len(uniq), 40):
+        chunk = uniq[i:i + 40]
+        raw = run_partial(
+            ["lsof", "-a", "-U", "-p", ",".join(str(p) for p in chunk), "-Fn"],
+            timeout=6.0,
+        )
+        cur_pid: int | None = None
+        for line in raw.splitlines():
+            if line.startswith("p"):
+                try:
+                    cur_pid = int(line[1:])
+                except ValueError:
+                    cur_pid = None
+            elif line.startswith("n") and cur_pid is not None:
+                name = line[1:]
+                # One socket can appear on several descriptors, so the same
+                # path comes back more than once and would be asked twice.
+                if name.startswith("/") and name not in out.get(cur_pid, ()):
+                    out.setdefault(cur_pid, []).append(name)
+    return out
+
+
 def mem_summary() -> dict:
     free_mb: int | str = "?"
     swap_mb: str = "?"

@@ -9,8 +9,9 @@ resolved paths and read the configured roots: deciding which project a
 directory belongs to is a question about a disk, so it has gone to config.py
 where the disk already lives. See config.ProjectIndex.
 
-What is answered here is what kind of work a process is doing, which is
-classify_cmd() and the rules around it."""
+Two questions are answered here and they are worth keeping apart. What kind of
+work a process is doing, which is classify_cmd() and the rules around it. And
+what still has a claim on it, which is Hold."""
 from __future__ import annotations
 
 import re
@@ -95,6 +96,105 @@ class Project:
 
 def tty_short(tty: str) -> str:
     return tty.replace("/dev/", "") if tty else ""
+
+
+@dataclass(frozen=True)
+class Hold:
+    """A live thing with a claim on a process, and why it has one.
+
+    The orphan sweep asks one question of every process it recognises: is
+    there still a way back to this. A hold is a yes, and the shape of the yes
+    matters, because the three that exist are not the same kind of fact:
+
+      app          it belongs to a running application, so it was never a
+                   terminal session at all. Quitting it is useless, the
+                   application respawns it, and harmful, it force-quits part
+                   of something live.
+      window       a Terminal window has it. Somebody is sitting there.
+      pane         a multiplexer pane has it. Somebody can sit there: a
+                   detached session is still one `tmux attach` away, which is
+                   exactly what an orphan is not.
+      multiplexer  a multiplexer is running and could not be asked what it is
+                   holding, so it is treated as holding everything under it.
+
+    That last one is the reason this is a record rather than the set of pids
+    it replaced. A set can say "held" and "not held" and cannot say "I could
+    not find out", so the code answered the third case by permanently treating
+    every multiplexer server as a pane. Naming it makes the fallback both
+    conservative and temporary: the moment tmux answers, the server stops
+    holding anything and its panes hold their own.
+
+    `why` is a sentence rather than a code because the desk shows it. It is
+    written to follow a count: "2 processes are ...".
+
+    `needs_tty` narrows a claim to the processes its holder is *showing*. It
+    exists for one measured shape: a tmux server that answered gives a pty to
+    everything it displays and to nothing it merely runs, so a `run-shell -b`
+    job comes back with no controlling terminal (measured: tty `??`) while
+    everything in a pane has one. Without it, removing the server's blanket
+    claim would also uncover a `display-popup` job, which is on somebody's
+    screen at the time.
+    """
+    pid: int
+    kind: str
+    why: str
+    needs_tty: bool = False
+
+
+# Every kind, least specific first. Which claim a pid keeps when two of them
+# reach it is decided by this order and not by which line ran last.
+SPECIFIC = ("app", "window", "multiplexer", "shown", "pane")
+
+# Holds worth telling the reader about: the ones whose holder is not itself on
+# the desk. Every Terminal window is already a row, and an application is not
+# workmap's business, so naming either would be noise. Everything a
+# multiplexer holds is neither shown nor out of scope, which makes it the one
+# case where "nothing here" and "hidden because something has it" look
+# identical and are not. A kind not listed here says nothing, which is the
+# right default for one nobody has thought about yet.
+REPORTABLE_HOLDS = frozenset({"pane", "shown", "multiplexer"})
+
+
+def strongest(seen: "Hold | None", fresh: Hold) -> Hold:
+    """Of two claims on one pid, the one that says more.
+
+    A pid can attract two. Terminal.app's own process is both a running
+    application and the emulator, and a tmux server inside another one's pane
+    is both a multiplexer nobody could ask and a pane somebody can reach.
+    Under the flat set of pids this replaced, the overlap was invisible and
+    harmless; now that each claim carries a sentence the desk shows, which one
+    survives is an answer on screen, and deciding it by which line of
+    build_projects() ran last is the trap two configured roots used to set.
+    """
+    if seen is None:
+        return fresh
+    return fresh if SPECIFIC.index(fresh.kind) > SPECIFIC.index(seen.kind) else seen
+
+
+def holder(pid: int, holds: dict, parent_of: dict, *,
+           on_a_tty: bool = True) -> "Hold | None":
+    """What has a claim on this process, walking up from it. None if nothing.
+
+    The nearest claim wins, which is what makes its `why` true: a pane inside
+    a Terminal window is a better answer than the window.
+
+    `on_a_tty` is whether the process being asked about has a controlling
+    terminal. A `needs_tty` claim does not reach one that has none, and the
+    walk carries on past it rather than stopping, because a claim that does
+    not apply is not an answer.
+
+    Bounded by a `seen` set rather than by trusting the table to be a tree:
+    `ps` is a snapshot of a moving target and its parent links can disagree
+    with themselves.
+    """
+    seen: set = set()
+    while pid and pid > 1 and pid not in seen:
+        hit = holds.get(pid)
+        if hit is not None and (on_a_tty or not hit.needs_tty):
+            return hit
+        seen.add(pid)
+        pid = parent_of.get(pid, 0)
+    return None
 
 
 def executable_of(cmd: str) -> str:
@@ -512,6 +612,34 @@ def plural(n: int, noun: str) -> str:
         return f"{n} {noun}"
     ending = "es" if noun.endswith(("s", "x", "z", "ch", "sh")) else "s"
     return f"{n} {noun}{ending}"
+
+
+def held_note(held: list) -> str:
+    """One line saying why something running is not on the desk. "" if none.
+
+    The desk could say "nothing is running without a window" and be describing
+    two different machines: one with nothing to quit, and one where a tmux
+    pane has the thing you were looking for. They read identically, and only
+    one of them means everything is fine.
+
+    A multiplexer that could not be asked comes first when both are true. A
+    pane holding something is the tool working; not being able to ask is the
+    tool admitting it cannot see, which is the more urgent of the two and the
+    only one that gets better if you try again.
+    """
+    if not held:
+        return ""
+    unasked = [h for h in held if h.kind == "multiplexer"]
+    if unasked:
+        names = sorted({h.why.split(",", 1)[0].replace("inside ", "")
+                        for h in unasked})
+        which = " and ".join(names) or "a terminal multiplexer"
+        verb = "is" if len(unasked) == 1 else "are"
+        return (f"{plural(len(unasked), 'process')} {verb} inside {which}, "
+                f"which could not say what it is holding.")
+    verb, them = ("is", "it") if len(held) == 1 else ("are", "they")
+    return (f"{plural(len(held), 'process')} {verb} open in a tmux pane, "
+            f"so {them} {verb} not orphaned.")
 
 
 def fmt_mb(mb: int) -> str:

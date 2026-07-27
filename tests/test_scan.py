@@ -165,8 +165,8 @@ class Layering(unittest.TestCase):
     """
 
     # Each may import only from the ones above it.
-    LAYERS = ["themes", "audit", "config", "model", "procs", "drivers",
-              "terminal", "scan", "layout", "actions", "tui"]
+    LAYERS = ["themes", "audit", "config", "model", "procs",
+              "multiplexer", "drivers", "terminal", "scan", "layout", "actions", "tui"]
 
     # Entry points and leaves that sit outside the stack, by design. Nothing
     # in the stack may import one, or they are not leaves.
@@ -278,6 +278,56 @@ class Layering(unittest.TestCase):
         is the same check run against a file that does speak AppleScript."""
         body = REPO.joinpath("workmap", "drivers", "apple_terminal.py").read_text()
         self.assertTrue("tell application" in body or "osascript" in body)
+
+    @staticmethod
+    def runs_a_multiplexer(path: Path) -> list:
+        """Every place this file hands a multiplexer's name to a runner.
+
+        A grep for "tmux" would be useless: model.py lists the multiplexers by
+        name, scan.py explains them at length, and this file names them
+        twice. The seam is about *running* one, so read the calls: any
+        run/run_safe/run_partial/subprocess.* whose first argument is a list
+        whose first element names a program in model.MULTIPLEXERS.
+        """
+        from workmap.model import MULTIPLEXERS, _program_name
+        found = []
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if name not in ("run", "run_safe", "run_partial", "check_output",
+                            "Popen", "call"):
+                continue
+            first = node.args[0]
+            if not isinstance(first, (ast.List, ast.Tuple)) or not first.elts:
+                continue
+            head = first.elts[0]
+            if isinstance(head, ast.Constant) and isinstance(head.value, str):
+                if _program_name(head.value) in MULTIPLEXERS:
+                    found.append(f"{path.name}:{node.lineno}")
+        return found
+
+    def test_only_one_module_runs_a_multiplexer(self):
+        """The same seam as the AppleScript one, one layer along.
+
+        `drivers/` is the only place that speaks to an application;
+        `multiplexer.py` is the only place that speaks to tmux. Written as a
+        check rather than a sentence in a docstring, because the last time
+        this repository described a boundary in prose the description was
+        false for months.
+        """
+        offenders = []
+        for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
+            if path.name == "multiplexer.py":
+                continue
+            offenders += self.runs_a_multiplexer(path)
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_the_multiplexer_check_can_actually_fail(self):
+        """The check above is only worth having if it catches something."""
+        found = self.runs_a_multiplexer(
+            REPO.joinpath("workmap", "multiplexer.py"))
+        self.assertTrue(found, "it does not even see the one place that does")
 
     def test_the_rules_cannot_run_or_signal_anything(self):
         """The rules that decide what a process is are the rules that decide

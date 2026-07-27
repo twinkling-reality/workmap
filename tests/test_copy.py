@@ -419,5 +419,67 @@ class TheReadmeImages(unittest.TestCase):
         self.assertIn("no Terminal window left to close", body)
 
 
+class SayingWhySomethingIsNotOnTheDesk(unittest.TestCase):
+    """"Nothing is running without a window" described two machines.
+
+    One with nothing to quit, and one where a tmux pane is holding the thing
+    you were looking for. They read identically and only one of them means
+    everything is fine.
+    """
+
+    @staticmethod
+    def holds(*kinds):
+        return [model.Hold(pid=100 + i, kind=k, why=w)
+                for i, (k, w) in enumerate(kinds)]
+
+    def test_a_quiet_machine_says_nothing_extra(self):
+        self.assertEqual(model.held_note([]), "")
+
+    def test_a_pane_holding_something_says_so_and_defines_the_word(self):
+        note = model.held_note(self.holds(("pane", "open in tmux work:0.0")))
+        self.assertEqual(note, "1 process is open in a tmux pane, "
+                               "so it is not orphaned.")
+        note = model.held_note(self.holds(("pane", "a"), ("pane", "b")))
+        self.assertEqual(note, "2 processes are open in a tmux pane, "
+                               "so they are not orphaned.")
+
+    def test_not_being_able_to_ask_comes_first_and_names_the_program(self):
+        """A pane holding something is the tool working. Not being able to
+        ask is the tool saying it cannot see, which is the one worth reading
+        first and the only one that gets better if you try again."""
+        note = model.held_note(self.holds(
+            ("pane", "open in tmux work:0.0"),
+            ("multiplexer", "inside screen, which could not say what it holds"),
+        ))
+        self.assertEqual(note, "1 process is inside screen, which could not "
+                               "say what it is holding.")
+
+    def test_it_reads_as_a_sentence_at_every_count(self):
+        for n in (1, 2, 5):
+            for kind in ("pane", "multiplexer"):
+                with self.subTest(n=n, kind=kind):
+                    note = model.held_note(self.holds(*[(kind, "inside tmux, x")] * n))
+                    self.assertTrue(note.endswith("."), note)
+                    self.assertEqual(note[0].upper(), note[0])
+                    self.assertNotIn("(s)", note)
+                    self.assertNotIn("—", note)
+                    self.assertNotIn("leftover", note)
+
+    def test_the_kill_command_says_it_instead_of_reporting_all_clear(self):
+        """The one place an all clear can be a lie."""
+        held = self.holds(("multiplexer", "inside tmux, which could not say "
+                                          "what it holds"))
+        out = io.StringIO()
+        with mock.patch.object(cli.scan, "build_projects",
+                               side_effect=lambda **kw: (
+                                   kw.get("held", []).extend(held) or [])), \
+             mock.patch.object(cli.scan, "background_sessions", return_value=[]), \
+             redirect_stdout(out):
+            cli.main(["kill", "-n"])
+        text = out.getvalue()
+        self.assertIn("nothing to quit", text)
+        self.assertIn("could not say what it is holding", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
