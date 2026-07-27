@@ -11,11 +11,11 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import procs, terminal
-from .config import (LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for,
-                     same_name)
+from .config import (LEFTOVER_FLOOR_MB, build_project_index, load_config,
+                     profile_for, same_name)
 from .model import (SHELLS, Project, Session, _program_name, classify_cmd,
                     clean_label, is_gui_app, is_multiplexer, is_self_process,
-                    path_in_cmd, project_from_path, tty_short)
+                    tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
                     footprint_by_pid, process_snapshot, tree_mb)
 
@@ -68,29 +68,16 @@ def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
     return pretty
 
 
-def under_a_root(path: Path) -> bool:
-    """Is this path inside somewhere the user calls a project directory?"""
-    try:
-        resolved = path.resolve()
-    except OSError:
-        resolved = path
-    for root in ROOTS:
-        try:
-            root_r = root.resolve()
-        except OSError:
-            root_r = root
-        if resolved == root_r:
-            return True
-        try:
-            resolved.relative_to(root_r)
-            return True
-        except ValueError:
-            continue
-    return False
-
-
 def build_projects() -> list[Project]:
+    """The desk: every project with something running, and what it is holding.
+
+"""
     cfg = load_config()
+    # One directory listing per configured root, and one resolve() per project
+    # in them. Measured at 2ms for 44 projects against a scan of about a
+    # second, which is what it costs to be able to answer for a project
+    # reached through a symlink. See config.ProjectIndex.
+    index = build_project_index()
     # `top` and AppleScript each cost about a second and neither needs the
     # other, so the memory sample runs while Terminal is being queried.
     mem_sample: dict[int, int] = {}
@@ -157,15 +144,22 @@ def build_projects() -> list[Project]:
             cwd = cwd_by_pid.get(r["pid"])
             if cwd:
                 break
-        name, path = project_from_path(cwd)
+        # A window belongs on the desk wherever it is, so a directory that is
+        # not a project still gets somewhere to go. An orphan gets no such
+        # fallback: no project means not offered, which is the safe direction.
+        found = index.of_path(cwd)
+        name, path = ((found.name, found.path) if found
+                      else index.bucket_for(cwd))
         if cwd is None and tab["title"]:
+            # Terminal puts the working directory in front of its own title,
+            # so a tab whose processes will not say where they are can still
+            # be placed by what it is called. Through the index like every
+            # other reading of a name, so it can only name a project that is
+            # there: it used to accept any directory at all under a root.
             prefix = tab["title"].split("—", 1)[0].strip()
-            if prefix and prefix != Path.home().name:
-                for root in ROOTS:
-                    cand = root / prefix
-                    if cand.is_dir():
-                        name, path = prefix, cand
-                        break
+            named = index.named(prefix) if prefix else None
+            if named is not None:
+                name, path = named.name, named.path
 
         label = "shell"
         session_pids: set[int] = set()
@@ -250,7 +244,7 @@ def build_projects() -> list[Project]:
             pid = parent_of.get(pid, 0)
         return False
 
-    # Only tree *roots* are leftovers. Walking rows in ps order and claiming
+    # Only tree *roots* are orphans. Walking rows in ps order and claiming
     # greedily made this depend on pid ordering: a child whose pid is lower
     # than its parent's (they wrap around) got claimed first, and the parent
     # was then skipped for overlapping. It reported a subtree and left the
@@ -290,20 +284,16 @@ def build_projects() -> list[Project]:
         # directory would have placed outside every root. Reading a project
         # out of an argument is the mistake this codebase keeps finding; it
         # stays only as the fallback for a process whose cwd cannot be read.
-        path = cwd_by_candidate.get(pid) or path_in_cmd(cmd)
-        if path is None:
+        #
+        # An orphan belongs to a project, and no project means it is not
+        # offered. That used to be two questions with two different answers,
+        # "is it under a root" and "which project is it in", and a path could
+        # pass the first and be given a project by the second that does not
+        # exist. One lookup now, and None is a real answer.
+        project = index.of_path(cwd_by_candidate.get(pid)) or index.in_cmd(cmd)
+        if project is None:
             continue
-        if not under_a_root(path):
-            # A leftover belongs to a project, and a project is a directory
-            # under a configured root. Without this, any classified process
-            # anywhere on the machine became a project named after whatever
-            # directory it happened to sit in, and was offered for killing.
-            # On a machine with no roots configured at all, that is every
-            # classified process there is.
-            continue
-        name, proj_path = project_from_path(path)
-        if name in ("home", "other") and path_in_cmd(cmd) is None:
-            continue
+        name, proj_path = project.name, project.path
         pids = descendant_pids(pid, kids)
         if pids & claimed_pids:
             continue

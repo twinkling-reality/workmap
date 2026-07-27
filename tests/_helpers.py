@@ -26,6 +26,7 @@ _CONFIG = Path(tempfile.mkdtemp(prefix="workmap-test-config-"))
 _config.CONFIG_DIR = _CONFIG
 _config.CONFIG_PATH = _CONFIG / "projects.json"
 
+from workmap.config import ProjectId, ProjectIndex  # noqa: E402
 from workmap.model import Project, Session  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -43,6 +44,22 @@ def bare_desk():
     """
     from workmap.tui.app import Desk
     return Desk()
+
+
+def index_for(root, *names) -> ProjectIndex:
+    """A ProjectIndex over projects that do not have to be on disk.
+
+    config.build_project_index() reads real directories, which is the point of
+    it and is covered by its own tests against a real tree, symlinks and all.
+    A scan test is about what the scanner does with the answer, so it gets the
+    answer handed over instead and can keep talking about /Users/x/dev/app
+    without creating one.
+    """
+    root = Path(root)
+    return ProjectIndex(
+        [ProjectId(name=n, path=root / n, real=root / n) for n in names],
+        home=Path.home(),
+    )
 
 
 def sess(kind="bg", label="codex", mb=100, pids=None, wid=None) -> Session:

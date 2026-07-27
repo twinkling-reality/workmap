@@ -14,13 +14,33 @@ from unittest import mock
 
 from _helpers import ps_row, ps_table
 
-from workmap import model, procs, scan
-from workmap.model import classify_cmd, project_from_path
+from workmap import config, model, procs, scan
+from workmap.config import ProjectId, ProjectIndex
+from workmap.model import classify_cmd
 
 
-def scan_with(ps_output, roots, *, terminal_ok=True, cwd=None, tabs=()):
-    with mock.patch.object(model, "ROOTS", list(roots)), \
-         mock.patch.object(scan, "ROOTS", list(roots)), \
+def index(*projects) -> ProjectIndex:
+    """An index over (root, name) pairs, without needing them on disk."""
+    return ProjectIndex(
+        [ProjectId(name=name, path=Path(root) / name, real=Path(root) / name)
+         for root, name in projects],
+        home=Path.home(),
+    )
+
+
+def scan_with(ps_output, roots, *, terminal_ok=True, cwd=None, tabs=(),
+              projects=()):
+    """build_projects() over a fixed process table.
+
+    `projects` names the (root, name) pairs that are on the disk. It is
+    separate from `roots` on purpose: a root is where the user says projects
+    live, and a project is a directory that is actually there. The two used to
+    be the same fact, which is how a path under a root got a project that did
+    not exist.
+    """
+    with mock.patch.object(scan, "build_project_index",
+                           return_value=index(*projects)), \
+         mock.patch.object(config, "ROOTS", list(roots)), \
          mock.patch.object(scan.terminal, "list_terminal_tabs",
                            return_value=list(tabs)), \
          mock.patch.object(scan.terminal, "terminal_status",
@@ -89,25 +109,34 @@ class NoRootsConfigured(unittest.TestCase):
         self.assertIn("/gone", advice)
         self.assertNotIn(str(here), advice, "the one that works is not news")
 
-    def test_project_from_path_still_answers(self):
-        with mock.patch.object(model, "ROOTS", []):
-            name, path = project_from_path(Path("/opt/things/api"))
-        self.assertEqual(name, "api")
+    def test_no_path_at_all_is_a_project(self):
+        """With nothing on disk to be a project, nothing is one.
 
-    def test_a_home_directory_project_is_not_a_project(self):
-        with mock.patch.object(model, "ROOTS", []):
-            self.assertEqual(project_from_path(Path.home())[0], "home")
-            self.assertEqual(project_from_path(Path.home() / "notes")[0], "home")
+        This used to answer "api" for /opt/things/api with no roots
+        configured: the name was read off the path itself, so every directory
+        on the machine was a project waiting for something to run in it.
+        """
+        empty = index()
+        self.assertIsNone(empty.of_path(Path("/opt/things/api")))
+        self.assertIsNone(empty.of_path(Path.home()))
+
+    def test_a_window_somewhere_that_is_not_a_project_still_gets_a_bucket(self):
+        """A window belongs on the desk wherever it is; an orphan does not."""
+        empty = index()
+        self.assertEqual(empty.bucket_for(Path.home())[0], "home")
+        self.assertEqual(empty.bucket_for(Path.home() / "notes")[0], "home")
+        self.assertEqual(empty.bucket_for(Path("/opt/things/api"))[0], "api")
+        self.assertEqual(empty.bucket_for(None)[0], "other")
 
     def test_a_home_reached_through_a_symlink_is_still_home(self):
         """The comparison has to be resolved on both sides.
 
-        Everything else in project_from_path compares resolved paths, and this
-        one compared a resolved path against a raw Path.home(). A stock
-        /Users/name is not a symlink so it never showed here; anywhere it is
-        one, every directory beside home became a project named after itself.
-        Caught by running the suite with HOME set to a temp directory, which
-        on macOS is /var/... reached through a symlink to /private/var.
+        A working directory comes back from the kernel already resolved, and
+        this compared it against a raw Path.home(). A stock /Users/name is not
+        a symlink so it never showed here; anywhere it is one, every directory
+        beside home became a project named after itself. Caught by running the
+        suite with HOME set to a temp directory, which on macOS is /var/...
+        reached through a symlink to /private/var.
         """
         import os
         import tempfile
@@ -118,14 +147,14 @@ class NoRootsConfigured(unittest.TestCase):
         self.addCleanup(lambda: real.rmdir() if real.exists() else None)
         self.assertNotEqual(link, link.resolve(), "premise: it is a symlink")
 
-        with mock.patch.object(model, "ROOTS", []), \
+        with mock.patch.object(config, "ROOTS", []), \
              mock.patch.dict(os.environ, {"HOME": str(link)}), \
-             mock.patch.object(model.Path, "home",
-                               staticmethod(lambda: link)):
-            model._resolved_roots.clear()
-            self.addCleanup(model._resolved_roots.clear)
-            self.assertEqual(project_from_path(link)[0], "home")
-            self.assertEqual(project_from_path(real)[0], "home")
+             mock.patch.object(config.Path, "home", staticmethod(lambda: link)):
+            built = config.build_project_index()
+        # A working directory comes back from the kernel resolved, which is
+        # what the index has to match against.
+        self.assertEqual(built.bucket_for(real.resolve())[0], "home")
+        self.assertEqual(built.bucket_for(real.resolve() / "notes")[0], "home")
 
 
 class OutsideEveryRoot(unittest.TestCase):
@@ -136,15 +165,33 @@ class OutsideEveryRoot(unittest.TestCase):
     def test_a_dev_server_in_tmp_is_not_offered_for_killing(self):
         ps = ps_table([dict(pid=700, cmd="node /tmp/scratch/node_modules/"
                                          ".bin/vite")])
-        found = scan_with(ps, [self.ROOT], cwd=Path("/tmp/scratch"))
+        found = scan_with(ps, [self.ROOT], cwd=Path("/tmp/scratch"),
+                          projects=[(self.ROOT, "app")])
         self.assertEqual(leftovers(found), [],
                          "a project is a directory under a root, not anywhere")
 
     def test_the_same_server_under_a_root_is_offered(self):
         ps = ps_table([dict(pid=700, cmd=f"node {self.ROOT}/app/node_modules/"
                                          ".bin/vite")])
-        found = scan_with(ps, [self.ROOT])
+        found = scan_with(ps, [self.ROOT], projects=[(self.ROOT, "app")])
         self.assertEqual(leftovers(found), [("app", "vite")])
+
+    def test_a_directory_under_a_root_that_is_not_a_project_is_not_one(self):
+        """Under a root and being a project were two answers to one question.
+
+        A dot directory, a directory that has been deleted, and the root
+        itself all passed "is it under a root" and were then given a project
+        name by a rule that read the path rather than the disk. `workmap kill`
+        named things `workmap projects` had never listed.
+        """
+        for where in (".cache", "gone", ""):
+            with self.subTest(where=where or "the root itself"):
+                cwd = self.ROOT / where if where else self.ROOT
+                ps = ps_table([dict(pid=700, cmd="node /x/node_modules/"
+                                                 ".bin/vite")])
+                found = scan_with(ps, [self.ROOT], cwd=cwd,
+                                  projects=[(self.ROOT, "app")])
+                self.assertEqual(leftovers(found), [])
 
 
 class SeveralRoots(unittest.TestCase):
@@ -154,27 +201,25 @@ class SeveralRoots(unittest.TestCase):
     B = Path("/Users/someone/oss")
 
     def test_each_root_names_its_own_projects(self):
-        with mock.patch.object(model, "ROOTS", [self.A, self.B]):
-            self.assertEqual(project_from_path(self.A / "api" / "src")[0], "api")
-            self.assertEqual(project_from_path(self.B / "lib")[0], "lib")
+        both = index((self.A, "api"), (self.B, "lib"))
+        self.assertEqual(both.of_path(self.A / "api" / "src").name, "api")
+        self.assertEqual(both.of_path(self.B / "lib").name, "lib")
 
-    def test_the_first_matching_root_wins(self):
-        """Order is precedence, so an ambiguous path must resolve the same way
-        every time rather than by dict iteration luck."""
+    def test_the_answer_does_not_depend_on_iteration_luck(self):
+        """An ambiguous path has to resolve the same way every time."""
+        both = index((self.A, "api"), (self.B, "lib"))
         for _ in range(5):
-            with mock.patch.object(model, "ROOTS", [self.A, self.B]):
-                self.assertEqual(
-                    project_from_path(self.A / "api")[1], self.A / "api")
+            self.assertEqual(both.of_path(self.A / "api").path, self.A / "api")
 
     def test_a_path_under_no_root_is_not_forced_into_one(self):
-        with mock.patch.object(model, "ROOTS", [self.A, self.B]):
-            name, _ = project_from_path(Path("/tmp/scratch"))
-        self.assertEqual(name, "scratch")
+        both = index((self.A, "api"), (self.B, "lib"))
+        self.assertIsNone(both.of_path(Path("/tmp/scratch")))
 
-    def test_leftovers_are_found_under_the_second_root_too(self):
+    def test_orphans_are_found_under_the_second_root_too(self):
         ps = ps_table([dict(pid=500, cmd=f"node {self.B}/lib/node_modules/"
                                           ".bin/vite")])
-        found = scan_with(ps, [self.A, self.B])
+        found = scan_with(ps, [self.A, self.B],
+                          projects=[(self.A, "api"), (self.B, "lib")])
         self.assertEqual(leftovers(found), [("lib", "vite")])
 
 
@@ -197,21 +242,31 @@ class AProjectNameWithASpaceInIt(unittest.TestCase):
     def cmd(self):
         return f"node {self.root}/my project/node_modules/.bin/vite"
 
+    def built(self):
+        with mock.patch.object(config, "ROOTS", [self.root]):
+            return config.build_project_index()
+
     def test_the_whole_name_is_read(self):
-        with mock.patch.object(model, "ROOTS", [self.root]):
-            self.assertEqual(model.path_in_cmd(self.cmd()),
-                             self.root / "my project")
+        self.assertEqual(self.built().in_cmd(self.cmd()).name, "my project")
 
     def test_and_the_orphan_is_filed_under_it(self):
         ps = ps_table([dict(pid=500, cmd=self.cmd())])
-        found = scan_with(ps, [self.root])
+        found = scan_with(ps, [self.root],
+                          projects=[(self.root, "my project"),
+                                    (self.root, "my")])
         self.assertEqual(leftovers(found), [("my project", "vite")])
 
     def test_a_name_with_no_space_is_unaffected(self):
-        with mock.patch.object(model, "ROOTS", [self.root]):
-            self.assertEqual(
-                model.path_in_cmd(f"node {self.root}/my/node_modules/.bin/vite"),
-                self.root / "my")
+        found = self.built().in_cmd(
+            f"node {self.root}/my/node_modules/.bin/vite")
+        self.assertEqual(found.name, "my")
+
+    def test_a_longer_name_starting_the_same_way_is_not_matched(self):
+        """`<root>/my` must not claim `<root>/myself`, which is a different
+        project and only shares a prefix of the string."""
+        (self.root / "myself").mkdir()
+        found = self.built().in_cmd(f"node {self.root}/myself/x/vite")
+        self.assertEqual(found.name, "myself")
 
 
 class WhereItRunsBeatsWhatItSays(unittest.TestCase):
@@ -227,14 +282,29 @@ class WhereItRunsBeatsWhatItSays(unittest.TestCase):
     def test_the_working_directory_wins(self):
         ps = ps_table([dict(pid=500, cmd=f"node /opt/tool/vite "
                                           f"--cache {self.ROOT}/other/.cache")])
-        found = scan_with(ps, [self.ROOT], cwd=self.ROOT / "real")
+        found = scan_with(ps, [self.ROOT], cwd=self.ROOT / "real",
+                          projects=[(self.ROOT, "real"), (self.ROOT, "other")])
         self.assertEqual(leftovers(found), [("real", "vite")])
 
     def test_the_command_line_is_still_the_fallback(self):
         ps = ps_table([dict(pid=500,
                             cmd=f"node {self.ROOT}/app/node_modules/.bin/vite")])
-        found = scan_with(ps, [self.ROOT], cwd=None)
+        found = scan_with(ps, [self.ROOT], cwd=None,
+                          projects=[(self.ROOT, "app")])
         self.assertEqual(leftovers(found), [("app", "vite")])
+
+    def test_an_argument_naming_a_directory_that_is_not_a_project_finds_none(self):
+        """The fallback can only ever answer with a project that is there.
+
+        It used to read the word after a root out of any argument, so a cache
+        directory or a log path named a project into existence and the process
+        was offered for killing under it.
+        """
+        ps = ps_table([dict(pid=500, cmd=f"node /opt/tool/vite "
+                                          f"--cache {self.ROOT}/nosuch/.cache")])
+        found = scan_with(ps, [self.ROOT], cwd=None,
+                          projects=[(self.ROOT, "app")])
+        self.assertEqual(leftovers(found), [])
 
 
 class NestedRoots(unittest.TestCase):
@@ -249,20 +319,21 @@ class NestedRoots(unittest.TestCase):
         one way round a server in ~/dev/Company/api is "api" and the other it
         is "Company", nothing on screen says which happened, and `workmap kill
         api` quietly does nothing on one of the two. Configuring both roots
-        can only mean "these are both places projects live"."""
-        for order in ([self.INNER, self.OUTER], [self.OUTER, self.INNER]):
-            with self.subTest(order=[str(p) for p in order]):
-                with mock.patch.object(model, "ROOTS", order):
-                    name, path = project_from_path(self.INNER / "api" / "web")
-                self.assertEqual(name, "api")
-                self.assertEqual(path, self.INNER / "api")
+        can only mean "these are both places projects live".
+
+        There is no precedence rule left to get wrong: the inner project's own
+        path is simply the longer one above the process, so it matches first.
+        """
+        for order in ([(self.INNER, "api"), (self.OUTER, "solo")],
+                      [(self.OUTER, "solo"), (self.INNER, "api")]):
+            with self.subTest(order=[str(p) for p, _ in order]):
+                found = index(*order).of_path(self.INNER / "api" / "web")
+                self.assertEqual(found.name, "api")
+                self.assertEqual(found.path, self.INNER / "api")
 
     def test_the_outer_root_still_claims_what_is_only_under_it(self):
-        for order in ([self.INNER, self.OUTER], [self.OUTER, self.INNER]):
-            with self.subTest(order=[str(p) for p in order]):
-                with mock.patch.object(model, "ROOTS", order):
-                    name, _ = project_from_path(self.OUTER / "solo" / "src")
-                self.assertEqual(name, "solo")
+        both = index((self.INNER, "api"), (self.OUTER, "solo"))
+        self.assertEqual(both.of_path(self.OUTER / "solo" / "src").name, "solo")
 
     def test_a_root_is_not_offered_as_a_project_inside_another_root(self):
         """`work Company` used to land in the folder holding the projects."""
@@ -280,9 +351,17 @@ class NestedRoots(unittest.TestCase):
         self.assertIn("solo", names)
         self.assertNotIn("Company", names)
 
-    def test_a_root_itself_is_named_after_itself(self):
-        with mock.patch.object(model, "ROOTS", [self.OUTER]):
-            self.assertEqual(project_from_path(self.OUTER)[0], "dev")
+    def test_a_root_itself_is_not_a_project(self):
+        """It used to be one, named after the root.
+
+        `project_dirs()` has always refused to offer a root as a project,
+        because a root holds projects rather than being one. The path rule
+        disagreed, so a dev server started in the root directory itself became
+        a project that `workmap kill` named, `workmap projects` did not list,
+        and `work` could not reach.
+        """
+        one = index((self.OUTER, "solo"))
+        self.assertIsNone(one.of_path(self.OUTER))
 
 
 class OtherPeoplesUsernames(unittest.TestCase):
@@ -372,6 +451,196 @@ class AHomeThatCannotHoldSettings(unittest.TestCase):
         """Reading degrades; writing must not pretend it worked."""
         with self.assertRaises(OSError):
             self.config.save_config({"profiles": {}})
+
+
+class ProjectsOnARealDisk(unittest.TestCase):
+    """The index, built by listing directories that are really there.
+
+    Everything above hands the answer over so a scan test can talk about
+    /Users/someone/dev without creating one. This is the other half: the
+    listing itself, over the shapes a stranger's disk actually has.
+    """
+
+    def setUp(self):
+        import os
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "dev"
+        self.away = Path(tmp.name) / "elsewhere"
+        (self.root / "plain").mkdir(parents=True)
+        (self.away / "offsite").mkdir(parents=True)
+        (self.root / "contextnook").mkdir()
+        (self.root / "contextnook-site").mkdir()
+        (self.root / "my project").mkdir()
+        (self.root / ".hidden").mkdir()
+        (self.root / "notes.txt").write_text("not a directory")
+        os.symlink(self.away / "offsite", self.root / "offsite")
+        os.symlink(self.away / "nothing-here", self.root / "dangling")
+        self.built = self.build([self.root])
+
+    def build(self, roots):
+        with mock.patch.object(config, "ROOTS", list(roots)):
+            return config.build_project_index()
+
+    def names(self):
+        return sorted(p.name for p in self.built.projects)
+
+    def test_a_project_is_a_directory_that_is_there(self):
+        self.assertEqual(self.names(),
+                         ["contextnook", "contextnook-site", "my project",
+                          "offsite", "plain"])
+
+    def test_a_symlinked_project_is_found_by_the_path_a_process_reports(self):
+        """The gap this closes. A working directory comes back from the kernel
+        already resolved, so a server in <root>/offsite says it is in
+        <elsewhere>/offsite, which is under no root and was dropped."""
+        # Resolved, because that is the only spelling a process can give back.
+        reported = (self.away / "offsite").resolve() / "src"
+        found = self.built.of_path(reported)
+        self.assertIsNotNone(found, "an orphan there used to be invisible")
+        self.assertEqual(found.name, "offsite")
+
+    def test_and_work_still_lands_where_you_reached_it_through(self):
+        """The other half of the same fact: the resolved path is what a
+        process reports, and the link is where the person meant to go."""
+        found = self.built.of_path((self.away / "offsite").resolve())
+        self.assertEqual(found.path, self.root / "offsite")
+        self.assertEqual(found.real, (self.away / "offsite").resolve())
+
+    def test_a_sibling_that_only_shares_a_prefix_is_a_different_project(self):
+        """Longest match, by path component and not by string.
+
+        These two are real neighbours on the machine this was written on, and
+        a string prefix would put every orphan in the second under the first.
+        """
+        deeper = self.built.of_path(self.root / "contextnook-site" / "src")
+        self.assertEqual(deeper.name, "contextnook-site")
+
+    def test_and_a_sibling_that_is_not_a_project_belongs_to_nobody(self):
+        """The case a longest-first walk cannot cover on its own.
+
+        With both neighbours indexed, whichever way the comparison is written
+        the longer one is tried first and wins. The comparison only shows its
+        hand when the longer one is absent: by string, a server in
+        `contextnook-site` is then filed under `contextnook` and
+        `workmap kill contextnook` signals somebody else's work.
+        """
+        import shutil
+        shutil.rmtree(self.root / "contextnook-site")
+        built = self.build([self.root])
+        self.assertIsNone(built.of_path(self.root / "contextnook-site" / "src"))
+        self.assertIsNotNone(built.of_path(self.root / "contextnook" / "src"))
+
+    def test_the_root_itself_and_a_dot_directory_are_not_projects(self):
+        for where in (self.root, self.root / ".hidden",
+                      self.root / "gone", self.root / "notes.txt"):
+            with self.subTest(where=where.name or "the root"):
+                self.assertIsNone(self.built.of_path(where))
+
+    def test_a_dangling_symlink_is_not_a_project(self):
+        self.assertNotIn("dangling", self.names())
+
+    def test_a_link_to_the_place_projects_live_is_not_a_project(self):
+        """A symlink may leave its root, which is the point of supporting one.
+        It may not come back out above it, or land on the home directory:
+        both of those are somewhere projects live rather than one of them, and
+        following the link made every directory in there part of one project.
+        """
+        import os
+        os.symlink(self.root.parent, self.root / "up")
+        os.symlink(Path.home(), self.root / "dotfiles")
+        os.symlink(self.root, self.root / "self")
+        built = self.build([self.root])
+        for name in ("up", "dotfiles", "self"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, [p.name for p in built.projects])
+        self.assertIsNone(built.of_path(Path.home() / "Downloads"),
+                          "a dev server in the home folder is nobody's orphan")
+        self.assertIn("offsite", [p.name for p in built.projects],
+                      "a link that leaves the root sideways is still a project")
+
+    def test_two_roots_with_the_same_name_both_keep_their_orphans(self):
+        """Only one can answer to a typed name; both can hold work.
+
+        The listing was keyed by name, so with an `api` under each of two
+        roots the second one's projects were dropped outright: every orphan
+        under it was invisible, permanently and silently.
+        """
+        other = self.root.parent / "oss"
+        (other / "plain").mkdir(parents=True)
+        (other / "solo").mkdir()
+        built = self.build([self.root, other])
+        self.assertEqual(built.of_path(self.root / "plain" / "x").path,
+                         self.root / "plain")
+        self.assertEqual(built.of_path(other / "plain" / "x").path,
+                         other / "plain")
+        with mock.patch.object(config, "ROOTS", [self.root, other]):
+            offered = dict(config.project_dirs())
+        self.assertEqual(offered["plain"], self.root / "plain",
+                         "a typed name can only go one place, the first root")
+        self.assertIn("solo", offered)
+
+    def test_a_command_line_can_only_name_a_project_that_is_there(self):
+        """The fallback for a process whose working directory cannot be read.
+
+        Anchored on the project's whole path, so a project called `dev` or
+        `api` cannot be matched out of the middle of a flag value, and a
+        directory that is not a project cannot be named into being one.
+        """
+        cmd = f"node {self.root}/my project/node_modules/.bin/vite"
+        self.assertEqual(self.built.in_cmd(cmd).name, "my project")
+        self.assertIsNone(
+            self.built.in_cmd(f"node /opt/tool/vite --cache {self.root}/gone/x"))
+        self.assertIsNone(self.built.in_cmd("node /opt/plain/x/vite"),
+                          "a project name loose in another path is not a match")
+
+    def test_a_command_line_match_has_to_end_where_the_project_does(self):
+        """`<root>/plain` must not be read out of `<root>/plainer`.
+
+        The match is anchored on the project's whole path, so the only way to
+        get this wrong is to stop checking what follows it. A directory that
+        is not a project then borrows the name of the one it starts like, and
+        the orphan is charged to a project it has nothing to do with.
+        """
+        for suffix in ("er/src/x", "-2/src/x"):
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(
+                    self.built.in_cmd(f"node {self.root}/plain{suffix}/vite"))
+        self.assertEqual(
+            self.built.in_cmd(f"node {self.root}/plain/x/vite").name, "plain")
+
+    def test_a_root_nobody_may_read_is_said_out_loud(self):
+        """is_dir() answers True for it and iterdir() does not.
+
+        Those are different questions and only the second is the one the tool
+        depends on, so a folder whose permissions changed was reported as fine
+        while every project in it and every orphan under it vanished.
+        """
+        import os
+        shut = self.root.parent / "locked"
+        shut.mkdir()
+        (shut / "api").mkdir()
+        os.chmod(shut, 0o000)
+        self.addCleanup(os.chmod, shut, 0o755)
+        self.assertTrue(shut.is_dir(), "premise: it still looks like a folder")
+        built = self.build([self.root, shut])
+        self.assertEqual(built.unreadable, [shut])
+        with mock.patch.object(config, "ROOTS", [self.root, shut]):
+            advice = config.roots_advice()
+        self.assertIn(str(shut), advice)
+        self.assertIn("can't be read", advice)
+
+    def test_the_same_name_spelled_two_ways_is_one_project(self):
+        """macOS filesystems disagree about whether "é" is one character."""
+        import unicodedata
+        composed = unicodedata.normalize("NFC", "café-api")
+        decomposed = unicodedata.normalize("NFD", "café-api")
+        (self.root / composed).mkdir()
+        built = self.build([self.root])
+        self.assertIsNotNone(built.named(decomposed))
+        self.assertIsNotNone(built.named(composed))
+        self.assertIsNone(built.named("cafe-api"))
 
 
 if __name__ == "__main__":

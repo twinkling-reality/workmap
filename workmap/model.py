@@ -1,22 +1,23 @@
-"""Data shapes and the classification rules.
+"""Data shapes, and what a process is.
 
-Nothing here runs a program or signals one, which is the property that
-matters: the rules that decide what a process *is* are the rules that decide
-what gets killed, and they are worth being able to test without a machine
-underneath them. Every classification function is a total function of its
-arguments.
+Nothing here runs a program, signals one, or touches a disk, which is the
+property that matters: the rules that decide what a process *is* are the rules
+that decide what gets killed, and they are worth being able to test without a
+machine underneath them. Every function here is a total function of its
+arguments, with no exception. There used to be one, project_from_path(), which
+resolved paths and read the configured roots: deciding which project a
+directory belongs to is a question about a disk, so it has gone to config.py
+where the disk already lives. See config.ProjectIndex.
 
-The exception is honest rather than hidden. project_from_path() asks the
-filesystem to resolve a path and reads the configured roots, because deciding
-which project a directory belongs to is a question about a real disk. It is
-the one function here that a test has to set up rather than just call."""
+What is answered here is what kind of work a process is doing, which is
+classify_cmd() and the rules around it."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import ROOTS, SESSION_VISIBLE
+from .config import SESSION_VISIBLE
 from .themes import PROFILE_SWATCHES
 
 
@@ -96,72 +97,6 @@ def tty_short(tty: str) -> str:
     return tty.replace("/dev/", "") if tty else ""
 
 
-_resolved_roots: dict = {}
-
-
-def _resolve(root: Path) -> Path:
-    """A root's real path, resolved once rather than once per lookup.
-
-    project_from_path() runs for every Terminal tab and every leftover
-    candidate, and it resolved every configured root each time. With forty
-    roots configured that measured 1.3ms a call, which is a syscall storm to
-    answer a question whose answer cannot change during a scan. Keyed on the
-    root itself so patching ROOTS in a test still works.
-    """
-    hit = _resolved_roots.get(root)
-    if hit is None:
-        try:
-            hit = root.resolve()
-        except OSError:
-            hit = root
-        _resolved_roots[root] = hit
-    return hit
-
-
-def roots_most_specific_first() -> list[Path]:
-    """The configured roots, innermost first.
-
-    With both ~/dev and ~/dev/Company set, which one claimed a project used to
-    depend on which was listed first: a server in ~/dev/Company/api was "api"
-    one way round and "Company" the other, and nothing on screen said which
-    had happened, so `workmap kill api` did nothing on half of the two
-    orderings. The more specific root is the one that was meant either way.
-    """
-    return sorted(ROOTS, key=lambda r: len(str(_resolve(r))), reverse=True)
-
-
-def project_from_path(path: Path | None) -> tuple[str, Path | None]:
-    if path is None:
-        return "other", None
-    try:
-        resolved = path.resolve()
-    except Exception:
-        resolved = path
-    for root in roots_most_specific_first():
-        root_r = _resolve(root)
-        if resolved == root_r:
-            return root_r.name, root_r
-        try:
-            rel = resolved.relative_to(root_r)
-        except ValueError:
-            continue
-        parts = rel.parts
-        if not parts:
-            return root_r.name, root_r
-        return parts[0], root_r / parts[0]
-    # Resolved on both sides. Everything above this point compares resolved
-    # paths, and this one line compared a resolved path against a raw
-    # Path.home(), so on any machine whose home directory is reached through a
-    # symlink the "home" bucket simply never matched and every directory
-    # beside it became a project named after itself. Not visible on a stock
-    # /Users/name; visible immediately anywhere else, which is the whole
-    # category of bug this file cannot check by running here.
-    home = _resolve(Path.home())
-    if resolved == home or resolved.parent == home:
-        return "home", home
-    return resolved.name, resolved
-
-
 def executable_of(cmd: str) -> str:
     """Best-effort executable path: everything before the first flag.
 
@@ -169,6 +104,7 @@ def executable_of(cmd: str) -> str:
     spaces ("Codex (Renderer)"), so splitting on space would truncate them.
     """
     return cmd.split(" -", 1)[0].strip()
+
 
 def _executable_names(cmd: str) -> tuple:
     """The names this command's executable could be going by.
@@ -238,6 +174,12 @@ def multiplexer_name(cmd: str) -> str:
     live work for killing. Verified: a `vite` started in a pane under a
     configured root was listed as an orphan and `workmap kill -n` named it,
     while the pane was on screen and attached.
+
+    The name, not just yes or no, because only some of them can be asked what
+    they are holding and multiplexer.py has to know which it is looking at.
+    screen on macOS renames its own server process to `SCREEN` in capitals,
+    which is why this reads through _program_name rather than comparing the
+    token.
 
     Read from the executable, like every other rule here that reads a command
     line, so `screencapture` is not `screen`. Both spellings of it: see
@@ -527,44 +469,6 @@ def classify_cmd(cmd: str) -> str | None:
 
     if program in RUNNERS:
         return f"{program} {runs}" if runs else None
-    return None
-
-
-def path_in_cmd(cmd: str) -> Path | None:
-    """The project directory named in a command line, if one is.
-
-    Only a fallback, for a process whose working directory cannot be read.
-    Where a process is running is a better answer than what is written in its
-    arguments, and scan.build_projects() asks in that order.
-
-    The name used to stop at the first space, so an orphan from
-    `<root>/my project` was filed under a project called `my`: `workmap kill
-    "my project"` reported all clear while `workmap kill my` signalled it.
-    config.addressable() allows spaces and project_dirs() offers such
-    directories, so a name has to be allowed to contain one. Which of `my` and
-    `my project` was meant is a question about the disk, so it asks the disk,
-    longest first, and answers None rather than guessing short.
-    """
-    for root in roots_most_specific_first():
-        prefix = str(root) + "/"
-        idx = cmd.find(prefix)
-        if idx < 0:
-            continue
-        rest = cmd[idx + len(prefix):].split("/", 1)[0].split("\n", 1)[0]
-        words = [w for w in rest.split(" ") if w]
-        if not words:
-            continue
-        for n in range(len(words), 0, -1):
-            name = " ".join(words[:n])
-            try:
-                if (root / name).is_dir():
-                    return root / name
-            except OSError:
-                break
-        # No directory answered, so there is nothing better than the first
-        # word. That is what this always did; it is only a guess now, and it
-        # is only reached when the disk cannot settle it.
-        return root / words[0]
     return None
 
 

@@ -74,12 +74,13 @@ class Classification(unittest.TestCase):
                          "Refactoring the thing")
         self.assertEqual(model.clean_label("-zsh"), "shell")
 
-    def test_project_from_path_uses_roots(self):
+    def test_a_path_is_placed_by_the_project_it_is_in(self):
+        from _helpers import index_for
         root = Path("/tmp/wm-roots")
-        with mock.patch.object(model, "ROOTS", [root]):
-            self.assertEqual(
-                model.project_from_path(root / "seorak" / "web")[0], "seorak")
-        self.assertEqual(model.project_from_path(None)[0], "other")
+        index = index_for(root, "seorak")
+        self.assertEqual(index.of_path(root / "seorak" / "web").name, "seorak")
+        self.assertIsNone(index.of_path(None))
+        self.assertEqual(index.bucket_for(None)[0], "other")
 
     def test_no_hardcoded_username_anywhere(self):
         offenders = [p.name for p in REPO.joinpath("workmap").rglob("*.py")
@@ -281,13 +282,17 @@ class Layering(unittest.TestCase):
     def test_the_rules_cannot_run_or_signal_anything(self):
         """The rules that decide what a process is are the rules that decide
         what gets killed, so they have to be testable without a machine under
-        them. model.py does touch the filesystem, to resolve a path against
-        the configured roots, and says so; what it must never do is act."""
+        them. model.py must never act, and now that project identity has moved
+        to config.py it must never read a disk either: the resolve() and
+        is_dir() calls it used to make were the one exception, and there is no
+        longer one to make room for."""
         for leaf in ("themes.py", "model.py"):
             body = REPO.joinpath("workmap", leaf).read_text()
-            for forbidden in ("subprocess", "os.kill", "signal."):
+            for forbidden in ("subprocess", "os.kill", "signal.",
+                              ".resolve()", ".is_dir()", ".iterdir()",
+                              ".exists()", "open("):
                 self.assertNotIn(forbidden, body,
-                                 f"{leaf} can act on the machine")
+                                 f"{leaf} can reach the machine")
 
 
 if __name__ == "__main__":

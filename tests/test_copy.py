@@ -15,7 +15,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from _helpers import proj, sess
+from _helpers import bare_desk, proj, sess
 
 from workmap import cli, model
 from workmap.tui import app as tui
@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def desk():
-    d = tui.Desk.__new__(tui.Desk)
+    d = bare_desk()
     d.projects = [
         proj("seorak", "Homebrew", [
             sess("window", "Redesign the bottom bar", 862, wid=1),
