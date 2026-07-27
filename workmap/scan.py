@@ -100,7 +100,6 @@ def build_projects() -> list[Project]:
     sampler.start()
     tabs = terminal.list_terminal_tabs()
     rows, kids = process_snapshot()  # one ps pass, not two
-    sampler.join(timeout=15.0)
     by_tty: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         if r["tty"]:
@@ -127,6 +126,11 @@ def build_projects() -> list[Project]:
         for r in by_tty.get(tty_short(tab["tty"]), []):
             tty_pids.append(r["pid"])
     cwd_by_pid = cwd_for_pids(tty_pids)
+
+    # Wait for the memory sample as late as possible: `top` costs about 0.9s
+    # and is now the longest single thing in a scan, so every call above that
+    # does not need it belongs in front of this line rather than behind it.
+    sampler.join(timeout=15.0)
 
     for tab in tabs:
         tty = tty_short(tab["tty"])

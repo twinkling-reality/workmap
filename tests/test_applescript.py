@@ -165,6 +165,56 @@ class EveryScriptBuilder(unittest.TestCase):
             captured(terminal.apply_profile, [int("nope")], "Ocean")
 
 
+class ReadingTheDesk(unittest.TestCase):
+    """Parsing what the listing script prints back.
+
+    The script builds a line-oriented format by hand and window titles go in
+    it, so the separator is the interesting case: a title containing a pipe
+    must not become an extra field.
+    """
+
+    def parse(self, raw: str) -> list[dict]:
+        with mock.patch.object(terminal, "_osascript", return_value=raw):
+            return terminal.list_terminal_tabs()
+
+    def test_a_window_and_its_tabs(self):
+        tabs = self.parse(
+            "WINDOW|101|proj — zsh\n"
+            "TAB|101|/dev/ttys001|profile=Ocean\n"
+            "TAB|101|/dev/ttys002|profile=Grass\n"
+        )
+        self.assertEqual(len(tabs), 2)
+        self.assertEqual(tabs[0]["window_id"], 101)
+        self.assertEqual(tabs[0]["title"], "proj — zsh")
+        self.assertEqual(tabs[0]["tty"], "/dev/ttys001")
+        self.assertEqual([t["profile"] for t in tabs], ["Ocean", "Grass"])
+
+    def test_a_pipe_in_the_title_is_not_a_field_boundary(self):
+        tabs = self.parse("WINDOW|101|a|b|c\nTAB|101|/dev/ttys001|profile=Pro\n")
+        self.assertEqual(tabs[0]["title"], "a|b|c")
+        self.assertEqual(tabs[0]["profile"], "Pro")
+
+    def test_a_pipe_in_the_profile_name_keeps_the_whole_name(self):
+        tabs = self.parse("WINDOW|9|t\nTAB|9|/dev/ttys001|profile=we|ird\n")
+        self.assertEqual(tabs[0]["profile"], "we|ird")
+
+    def test_missing_tty_or_profile_is_empty_not_a_crash(self):
+        tabs = self.parse("WINDOW|9|t\nTAB|9||profile=\n")
+        self.assertEqual(tabs[0]["tty"], "")
+        self.assertEqual(tabs[0]["profile"], "")
+
+    def test_a_tab_whose_window_was_never_announced(self):
+        tabs = self.parse("TAB|77|/dev/ttys001|profile=Pro\n")
+        self.assertEqual(tabs[0]["title"], "")
+
+    def test_an_empty_answer_is_an_empty_desk(self):
+        self.assertEqual(self.parse(""), [])
+        self.assertEqual(self.parse("   \n"), [])
+
+    def test_rubbish_does_not_raise(self):
+        self.assertEqual(self.parse("not a line\nWINDOW|notanumber|x\n"), [])
+
+
 class ClosingWindows(unittest.TestCase):
     """close_windows() reports what closed, not what it asked to close.
 

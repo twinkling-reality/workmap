@@ -200,6 +200,15 @@ def list_terminal_tabs() -> list[dict]:
     throws -1728 when tabs open/close mid-scan and blocks Shell menus).
     Skip `busy` / `processes` — ps already has that, and those queries are
     the expensive main-thread work.
+
+    Properties are read for every tab at once rather than a tab at a time.
+    Each property access is an Apple Event onto Terminal's main thread and
+    they cost about 5ms each, so asking per tab made the whole scan scale with
+    the number of tabs open: measured on a real desk, 9 tabs took 0.57s and 49
+    took 3.7s, heading for the timeout below at somewhere under a hundred.
+    `tty of every tab` is one event for the lot, which leaves the cost
+    proportional to windows instead. Same output, verified against the
+    per-tab version on a live desk.
     """
     script = r'''
 tell application "Terminal"
@@ -210,47 +219,49 @@ tell application "Terminal"
   end try
   repeat with wid in widList
     try
-      set w to first window whose id is wid
-      set wname to name of w
-      set out to out & "WINDOW|" & wid & "|" & wname & linefeed
-      set tabCount to count of tabs of w
-      repeat with i from 1 to tabCount
-        try
-          set t to tab i of w
-          set ttyName to ""
-          set setName to ""
-          try
-            set ttyName to tty of t
-          end try
-          try
-            set setName to name of current settings of t
-          end try
-          set out to out & "TAB|" & wid & "|" & ttyName & "|profile=" & setName & linefeed
-        end try
+      set w to window id wid
+      set out to out & "WINDOW|" & wid & "|" & (name of w) & linefeed
+      set ttys to tty of every tab of w
+      set sets to name of current settings of every tab of w
+      repeat with i from 1 to (count of ttys)
+        set tn to item i of ttys
+        set sn to item i of sets
+        if tn is missing value then set tn to ""
+        if sn is missing value then set sn to ""
+        set out to out & "TAB|" & wid & "|" & tn & "|profile=" & sn & linefeed
       end repeat
     end try
   end repeat
   return out
 end tell
 '''
-    raw = _osascript(script, timeout=6.0)
+    # Generous, because the honest reason this takes a while is usually a big
+    # desk rather than a wedged Terminal, and reporting "Terminal isn't
+    # responding" to someone with sixty tabs open would be a lie.
+    raw = _osascript(script, timeout=20.0)
     if not raw.strip():
         return []
     windows: dict[int, str] = {}
     tabs: list[dict] = []
+    # Both record types put the free-text field last and split up to it, so a
+    # window title or a profile name containing the separator stays whole. A
+    # line whose id is not a number is not one of ours: window titles are
+    # written by whatever is running in the tab, and a newline in one would
+    # otherwise turn the rest of that title into a record of its own.
     for line in raw.splitlines():
-        if line.startswith("WINDOW|"):
-            _, wid, name = line.split("|", 2)
-            windows[int(wid)] = name
-        elif line.startswith("TAB|"):
-            parts = line.split("|")
-            wid = int(parts[1])
-            tty = parts[2]
-            profile = ""
-            for p in parts:
-                if p.startswith("profile="):
-                    profile = p.removeprefix("profile=")
-            tabs.append({
+        try:
+            if line.startswith("WINDOW|"):
+                _, wid_s, name = line.split("|", 2)
+                windows[int(wid_s)] = name
+                continue
+            if not line.startswith("TAB|"):
+                continue
+            _, wid_s, tty, rest = line.split("|", 3)
+            wid = int(wid_s)
+        except ValueError:
+            continue
+        profile = rest[len("profile="):] if rest.startswith("profile=") else ""
+        tabs.append({
                 "window_id": wid,
                 "title": windows.get(wid, ""),
                 "tty": tty,
