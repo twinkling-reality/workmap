@@ -171,6 +171,49 @@ class ClassifiesTheExecutableNotTheArguments(unittest.TestCase):
                          "astro")
 
 
+class WhichProcessSaysWhereATabIs(unittest.TestCase):
+    """A tab is placed by its shell's working directory, and the shell has to
+    be recognised as one.
+
+    It was picked by looking for "zsh" anywhere in the command line, so
+    anything with a zsh script in its arguments sorted first and answered for
+    the tab instead. On the live table a tmux server started with
+    `-c <a project path>` matched, and any command line mentioning a shell
+    snapshot matches too, which is every Claude Code bash tool call.
+    """
+
+    def placed(self, rows, cwds):
+        tabs = [{"window_id": 5, "title": "", "tty": "/dev/ttys001",
+                 "busy": False, "procs": "", "profile": "Basic"}]
+        with mock.patch.object(scan, "build_project_index",
+                               return_value=index_for(FAKE_ROOT, "app", "other")), \
+             mock.patch.object(scan.terminal, "list_terminal_tabs",
+                               return_value=tabs), \
+             mock.patch.object(scan.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}), \
+             mock.patch.object(scan.procs, "run_safe", return_value=ps_table(rows)), \
+             mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+             mock.patch.object(scan, "cwd_for_pids", return_value=cwds), \
+             mock.patch.object(multiplexer, "unix_socket_paths", return_value={}), \
+             mock.patch.object(scan, "profile_for", return_value="Basic"):
+            return [p.name for p in scan.build_projects()]
+
+    def test_the_shell_answers_for_the_tab(self):
+        # The impostor is listed first, because `ps` order is what decides
+        # when the sort key cannot tell the two apart.
+        rows = [
+            dict(pid=901, ppid=1, tty="ttys001",
+                 cmd="node /x/tool.js --shell /Users/x/.cache/zsh-snapshot.sh"),
+            dict(pid=900, ppid=901, tty="ttys001", cmd="/bin/zsh -l"),
+        ]
+        cwds = {900: FAKE_ROOT / "app", 901: FAKE_ROOT / "other"}
+        self.assertEqual(self.placed(rows, cwds), ["app"])
+
+    def test_and_a_tab_with_no_shell_on_it_still_gets_placed(self):
+        rows = [dict(pid=901, ppid=1, tty="ttys001", cmd="node /x/tool.js")]
+        self.assertEqual(self.placed(rows, {901: FAKE_ROOT / "other"}), ["other"])
+
+
 class LsofExitStatus(unittest.TestCase):
     """`login` sits on every macOS Terminal tab, is root-owned, and makes lsof
     exit 1 after printing everything else. Discarding that output put every
@@ -205,6 +248,20 @@ class MemoryIsFootprintNotRss(unittest.TestCase):
 
     def test_rss_alone_hides_the_leak(self):
         self.assertLess(procs.tree_mb({1, 2}, self.ROWS), 8)
+
+    def test_the_floor_is_not_applied_to_a_number_it_does_not_describe(self):
+        """`top` is the longest thing in a scan and the likeliest to fail.
+
+        When it does, sizes fall back to `ps` RSS, and the floor was measured
+        against phys_footprint: against RSS it sits above most real dev
+        servers, so applying it there filters out exactly what the tool exists
+        to find, silently. Not filtering is the lesser wrong.
+        """
+        ps = ps_table([dict(pid=700, ppid=1, rss_kb=448,
+                            cmd="node /Users/x/dev/app/node_modules/.bin/vite")])
+        found = scan_with(ps)
+        self.assertEqual([s.label for p in found for s in p.sessions
+                          if s.kind == "bg"], ["vite"])
 
     def test_footprint_shows_it(self):
         self.assertEqual(procs.tree_mb({1, 2}, self.ROWS, self.FOOTPRINT), 144)
@@ -538,23 +595,38 @@ class WhatEachClaimIsWorth(unittest.TestCase):
 class APsThatSaidNothingIsNotAnIdleMachine(unittest.TestCase):
     """The same guard the Terminal query already has, for the other input.
 
-    Every fact in a scan is derived from `ps`, and `run_safe` turns a timeout,
-    a non-zero exit and an OSError alike into "". Terminal answers fine at the
-    time, so the guard that exists does not fire: the desk comes up empty, the
-    kill list comes up empty, and both look exactly like a machine with
-    nothing open.
+    Every fact in a scan is derived from `ps`, and run_safe turns a timeout, a
+    non-zero exit and an OSError alike into "". Terminal answers fine at the
+    time, so the guard that exists does not fire: every tab comes back with no
+    processes on it, which draws a desk of windows holding no memory and
+    offers nothing to quit. A machine always has processes on it.
     """
 
-    def test_no_rows_builds_no_desk_and_no_kill_list(self):
-        self.assertEqual(scan_with(""), [])
+    TABS = [{"window_id": 5, "title": "", "tty": "/dev/ttys001",
+             "busy": False, "procs": "", "profile": "Basic"}]
 
-    def test_and_a_machine_with_processes_on_it_still_builds_one(self):
-        ps = ps_table([
-            dict(pid=300, ppid=1, tty="ttys008",
-                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
-        ])
-        self.assertEqual([s.label for p in scan_with(ps)
-                          for s in p.sessions if s.kind == "bg"], ["vite"])
+    def desk(self, ps_output):
+        with mock.patch.object(scan, "build_project_index",
+                               return_value=index_for(FAKE_ROOT, "app")), \
+             mock.patch.object(scan.terminal, "list_terminal_tabs",
+                               return_value=self.TABS), \
+             mock.patch.object(scan.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}), \
+             mock.patch.object(scan.procs, "run_safe", return_value=ps_output), \
+             mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+             mock.patch.object(scan, "cwd_for_pids",
+                               return_value={900: FAKE_CWD}), \
+             mock.patch.object(multiplexer, "unix_socket_paths", return_value={}), \
+             mock.patch.object(scan, "profile_for", return_value="Basic"):
+            return scan.build_projects()
+
+    def test_a_desk_is_not_drawn_from_a_process_table_nobody_could_read(self):
+        self.assertEqual(self.desk(""), [],
+                         "a window with no memory and no orphans is a lie")
+
+    def test_and_a_readable_one_still_draws_the_desk(self):
+        ps = ps_table([dict(pid=900, ppid=1, tty="ttys001", cmd="/bin/zsh -l")])
+        self.assertEqual([p.name for p in self.desk(ps)], ["app"])
 
 
 class APaneIsSomebodysToo(unittest.TestCase):

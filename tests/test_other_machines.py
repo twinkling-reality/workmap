@@ -596,6 +596,17 @@ class ProjectsOnARealDisk(unittest.TestCase):
         self.assertIsNone(self.built.in_cmd("node /opt/plain/x/vite"),
                           "a project name loose in another path is not a match")
 
+    def test_a_tab_is_placed_by_its_title_only_if_that_names_a_project(self):
+        """Terminal puts the working directory in front of its own title, so
+        a tab whose processes will not say where they are can still be placed
+        by what it is called. Through the index like every other reading of a
+        name: it used to accept any directory at all under a root, including
+        one that is not a project and one that is not there."""
+        self.assertEqual(self.built.named("plain").path, self.root / "plain")
+        for prefix in (".hidden", "gone", "notes.txt", ""):
+            with self.subTest(prefix=prefix or "(empty)"):
+                self.assertIsNone(self.built.named(prefix))
+
     def test_a_command_line_match_has_to_end_where_the_project_does(self):
         """`<root>/plain` must not be read out of `<root>/plainer`.
 
