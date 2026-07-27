@@ -59,6 +59,52 @@ class FlagsWithoutValues(unittest.TestCase):
         self.assertIn("proj() {", out)
 
 
+class TheEntryPointReadsWhatTheBinaryIsGiven(unittest.TestCase):
+    """`main(argv=None)` falls back to `sys.argv[1:]`, and every test in this
+    file passes argv explicitly, so the line that decides what a subcommand
+    even is was executed by nothing.
+
+    The installed console script calls `main()` with no arguments. Reading
+    `sys.argv` instead of `sys.argv[1:]` makes the program's own name the
+    subcommand, which turns every real invocation into "no such project" and
+    leaves the whole suite green.
+    """
+
+    def test_the_subcommand_comes_after_the_program_name(self):
+        out = io.StringIO()
+        with mock.patch.object(cli.sys, "argv", ["workmap", "projects"]), \
+             mock.patch.object(cli.config, "project_dirs",
+                               return_value=[("acme-api", Path("/x/acme-api"))]), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = cli.main()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().split(), ["acme-api"])
+
+    def test_the_program_name_is_never_taken_as_the_argument(self):
+        """`workmap path acme-api` must print acme-api's directory, not go
+        looking for a project called `workmap`."""
+        out = io.StringIO()
+        with mock.patch.object(cli.sys, "argv",
+                               ["workmap", "path", "acme-api"]), \
+             mock.patch.object(cli.config, "project_path",
+                               side_effect=lambda n: Path("/x") / n), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = cli.main()
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().strip(), "/x/acme-api")
+
+    def test_an_explicit_argv_still_wins_over_the_real_one(self):
+        """Which is what keeps every other test in this file honest."""
+        out = io.StringIO()
+        with mock.patch.object(cli.sys, "argv", ["workmap", "projects"]), \
+             mock.patch.object(cli.config, "project_path",
+                               side_effect=lambda n: Path("/x") / n), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = cli.main(["path", "beta"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().strip(), "/x/beta")
+
+
 class UnknownWords(unittest.TestCase):
     """A bare word means a project. A near-miss on a command means a typo.
 

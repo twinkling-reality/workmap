@@ -343,8 +343,11 @@ class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
         d = bare_desk()
         d.projects = [
             proj("seorak", sessions=[
-                # A live window, which `k` must never arm.
-                sess("window", "claude", 500, wid=11),
+                # A live window with processes of its own. It carries pids on
+                # purpose: with an empty list, arming every session and arming
+                # only the orphans produce the same pids, and every check
+                # below passes against either.
+                sess("window", "claude", 500, wid=11, pids=[601, 602]),
                 self.bg("npm dev:web", 90, {701: "npm run dev:web"}),
                 self.bg("npm dev:api", 80, {702: "npm run dev:api",
                                             703: "esbuild --watch",
@@ -352,7 +355,10 @@ class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
                                             705: "node worker.js",
                                             706: "node cron.js"}),
             ]),
-            proj("api", sessions=[self.bg("vite", 70, {801: "node vite"})]),
+            proj("api", sessions=[
+                sess("window", "shell", 40, wid=21, pids=[651]),
+                self.bg("vite", 70, {801: "node vite"}),
+            ]),
         ]
         d.mem, d.tracked, d.bg_all = {}, 740, 3
         d.profiles, d.expanded = [], set()
@@ -471,6 +477,32 @@ class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
             for key in ("x", "k", "s", "t", "1", "Y".lower()[:0] or "z"):
                 d._handle_list(key)
         self.assertEqual(d.pending, "kill_bg", "the question went away")
+
+    def test_the_stop_key_arms_the_same_set_it_will_bring_down(self):
+        """`s` names a set and then hands a project *name* to
+        stop_project_stack, which works the set out again. Nothing forced the
+        two derivations to agree, so the prompt could name the agent in the
+        live window while the kill correctly took the dev server. No extra
+        process dies; what breaks is the consent."""
+        d = self.desk()
+        d.cursor = 1                       # not the first project on the desk
+        d._handle_list("s")
+        self.assertEqual(d.pending, "stop")
+        armed = [p for s in d._armed_sessions for p in s.pids]
+        self.assertEqual(armed, [801])
+        self.assertNotIn(651, armed, "a live window was named on the prompt")
+        self.assertIn("1 orphan", T.strip_ansi(d.message))
+        with mock.patch.object(
+                actions, "stop_project_stack",
+                return_value={"servers_stopped": True, "reason": "",
+                              "background": {"sessions": 1}}) as stop, \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list("y")
+        self.assertEqual(stop.call_args.args[0], "api",
+                         "brought down a project other than the one named")
+        acted = [s for s in d.projects[1].sessions if s.kind == "bg"]
+        self.assertEqual([p for s in acted for p in s.pids], armed,
+                         "the prompt and the stop derive different sets")
 
     def test_the_kill_all_prompt_counts_every_project(self):
         d = self.desk()

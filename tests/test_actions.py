@@ -453,6 +453,55 @@ class TheLastNetBeforeASignal(unittest.TestCase):
         self.assertEqual(sent, [4242])
 
 
+class TheStartTimeMeansTheSameThingAtBothEnds(unittest.TestCase):
+    """A scan records when each process started; the kill re-reads it and
+    refuses any pid whose answer has changed, because macOS recycles pids and
+    a desk can sit on screen for hours.
+
+    That only works while both ends spell the time the same way. They are two
+    different `ps` invocations in two different functions, and nothing checked
+    that they agree: ask `start=` at one end and `lstart=` at the other and
+    every pid looks recycled, so `workmap kill` signals nothing at all and
+    reports that it did.
+    """
+
+    RAW = "  4242 Sun Jul 26 09:00:00 2026\n"
+
+    def scan_start(self):
+        from _helpers import ps_table
+        rows = ps_table([dict(pid=4242, cmd="npm run dev")])
+        with mock.patch.object(procs, "run_safe", return_value=rows):
+            table, _ = procs.process_snapshot()
+        return table[0]["started"]
+
+    def kill_start(self):
+        with mock.patch.object(procs, "run_partial", return_value=self.RAW):
+            return procs.current_starts([4242])[4242]
+
+    def test_both_ends_produce_the_same_string_for_the_same_process(self):
+        self.assertEqual(self.scan_start(), self.kill_start())
+
+    def test_a_process_that_has_not_moved_is_still_signalled(self):
+        expected = {4242: self.scan_start()}
+        with mock.patch.object(procs, "run_partial", return_value=self.RAW):
+            self.assertEqual(procs.still_the_same([4242], expected), [4242])
+
+    def test_a_recycled_pid_is_spared(self):
+        expected = {4242: "Sun Jul 26 08:00:00 2026"}
+        with mock.patch.object(procs, "run_partial", return_value=self.RAW):
+            self.assertEqual(procs.still_the_same([4242], expected), [])
+
+    def test_the_kill_time_read_asks_for_the_long_start_format(self):
+        """`start=` is the short one and prints a different string for the
+        same process, which reads as recycled every time."""
+        seen = {}
+        with mock.patch.object(procs, "run_partial",
+                               side_effect=lambda cmd, **kw:
+                                   seen.setdefault("cmd", cmd) and "" or ""):
+            procs.current_starts([4242])
+        self.assertIn("lstart=", " ".join(seen["cmd"]))
+
+
 class TheWholeTreeIsFound(unittest.TestCase):
     """A session's pids come from walking the child map. Missing a branch
     leaves the process that respawns the others alive, which reads as a kill
