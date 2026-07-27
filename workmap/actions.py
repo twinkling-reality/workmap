@@ -24,9 +24,12 @@ def paint_project(name: str, *, all_windows: bool = False,
                   projects: list[Project] | None = None) -> str | None:
     """Apply remembered profile.
 
-    Default (used by `work`): paint the front tab only — no full desk scan,
-    no profile-title rewrite. Those are what freeze Terminal when Shell →
-    New Tab is open. Full project paint is opt-in for the TUI.
+    Default: paint the front tab only — no full desk scan, no profile-title
+    rewrite. Those are what freeze Terminal when Shell → New Tab is open.
+    Full project paint is opt-in for the TUI.
+
+    The cheap path exists for shell wrappers that call `workmap paint`
+    on every `cd` into a project. No such wrapper ships here.
     """
     cfg = load_config()
     profile = ensure_project_profile(name, cfg)

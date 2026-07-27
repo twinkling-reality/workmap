@@ -376,12 +376,18 @@ class Desk:
                     "",
                 ], []
             msg = self.message or "Nothing open right now"
+            # Only ever name things this package ships. This used to say
+            # "Start one with `work <name>`" — a shell function on the
+            # author's machine, not part of workmap and not installable with
+            # it. The empty desk is the first screen a new user sees, which
+            # makes it the worst possible place to point at something that
+            # does not exist for them.
             return [
                 "",
                 f"{BOLD}{msg}{RESET}",
                 "",
-                f"{DIM}Start one with{RESET}  {BOLD}work <name>{RESET}",
-                f"{DIM}Then press{RESET}  {BOLD}r{RESET}  {DIM}to remap the desk{RESET}",
+                f"{DIM}Open a Terminal window in a project directory,{RESET}",
+                f"{DIM}then press{RESET}  {BOLD}r{RESET}  {DIM}to remap the desk{RESET}",
                 "",
             ], []
         body: list[str] = []

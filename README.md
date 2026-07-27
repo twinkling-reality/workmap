@@ -100,12 +100,30 @@ workmap guesses on first run (`~/dev`, `~/code`, `~/src`, `~/projects`,
 rather use the environment.
 
 `profiles` maps each project to a Terminal colour profile, so a project's
-windows are recognisable at a glance. `c` changes it; workmap assigns an unused
-colour to projects it hasn't seen before.
+windows are recognisable at a glance. `c` changes it; anything you haven't
+picked a colour for gets one derived from its name, the same one every time.
 
 `s` (stop servers) shells out to [`devstack`](https://github.com/athledev-labs),
 which is optional. Without it, `s` still quits the leftovers and tells you the
 server half didn't run.
+
+## Hooking it into your shell
+
+workmap reads the windows you already have; it does not open them. If you want
+the colour and title applied as you move between projects, call it from
+whatever you already use to `cd` — a shell function, a direnv hook, anything:
+
+```sh
+# in your ~/.zshrc
+proj() {
+  cd ~/dev/"$1" || return 1
+  workmap paint "$1"          # apply that project's remembered colour
+  workmap title "$1" shell    # set the tab title to "project · shell"
+}
+```
+
+Both are deliberately cheap: they touch the front tab only, with no desk scan,
+so they are safe to run on every directory change.
 
 ## How it's put together
 

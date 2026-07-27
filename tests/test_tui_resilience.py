@@ -129,3 +129,49 @@ class RunLoopExits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class OnlyNamesWhatItShips(unittest.TestCase):
+    """Instructions on screen must name commands the user actually has.
+
+    The empty desk used to say "Start one with `work <name>`". `work` was a
+    zsh function in the author's ~/.zshrc that shelled out to another unshipped
+    tool — so the first screen a new user saw told them to run something that
+    did not exist for them and could not be installed.
+    """
+
+    # Anything the UI tells you to type has to be one of these.
+    SHIPPED = ("workmap",)
+
+    def empty_desk_text(self):
+        d = desk()
+        d.projects, d.cursor = [], -1
+        return T.strip_ansi(painted(d))
+
+    def test_the_empty_desk_does_not_name_an_unshipped_command(self):
+        text = self.empty_desk_text()
+        for absent in ("work <name>", "devstack", "dev init"):
+            self.assertNotIn(absent, text)
+
+    def test_the_empty_desk_still_says_how_to_get_going(self):
+        text = self.empty_desk_text()
+        self.assertIn("Terminal window", text)
+        self.assertIn("r", text, "the refresh key must be on screen")
+
+    def test_no_screen_tells_the_user_to_run_a_tool_we_do_not_ship(self):
+        """Sweep every reachable state, not just the empty one."""
+        import io
+        from workmap.tui import app as tui_app
+        seen = []
+        for cursor in (-1, 0):
+            for mode in ("list", "color"):
+                for pending in (None, "kill_bg_all"):
+                    d = desk()
+                    d.cursor, d.mode, d.pending = cursor, mode, pending
+                    d.message = "Quit 1 leftover(s)?" if pending else ""
+                    seen.append(T.strip_ansi(painted(d)))
+                    d.projects, d.cursor = [], -1
+                    seen.append(T.strip_ansi(painted(d)))
+        for text in seen:
+            self.assertNotIn("work <name>", text)
+            self.assertNotIn("devstack", text)

@@ -136,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "title" and len(args) >= 2:
         from . import terminal
         what = args[2] if len(args) >= 3 else "shell"
-        # Cheap path for `work`: title the front tab only (no profile rewrite).
+        # Cheap path for shell wrappers: title the front tab only, no
+        # profile rewrite and no desk scan.
         terminal.set_front_title(f"{args[1]} · {what}")
         print(f"{args[1]} · {what}")
         return 0
