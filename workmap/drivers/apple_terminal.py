@@ -25,6 +25,7 @@ sessions for killing. It is explicit now.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import re
@@ -130,9 +131,21 @@ def _osascript(script: str, *, timeout: float = 8.0) -> str:
     Without this, paint/refresh/organize pile up Apple Events on Terminal's
     main thread and menus (Shell → New Tab, etc.) freeze mid-open.
     """
-    _TERMINAL_LOCK.parent.mkdir(parents=True, exist_ok=True)
-    with open(_TERMINAL_LOCK, "a+", encoding="utf-8") as lf:
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    try:
+        _TERMINAL_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(_TERMINAL_LOCK, "a+", encoding="utf-8")
+    except OSError:
+        # A read-only home, a full disk, or ~/.local/state existing as a
+        # file. Serialising Apple Events is an optimisation; not being able
+        # to is not a reason to end with a traceback in place of the desk.
+        lock = None
+    with contextlib.ExitStack() as stack:
+        if lock is not None:
+            stack.enter_context(lock)
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            except OSError:
+                pass
         try:
             out = subprocess.check_output(
                 ["osascript"],
@@ -283,11 +296,19 @@ end tell
 
 
 def desktop_bounds() -> tuple[int, int, int, int]:
+    """The usable screen, as (left, top, right, bottom).
+
+    Signed. A second display arranged to the left of or above the main one
+    has negative coordinates, and reading the digits without their sign
+    turned -1512 into 1512: the rect collapsed and `organize` piled every
+    window into a sliver. Only ever seen on one display here, which is
+    exactly the kind of thing one machine cannot show you.
+    """
     raw = run_safe([
         "osascript", "-e",
         'tell application "Finder" to get bounds of window of desktop'
     ], timeout=5.0).strip()
-    nums = [int(x) for x in re.findall(r"\d+", raw)]
+    nums = [int(x) for x in re.findall(r"-?\d+", raw)]
     if len(nums) >= 4:
         return nums[0], nums[1], nums[2], nums[3]
     return 0, 0, 1440, 900
@@ -307,12 +328,17 @@ def apply_profile(window_ids: list[int], profile: str) -> None:
     if not window_ids:
         return
     safe = as_string(profile)
+    # Each window in its own `try`, like set_window_titles and place_windows.
+    # Without it a single id that has closed since the scan raises and every
+    # window after it in the batch goes unpainted.
     lines = ['tell application "Terminal"']
     for wid in window_ids:
-        lines.append(f"set w to first window whose id is {wid}")
-        lines.append("repeat with t in tabs of w")
-        lines.append(f'set current settings of t to settings set "{safe}"')
-        lines.append("end repeat")
+        lines.append("try")
+        lines.append(f"  set w to first window whose id is {wid}")
+        lines.append("  repeat with t in tabs of w")
+        lines.append(f'    set current settings of t to settings set "{safe}"')
+        lines.append("  end repeat")
+        lines.append("end try")
     lines.append("end tell")
     _osascript("\n".join(lines), timeout=6.0)
 

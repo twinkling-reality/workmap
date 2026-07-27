@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import _helpers  # noqa: F401  (redirects state dir before workmap imports)
@@ -323,6 +324,45 @@ class AgainstRealOsascript(unittest.TestCase):
             self.run_script(f'set x to "{old}"')
             self.assertTrue(os.path.exists(canary),
                             "payload is stale; it no longer proves anything")
+
+
+class ItSurvivesADifferentMachine(unittest.TestCase):
+    """Every finding here came from one screen and one home directory."""
+
+    def test_a_display_left_of_the_main_one_keeps_its_sign(self):
+        """A second display arranged left of or above the main one has
+        negative coordinates. Reading the digits without the sign turned
+        -1512 into 1512 and collapsed the rect `organize` lays out in."""
+        from workmap.drivers import apple_terminal as driver
+        with mock.patch.object(driver, "run_safe",
+                               return_value="-1512, -240, 1512, 945"):
+            self.assertEqual(driver.desktop_bounds(), (-1512, -240, 1512, 945))
+
+    def test_an_unwritable_state_directory_is_not_fatal(self):
+        """The lock is an optimisation. Setting it up sat outside its own
+        try, so a read-only home ended with a traceback where the desk
+        should be."""
+        import tempfile
+        from workmap.drivers import apple_terminal as driver
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        blocked = Path(tmp.name) / "state"
+        blocked.write_text("this is a file, not a directory")
+        with mock.patch.object(driver, "_TERMINAL_LOCK", blocked / "workmap" / "l"), \
+             mock.patch.object(driver.subprocess, "check_output",
+                               return_value="ok"):
+            self.assertEqual(driver._osascript("return 1"), "ok")
+
+    def test_one_stale_window_id_does_not_abort_the_batch(self):
+        from workmap.drivers import apple_terminal as driver
+        sent = {}
+        with mock.patch.object(driver, "_osascript",
+                               side_effect=lambda s, **k: sent.setdefault("s", s) or ""):
+            driver.apply_profile([1, 2, 3], "Ocean")
+        script = sent["s"]
+        self.assertEqual(script.count("try"), 6, "one try/end try per window")
+        for wid in (1, 2, 3):
+            self.assertIn(f"id is {wid}", script)
 
 
 if __name__ == "__main__":
