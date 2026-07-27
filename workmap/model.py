@@ -137,7 +137,14 @@ def project_from_path(path: Path | None) -> tuple[str, Path | None]:
         if not parts:
             return root_r.name, root_r
         return parts[0], root_r / parts[0]
-    home = Path.home()
+    # Resolved on both sides. Everything above this point compares resolved
+    # paths, and this one line compared a resolved path against a raw
+    # Path.home(), so on any machine whose home directory is reached through a
+    # symlink the "home" bucket simply never matched and every directory
+    # beside it became a project named after itself. Not visible on a stock
+    # /Users/name; visible immediately anywhere else, which is the whole
+    # category of bug this file cannot check by running here.
+    home = _resolve(Path.home())
     if resolved == home or resolved.parent == home:
         return "home", home
     return resolved.name, resolved

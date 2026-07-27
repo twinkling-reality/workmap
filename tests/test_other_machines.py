@@ -74,6 +74,34 @@ class NoRootsConfigured(unittest.TestCase):
             self.assertEqual(project_from_path(Path.home())[0], "home")
             self.assertEqual(project_from_path(Path.home() / "notes")[0], "home")
 
+    def test_a_home_reached_through_a_symlink_is_still_home(self):
+        """The comparison has to be resolved on both sides.
+
+        Everything else in project_from_path compares resolved paths, and this
+        one compared a resolved path against a raw Path.home(). A stock
+        /Users/name is not a symlink so it never showed here; anywhere it is
+        one, every directory beside home became a project named after itself.
+        Caught by running the suite with HOME set to a temp directory, which
+        on macOS is /var/... reached through a symlink to /private/var.
+        """
+        import os
+        import tempfile
+        real = Path(tempfile.mkdtemp())
+        link = real.parent / (real.name + "-link")
+        os.symlink(real, link)
+        self.addCleanup(os.unlink, link)
+        self.addCleanup(lambda: real.rmdir() if real.exists() else None)
+        self.assertNotEqual(link, link.resolve(), "premise: it is a symlink")
+
+        with mock.patch.object(model, "ROOTS", []), \
+             mock.patch.dict(os.environ, {"HOME": str(link)}), \
+             mock.patch.object(model.Path, "home",
+                               staticmethod(lambda: link)):
+            model._resolved_roots.clear()
+            self.addCleanup(model._resolved_roots.clear)
+            self.assertEqual(project_from_path(link)[0], "home")
+            self.assertEqual(project_from_path(real)[0], "home")
+
 
 class OutsideEveryRoot(unittest.TestCase):
     """Roots are configured, but the process is somewhere else entirely."""
