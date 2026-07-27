@@ -481,5 +481,27 @@ class SayingWhySomethingIsNotOnTheDesk(unittest.TestCase):
         self.assertIn("could not say what it is holding", text)
 
 
+class EveryNumberInTheDocs(unittest.TestCase):
+    """No unbacked claims, starting with the easiest one to check.
+
+    ARCHITECTURE.md said "449 tests" while the suite ran 456. Nothing checked
+    it, so it could only ever drift, and a document that is wrong about the
+    thing it can see is not trustworthy about the things it cannot.
+    """
+
+    def test_the_test_count_is_the_number_of_tests(self):
+        import re
+        import unittest as ut
+        body = REPO.joinpath("ARCHITECTURE.md").read_text()
+        claimed = re.search(r"^(\d+) tests, about", body, re.M)
+        self.assertIsNotNone(claimed, "ARCHITECTURE.md stopped claiming one")
+        suite = ut.defaultTestLoader.discover(
+            str(REPO / "tests"), top_level_dir=str(REPO / "tests"))
+        actual = suite.countTestCases()
+        self.assertEqual(
+            int(claimed.group(1)), actual,
+            f"ARCHITECTURE.md says {claimed.group(1)}, the suite has {actual}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

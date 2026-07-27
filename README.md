@@ -133,10 +133,12 @@ colour derived from its name. Set an agent to `""` to take it off the list.
   difference rather than claiming them.
 - Of the eight agents offered, only claude, codex and cursor-agent have been
   confirmed to exist under those names. `shutil.which` gates all of them.
-- A pane inside `tmux` or `screen` is a live session the emulator cannot see,
-  so workmap counts a running multiplexer as owning what is under it. That
-  keeps a pane you are sitting in off the kill list; it also means workmap
-  will not find genuine orphans inside one.
+- A pane inside `tmux` or `screen` is a live session the emulator cannot see.
+  workmap asks tmux which panes it has and leaves those alone, attached or
+  not, so a session you can still `tmux attach` to is never on the kill list.
+  Anything it cannot ask keeps everything under it: `screen` always, because
+  the version macOS ships cannot answer, and tmux when the query fails. Either
+  way the desk says so instead of looking like a quiet machine.
 - `s` asks a separate tool called `devstack` to bring a project's servers
   down before quitting its orphans. workmap does not ship it and does not
   need it: without it, `s` quits the orphans and says so.
