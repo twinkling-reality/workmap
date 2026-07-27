@@ -67,8 +67,27 @@ class NoRootsConfigured(unittest.TestCase):
         # reader to hand-edit a JSON file and never mentioned `workmap setup`,
         # which is the thing that exists to answer this.
         self.assertIn("workmap setup", advice)
-        with mock.patch.object(config, "ROOTS", [Path("/x")]):
+        # A root that exists has nothing to say.
+        with mock.patch.object(config, "ROOTS", [Path(__file__).parent]):
             self.assertEqual(config.roots_advice(), "")
+
+    def test_a_root_that_is_not_there_is_not_answered_with_silence(self):
+        """A typo in the config file, an unmounted disk, a renamed folder:
+        project_dirs() steps over an unreadable root without a word, so the
+        desk came up empty and looked exactly like having nothing open."""
+        from workmap import config
+        with mock.patch.object(config, "ROOTS", [Path("/definitely/not/here")]):
+            advice = config.roots_advice()
+        self.assertIn("/definitely/not/here", advice)
+        self.assertIn("workmap setup", advice)
+
+    def test_one_missing_root_among_several_is_named(self):
+        from workmap import config
+        here = Path(__file__).parent
+        with mock.patch.object(config, "ROOTS", [here, Path("/gone")]):
+            advice = config.roots_advice()
+        self.assertIn("/gone", advice)
+        self.assertNotIn(str(here), advice, "the one that works is not news")
 
     def test_project_from_path_still_answers(self):
         with mock.patch.object(model, "ROOTS", []):

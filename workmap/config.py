@@ -138,11 +138,26 @@ def roots_advice() -> str:
     """What to tell the user when nothing can be a project.
 
     Without roots the scanner cannot say which directories are projects, so it
-    declines to call anything a leftover rather than treating every directory
+    declines to call anything an orphan rather than treating every directory
     on the machine as one. That is the safe answer but a silent one: a fresh
     install would just never find anything and never explain why.
+
+    A root that is set but is not there is the same silence with a harder
+    cause to guess: a typo in the config file, a disk that is not mounted, a
+    directory that has been renamed. project_dirs() steps over an unreadable
+    root without a word, so `workmap projects` printed nothing and `workmap`
+    drew an empty desk, both of which look exactly like having no work open.
     """
-    return "" if ROOTS else NO_ROOTS_ADVICE
+    if not ROOTS:
+        return NO_ROOTS_ADVICE
+    missing = [str(r) for r in ROOTS if not r.is_dir()]
+    if not missing:
+        return ""
+    named = ", ".join(missing)
+    if len(missing) == len(ROOTS):
+        return (f"workmap can't find where you keep your projects: {named}. "
+                f"Run: workmap setup")
+    return f"one of your project folders isn't there: {named}"
 
 
 def default_profile(name: str) -> str:
