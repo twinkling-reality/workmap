@@ -245,7 +245,7 @@ on the way to a timeout.
 python3 -m unittest discover -s tests -t tests
 ```
 
-321 tests, about six seconds, no Terminal and no real processes: every OS call
+322 tests, about six seconds, no Terminal and no real processes: every OS call
 is stubbed. They cover the kill path (who gets signalled, and who is spared),
 the AppleScript the driver builds by hand (a name has to stay data and never
 become code), the display-width model (CJK and emoji in tab titles skew any

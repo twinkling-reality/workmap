@@ -148,9 +148,44 @@ class Agents(unittest.TestCase):
                          "never offer a tool the user does not have")
 
     def test_the_configured_command_is_kept_whole(self):
-        cfg = {"agents": {"claude": "claude --dangerously-skip-permissions"}}
-        self.assertEqual(config.available_agents(cfg).get("claude"),
-                         "claude --dangerously-skip-permissions")
+        """Flags and all: only the first word is looked up on PATH.
+
+        This used to be written with `claude` as the command, which made it a
+        test of whether claude was installed on the machine running it. It
+        passed here and failed on CI, which is the exact mistake this class's
+        docstring warns about, committed inside the class that warns about it.
+        `sh` is the command because it is the one that is always there.
+        """
+        self.assertTrue(shutil.which("sh"), "premise: sh exists everywhere")
+        cfg = {"agents": {"agent": "sh -c 'echo hello' --with-flags"}}
+        self.assertEqual(config.available_agents(cfg).get("agent"),
+                         "sh -c 'echo hello' --with-flags")
+
+    def test_no_agent_test_here_depends_on_what_is_installed(self):
+        """The guard for the rest of this class, run rather than inspected.
+
+        Every other test here is re-run with PATH effectively emptied down to
+        `sh`. If one of them needs a tool that happens to be on the machine
+        running the suite, it fails here, on that machine, instead of on
+        somebody else's. That is how the claude one got out: it passed on the
+        laptop it was written on and failed the first time CI saw it.
+        """
+        real_which = shutil.which
+
+        def only_sh(command, *args, **kwargs):
+            return real_which(command, *args, **kwargs) if command == "sh" else None
+
+        suite = unittest.TestLoader().loadTestsFromTestCase(Agents)
+        others = [t for t in suite if t.id() != self.id()]
+        self.assertGreater(len(others), 3, "the guard found nothing to guard")
+
+        result = unittest.TestResult()
+        with mock.patch.object(config.shutil, "which", only_sh):
+            for test in others:
+                test.run(result)
+        broken = [f"{t.id().rsplit('.', 1)[-1]}: {err.splitlines()[-1]}"
+                  for t, err in result.failures + result.errors]
+        self.assertEqual(broken, [], "\n".join(broken))
 
     def test_a_default_pointing_at_something_uninstalled_is_not_used(self):
         cfg = {"agents": {"real": "sh", "gone": "definitely-not-a-binary"},
