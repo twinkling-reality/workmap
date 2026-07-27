@@ -74,6 +74,26 @@ class Classification(unittest.TestCase):
                          "Refactoring the thing")
         self.assertEqual(model.clean_label("-zsh"), "shell")
 
+    def test_it_strips_a_run_of_glyphs_and_the_spaces_between_them(self):
+        for raw, want in (("· ✳ nested glyphs", "nested glyphs"),
+                          ("✳✱• many glyphs", "many glyphs"),
+                          ("  ✳ leading space", "leading space"),
+                          ("✳", "")):
+            with self.subTest(raw=raw):
+                self.assertEqual(model.clean_label(raw), want)
+
+    def test_it_keeps_the_digits_and_punctuation_a_title_starts_with(self):
+        """The class in front of the glyph was every digit and every
+        punctuation mark, so a title was eaten back to its first letter as
+        long as a glyph turned up later on the line. "#42 • fix the parser"
+        lost the issue number and "v1.2.3 • release" kept everything, the
+        only difference being which one starts with a letter."""
+        for title in ("3 * 4 grid layout", "100% ✳ working",
+                      "2024-01-15 • sprint notes", "v1.2.3 • release",
+                      "#42 • fix the parser", "(1) • step one"):
+            with self.subTest(title=title):
+                self.assertEqual(model.clean_label(title), title)
+
     def test_a_title_naming_an_agent_is_not_a_title_written_by_one(self):
         """The window title is written by the agent sitting in the window, so
         it is the least trustworthy text this tool reads. Searching all of it

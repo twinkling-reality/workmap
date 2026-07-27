@@ -572,10 +572,21 @@ def classify_cmd(cmd: str) -> str | None:
     return None
 
 
+SPINNERS = "✳✱*·•◦⠂⠐←◂◀▷▹►"
+
+# Leading spinner glyphs, and the spaces between them. Only those: the class
+# in front of the glyph used to be `[\W_\d]*`, which is every digit and every
+# punctuation mark, so anything a title opened with was eaten as long as a
+# glyph turned up later on the line. "#42 • fix the parser" arrived as "fix
+# the parser" with the issue number gone, while "v1.2.3 • release" kept all of
+# itself, the only difference being that one starts with a letter. Whatever
+# the rule is, it cannot be that.
+_LEADING_NOISE = re.compile(rf"^(?:\s*[{SPINNERS}])+\s*")
+
+
 def clean_label(label: str) -> str:
-    """Strip spinner glyphs / noise from agent titles."""
-    s = label.strip()
-    s = re.sub(r"^[\W_\d]*[✳✱*·•◦⠂⠐←◂◀▷▹►]+\s*", "", s)
+    """Strip spinner glyphs and the space around them from agent titles."""
+    s = _LEADING_NOISE.sub("", label.strip())
     s = re.sub(r"\s+", " ", s).strip()
     if s in ("-zsh", "zsh"):
         return "shell"
