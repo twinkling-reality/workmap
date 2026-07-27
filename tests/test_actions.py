@@ -385,6 +385,99 @@ class SigkillOnlyReachesWhatSurvived(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertEqual([o["result"] for o in outcomes], ["dry-run"])
 
+    def test_something_is_given_time_to_go_quietly_before_sigkill(self):
+        """The re-check is what makes escalation safe; the wait is what makes
+        it polite. With no wait, every dev server and agent that would have
+        shut down cleanly in a tenth of a second is killed outright, and the
+        re-check still spares nothing because nothing has had time to exit.
+        """
+        import signal
+        slept = []
+        alive = iter([True, True, False])
+        with mock.patch.object(procs, "still_the_same", return_value=[4242]), \
+             mock.patch.object(procs, "killable_pids", return_value=[4242]), \
+             mock.patch.object(procs, "pid_alive",
+                               side_effect=lambda p: next(alive, False)), \
+             mock.patch.object(procs.time, "sleep", slept.append), \
+             mock.patch.object(procs.os, "kill",
+                               side_effect=lambda p, s: None) as killed:
+            procs.kill_pids([4242])
+        self.assertTrue(slept, "escalated without waiting at all")
+        self.assertEqual([c.args[1] for c in killed.call_args_list],
+                         [signal.SIGTERM],
+                         "killed something that was about to exit anyway")
+
+
+class TheLastNetBeforeASignal(unittest.TestCase):
+    """`killable_pids` is the final check before `os.kill`, and every test of
+    the kill path patched it out, so it ran in the suite exactly never.
+    """
+
+    def test_it_refuses_the_pids_that_would_take_the_machine_with_them(self):
+        import os as _os
+        for pid, what in ((0, "every process in our group"),
+                          (1, "launchd"),
+                          (_os.getpid(), "workmap itself"),
+                          (_os.getppid(), "the shell that started us")):
+            with self.subTest(what=what):
+                self.assertEqual(procs.killable_pids([pid]), [])
+
+    def test_a_negative_pid_is_refused_because_it_means_a_whole_group(self):
+        """`kill(-N)` signals process group N. Nothing upstream produces one,
+        which is exactly why the last net is where it has to be caught."""
+        self.assertEqual(procs.killable_pids([-1, -4242]), [])
+
+    def test_our_own_process_group_leader_is_refused(self):
+        import os as _os
+        try:
+            leader = _os.getpgid(0)
+        except OSError:
+            self.skipTest("no process groups here")
+        self.assertEqual(procs.killable_pids([leader]), [])
+
+    def test_an_ordinary_pid_passes_and_keeps_its_place_in_the_queue(self):
+        pids = [4242, 4243, 4242, 4244]
+        self.assertEqual(procs.killable_pids(pids), [4242, 4243, 4244])
+
+    def test_the_net_is_really_in_the_path_that_signals(self):
+        """Asserting on killable_pids() proves nothing if kill_pids() does not
+        call it, which is the shape every other test here had."""
+        import os as _os
+        sent = []
+        with mock.patch.object(procs, "still_the_same",
+                               side_effect=lambda pids, exp, live=None: pids), \
+             mock.patch.object(procs, "pid_alive", return_value=False), \
+             mock.patch.object(procs.os, "kill",
+                               side_effect=lambda p, s: sent.append(p)):
+            procs.kill_pids([1, _os.getpid(), 4242])
+        self.assertEqual(sent, [4242])
+
+
+class TheWholeTreeIsFound(unittest.TestCase):
+    """A session's pids come from walking the child map. Missing a branch
+    leaves the process that respawns the others alive, which reads as a kill
+    that did not work."""
+
+    def test_every_child_of_every_child_is_found(self):
+        kids = {1: [2, 3], 2: [4, 5], 3: [6], 6: [7]}
+        self.assertEqual(procs.descendant_pids(1, kids), {1, 2, 3, 4, 5, 6, 7})
+
+    def test_a_wide_tree_does_not_stop_at_the_first_child(self):
+        kids = {1: [2, 3, 4, 5]}
+        self.assertEqual(procs.descendant_pids(1, kids), {1, 2, 3, 4, 5})
+
+    def test_a_deep_tree_does_not_stop_partway_down(self):
+        kids = {n: [n + 1] for n in range(1, 40)}
+        self.assertEqual(procs.descendant_pids(1, kids), set(range(1, 41)))
+
+    def test_a_process_that_is_its_own_ancestor_does_not_hang_the_walk(self):
+        """`ps` is a snapshot of a moving target and its links can disagree
+        with themselves. This has to terminate, not be trusted."""
+        self.assertEqual(procs.descendant_pids(1, {1: [2], 2: [1]}), {1, 2})
+
+    def test_a_leaf_is_its_own_whole_tree(self):
+        self.assertEqual(procs.descendant_pids(9, {}), {9})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
