@@ -216,6 +216,12 @@ def profile_for(name: str, cfg: dict) -> str:
     return chosen if chosen else default_profile(name)
 
 
+# Cc control, Cf format (bidi overrides, zero widths, the byte order mark),
+# Cs lone surrogate (what an undecodable filename arrives as, and what raises
+# on the way back out), Zl and Zp line and paragraph separator.
+_UNADDRESSABLE = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
 def addressable(name: str) -> bool:
     """Can this directory name be used as a project name?
 
@@ -229,8 +235,29 @@ def addressable(name: str) -> bool:
     Refusing is better than rewriting. A sanitised name no longer matches the
     directory it came from, so `work` would land somewhere else or nowhere;
     a name that cannot be typed safely is one the tool should not offer.
+
+    "Newline" is not only `\\n`. `str.splitlines()` breaks on ten characters,
+    and the ASCII check this used to be admitted three of them: U+0085, U+2028
+    and U+2029. A name with one in it was one entry in `workmap projects` and
+    two lines on screen, which is the exact failure the rule was written for.
+
+    The rest of what is refused here is invisible or reverses what follows it.
+    A zero-width space makes two different projects show the same name, and a
+    right-to-left override makes a name read as something other than the
+    directory it opens. Both survive every sanitiser downstream, and a project
+    name is printed into a tab title and into the prompt that asks whether to
+    signal a list of processes, which is the last place to be showing somebody
+    text that does not say what it is.
+
+    Categories rather than a list of codepoints, because the list keeps
+    growing. Measured identical on Unicode 13 and 16, so the CI floor and the
+    newest interpreter agree: emoji and the wider spaces stay allowed, and an
+    unassigned codepoint stays allowed too, since which ones those are is the
+    one thing that does change between versions.
     """
-    return bool(name) and all(ch >= " " and ch != "\x7f" for ch in name)
+    if not name:
+        return False
+    return all(unicodedata.category(ch) not in _UNADDRESSABLE for ch in name)
 
 
 def _resolved(path: Path) -> Path:

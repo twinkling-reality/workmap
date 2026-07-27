@@ -126,6 +126,45 @@ class NamesThatCannotBeTyped(unittest.TestCase):
         self.assertFalse(config.addressable("a\x1bb"))
         self.assertFalse(config.addressable("a\x7fb"))
 
+    def test_nothing_it_allows_is_a_line_break_to_python(self):
+        """The rule exists because a name that is two lines breaks `work`,
+        which picks by line number. The ASCII version of it allowed three
+        characters that `str.splitlines()` breaks on anyway."""
+        for cp in range(0x110000):
+            ch = chr(cp)
+            if len(f"a{ch}b".splitlines()) > 1:
+                self.assertFalse(config.addressable(f"a{ch}b"),
+                                 f"U+{cp:04X} is a line break and is allowed")
+
+    def test_a_name_that_reverses_what_it_says_is_refused(self):
+        """A right-to-left override in a directory name makes the tab title
+        and the kill prompt read as a different name than the one they open.
+        These survive every sanitiser downstream, so they stop here."""
+        for ch, what in (("‮", "right-to-left override"),
+                         ("‭", "left-to-right override"),
+                         ("⁦", "left-to-right isolate"),
+                         ("⁩", "pop directional isolate")):
+            with self.subTest(what=what):
+                self.assertFalse(config.addressable(f"acme{ch}api"))
+
+    def test_a_name_you_cannot_see_all_of_is_refused(self):
+        """Two projects whose names differ only by a zero-width character
+        are one name on screen and two different directories on disk."""
+        for ch, what in (("​", "zero width space"),
+                         ("‌", "zero width non-joiner"),
+                         ("﻿", "byte order mark"),
+                         ("­", "soft hyphen")):
+            with self.subTest(what=what):
+                self.assertFalse(config.addressable(f"acme{ch}api"))
+
+    def test_it_still_allows_the_names_people_actually_use(self):
+        """Refusing too much is its own bug: the name has to match the
+        directory it came from, so anything refused here is unreachable."""
+        for name in ("acme-api", "my app", "café", "日本語", "emoji-🚀",
+                     "v1.2.3", "a_b.c", "ハイ　ワイド"):
+            with self.subTest(name=name):
+                self.assertTrue(config.addressable(name), name)
+
 
 class Agents(unittest.TestCase):
     """Resolution must not depend on what happens to be installed here.
