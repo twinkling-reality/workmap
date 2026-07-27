@@ -306,8 +306,6 @@ class HelpAndVersion(unittest.TestCase):
         self.assertIn(__version__, out)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class NotAMac(unittest.TestCase):
@@ -363,3 +361,7 @@ class NotAMac(unittest.TestCase):
     def test_on_a_mac_it_gets_out_of_the_way(self):
         with mock.patch.object(cli.sys, "platform", "darwin"):
             self.assertEqual(cli.unsupported_platform(), "")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

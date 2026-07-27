@@ -127,8 +127,6 @@ class RunLoopExits(unittest.TestCase):
         restore.assert_called_once()
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class OnlyNamesWhatItShips(unittest.TestCase):
@@ -175,3 +173,7 @@ class OnlyNamesWhatItShips(unittest.TestCase):
         for text in seen:
             self.assertNotIn("work <name>", text)
             self.assertNotIn("devstack", text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -179,8 +179,6 @@ class DemoSandbox(unittest.TestCase):
         self.assertTrue(kept.exists())
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class SpeaksToTheUser(unittest.TestCase):
@@ -343,3 +341,7 @@ class WrongProjectName(unittest.TestCase):
     def test_no_projects_at_all_points_at_the_roots_setting(self):
         text = self.message("nope", [])
         self.assertIn("roots", text.lower())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -98,6 +98,32 @@ class Formatting(unittest.TestCase):
         self.assertEqual(model.fmt_mem("?"), "?")
 
 
+class EveryTestInAFileActuallyRuns(unittest.TestCase):
+    """`unittest.main()` collects, runs and exits where it is written.
+
+    Five files defined test classes *below* their `if __name__ == "__main__"`
+    guard, so running one directly, which the shebang and `verbosity=2` invite,
+    silently ran a prefix of it and printed OK. 38 tests disappeared that way,
+    including the regression suite for the substring-matching bug class.
+    """
+
+    def test_no_test_class_is_defined_after_the_main_block(self):
+        import ast
+        offenders = []
+        for path in sorted(REPO.joinpath("tests").glob("test_*.py")):
+            tree = ast.parse(path.read_text())
+            guard = next(
+                (n.lineno for n in tree.body
+                 if isinstance(n, ast.If) and "__main__" in ast.dump(n.test)),
+                None)
+            if guard is None:
+                continue
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef) and node.lineno > guard:
+                    offenders.append(f"{path.name}:{node.lineno} {node.name}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+
 class Layering(unittest.TestCase):
     """The layer order in the README, checked rather than described.
 

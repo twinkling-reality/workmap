@@ -368,8 +368,6 @@ class TitleLabel(unittest.TestCase):
         self.assertEqual(scan.title_label("", self.TTY), "")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class TerminalOwnershipIsDeclared(unittest.TestCase):
@@ -564,3 +562,7 @@ class WindowsAreNotSkippedForHavingOurNameInThem(unittest.TestCase):
         self.assertFalse(is_self_process(
             "npm run dev --prefix /Users/someone/dev/workmap"))
         self.assertTrue(is_self_process("/Users/someone/.local/bin/workmap"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

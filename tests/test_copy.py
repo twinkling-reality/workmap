@@ -345,8 +345,6 @@ class HelpExamples(unittest.TestCase):
             self.assertIn("acme-api", cli.help_text())
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class TheReadmeImages(unittest.TestCase):
@@ -410,3 +408,7 @@ class TheReadmeImages(unittest.TestCase):
         body = REPO.joinpath("docs", "desk.svg").read_text()
         self.assertIn("orphaned", body)
         self.assertIn("no Terminal window left to close", body)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
