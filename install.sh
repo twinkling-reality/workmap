@@ -33,7 +33,18 @@ else
 fi
 
 say ""
-if command -v workmap >/dev/null 2>&1; then
+# Report the copy we just installed, not whatever `workmap` happens to
+# resolve to: with WORKMAP_PREFIX set, that is a different installation
+# entirely, and this said the new one was in place when it was not.
+if [ -x "$BIN/workmap" ]; then
+    say "installed: $BIN/workmap ($("$BIN/workmap" --version))"
+    case ":$PATH:" in
+        *":$BIN:"*) ;;
+        *) say ""
+           say "$BIN is not on your PATH yet. Add:"
+           say "    export PATH=\"$BIN:\$PATH\"" ;;
+    esac
+elif command -v workmap >/dev/null 2>&1; then
     say "installed: $(command -v workmap) ($(workmap --version))"
 else
     say "installed, but $BIN is not on your PATH. Add:"
