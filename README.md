@@ -66,6 +66,12 @@ It asks where your projects live, shows which agents you actually have
 installed, and offers to add the one line your shell needs for `work` to
 exist. Nothing is written without asking, and it is safe to re-run.
 
+To see that first run again once you're set up — or before committing to
+anything — `workmap demo` builds a complete fake machine in a temp directory
+and runs the real setup inside it. Your own config, state and shell files are
+untouched, and nothing is stubbed, so what you see is the actual first run.
+`--keep` leaves the sandbox behind to poke at.
+
 Runs on the Python that ships with macOS (3.9) — no interpreter to install
 first. macOS and Terminal.app specifically; the first run asks for Automation
 permission, and if you decline, workmap says so rather than pretending your

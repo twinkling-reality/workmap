@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""How setup looks, and the sandbox you can look at it in.
+
+The first-run screen is the one its author can never see again, because their
+machine is already configured. `workmap demo` builds a throwaway one so it can
+be looked at without deleting anything; these tests make sure it stays
+throwaway, and that the rendering degrades honestly when nobody is watching.
+"""
+from __future__ import annotations
+
+import io
+import os
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import _helpers  # noqa: F401  (path setup, state redirect)
+
+from workmap import demo
+from workmap.tui import onboarding as ui
+from workmap.tui import text as T
+
+
+class Degrades(unittest.TestCase):
+    """A setup screen gets piped into issues and CI logs more than most."""
+
+    def test_no_colour_when_piped(self):
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
+            self.assertFalse(ui.colour())
+            self.assertEqual(ui.plain("\033[1mhi\033[0m"), "hi")
+
+    def test_no_colour_when_NO_COLOR_is_set(self):
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=True), \
+             mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            self.assertFalse(ui.colour())
+
+    def test_no_motion_without_a_terminal(self):
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
+            self.assertFalse(ui.animate())
+
+    def test_motion_can_be_turned_off_on_a_terminal(self):
+        env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
+        env["WORKMAP_NO_ANIM"] = "1"
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=True), \
+             mock.patch.dict(os.environ, env, clear=True):
+            self.assertTrue(ui.colour())
+            self.assertFalse(ui.animate(), "recordings and CI get no animation")
+
+    def test_a_piped_panel_carries_no_escape_codes(self):
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
+            lines = ui.panel("Title", [ui.note("body")], step=1, total=3)
+            for line in lines:
+                self.assertEqual(ui.plain(line), T.strip_ansi(line))
+
+
+class Layout(unittest.TestCase):
+    def test_every_panel_row_is_one_exact_width(self):
+        for cols in (46, 60, 80, 100, 200):
+            with mock.patch.object(ui.os, "get_terminal_size",
+                                   return_value=os.terminal_size((cols, 40))):
+                lines = ui.panel("Where your projects live", [
+                    ui.bullet("~/dev/Company"),
+                    "",
+                    ui.found("claude", "claude"),
+                    ui.listing("not installed: aider, gemini"),
+                    ui.warn("something needs attention"),
+                ], step=2, total=3)
+            widths = {T.visible_len(x) for x in lines}
+            self.assertEqual(len(widths), 1, f"ragged panel at {cols}: {widths}")
+
+    def test_a_panel_never_exceeds_the_terminal(self):
+        for cols in (46, 60, 80, 100):
+            with mock.patch.object(ui.os, "get_terminal_size",
+                                   return_value=os.terminal_size((cols, 40))):
+                for line in ui.panel("t", [ui.note("x" * 300)], step=1, total=3):
+                    self.assertLessEqual(T.visible_len(line), cols)
+
+    def test_the_step_rail_shows_where_you_are(self):
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
+            self.assertEqual(ui.rail(1, 3), "◆ ○ ○")
+            self.assertEqual(ui.rail(2, 3), "● ◆ ○")
+            self.assertEqual(ui.rail(3, 3), "● ● ◆")
+
+    def test_home_paths_are_shortened(self):
+        home = Path.home()
+        self.assertEqual(ui.path_label(home), "~")
+        self.assertEqual(ui.path_label(home / "dev" / "api"), "~/dev/api")
+        self.assertEqual(ui.path_label(Path("/opt/x")), "/opt/x")
+
+
+class Spinner(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(ui.sys, "stdout", io.StringIO())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_it_returns_what_the_work_returned(self):
+        with mock.patch.object(ui, "animate", return_value=True):
+            self.assertEqual(ui.spin("thinking", lambda: 42), 42)
+
+    def test_it_returns_the_same_without_animation(self):
+        with mock.patch.object(ui, "animate", return_value=False):
+            self.assertEqual(ui.spin("thinking", lambda: 42), 42)
+
+    def test_an_error_in_the_work_is_not_swallowed_by_the_spinner(self):
+        def boom():
+            raise RuntimeError("ps failed")
+        with mock.patch.object(ui, "animate", return_value=True):
+            with self.assertRaises(RuntimeError):
+                ui.spin("thinking", boom)
+
+
+class DemoSandbox(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+
+    def test_the_fake_home_looks_like_a_real_fresh_machine(self):
+        home = demo.build_home(self.base)
+        self.assertTrue((home / "dev" / "acme-api").is_dir())
+        self.assertTrue((home / ".zshrc").exists())
+        self.assertFalse((home / ".config" / "workmap").exists(),
+                         "a fresh machine has no workmap config yet")
+
+    def test_the_child_runs_entirely_inside_the_sandbox(self):
+        home = demo.build_home(self.base)
+        env = demo.child_env(home)
+        self.assertEqual(env["HOME"], str(home))
+
+    def test_this_machines_roots_are_not_inherited(self):
+        """Otherwise it would demo your setup, not a first run."""
+        home = demo.build_home(self.base)
+        with mock.patch.dict(os.environ, {"WORKMAP_ROOTS": "/real/dev",
+                                          "DEVSTACK_ROOTS": "/real/dev"}):
+            env = demo.child_env(home)
+        self.assertNotIn("WORKMAP_ROOTS", env)
+        self.assertNotIn("DEVSTACK_ROOTS", env)
+
+    def test_the_kill_log_is_redirected_too(self):
+        home = demo.build_home(self.base)
+        with mock.patch.dict(os.environ, {"WORKMAP_STATE_DIR": "/real/state"}):
+            env = demo.child_env(home)
+        self.assertNotIn("WORKMAP_STATE_DIR", env,
+                         "state must follow HOME into the sandbox")
+
+    def test_PATH_is_inherited_so_it_finds_your_real_agents(self):
+        home = demo.build_home(self.base)
+        env = demo.child_env(home)
+        self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
+
+    def _run_demo(self, argv):
+        """Run demo.run() without launching a child, capturing where it built."""
+        import tempfile
+        made = {}
+        # demo.tempfile is the global module, so the replacement must close
+        # over the real mkdtemp or it calls itself.
+        real_mkdtemp = tempfile.mkdtemp
+
+        def fake_mkdtemp(prefix=""):
+            made["path"] = real_mkdtemp(prefix=prefix)
+            return made["path"]
+
+        with mock.patch.object(demo.tempfile, "mkdtemp", fake_mkdtemp), \
+             mock.patch.object(demo.subprocess, "run",
+                               return_value=mock.Mock(returncode=0)), \
+             mock.patch("builtins.print"):
+            demo.run(argv)
+        return Path(made["path"])
+
+    def test_the_sandbox_is_removed_afterwards(self):
+        self.assertFalse(self._run_demo([]).exists())
+
+    def test_keep_leaves_it_for_poking_at(self):
+        import shutil
+        kept = self._run_demo(["--keep"])
+        self.addCleanup(shutil.rmtree, kept, True)
+        self.assertTrue(kept.exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

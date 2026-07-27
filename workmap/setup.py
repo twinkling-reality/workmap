@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import config, shell
+from .tui import onboarding as ui
 
 # Command-line coding agents worth looking for. This list only decides what
 # gets *offered*: every entry is checked with shutil.which first, so a name
@@ -100,57 +101,61 @@ def _ask(prompt: str, default: str = "") -> str:
 
 def _setup_roots(interactive: bool) -> list[str]:
     """Confirm or ask where projects live."""
-    print("Project roots")
-    current = config.configured_roots()
+    current = ui.spin("looking for project directories", config.configured_roots)
+    body = []
     if current:
-        for root in current:
-            print(f"  {root}")
-        print("  (a project is a directory directly inside one of these)")
-        if not interactive:
-            return [str(r) for r in current]
-        answer = _ask("  Change them? path, colon-separated [keep]: ")
-        if not answer:
-            return [str(r) for r in current]
-        chosen = [p for p in answer.split(":") if p]
+        body += [ui.bullet(ui.path_label(root)) for root in current]
+        body.append("")
+        body.append(ui.note("a project is any directory directly inside one"))
     else:
-        print("  none set, so nothing can be a project yet")
+        body.append(ui.warn("none set, so nothing can be a project yet"))
         guesses = config.detect_roots()
         if guesses:
-            print("  found: " + ", ".join(str(g) for g in guesses))
-        if not interactive:
-            return [str(g) for g in guesses]
-        default = ":".join(str(g) for g in guesses)
-        answer = _ask(f"  Where do your projects live?{f' [{default}]' if default else ''}: ",
-                      default)
-        chosen = [p for p in answer.split(":") if p]
+            body.append("")
+            body += [ui.bullet(ui.path_label(g)) for g in guesses]
+            body.append(ui.note("found these — press enter to use them"))
+    ui.render(ui.panel("Where your projects live", body, step=1, total=3))
 
+    if not interactive:
+        return [str(r) for r in (current or config.detect_roots())]
+
+    if current:
+        answer = ui.ask("change them? colon-separated paths", "keep")
+        if answer == "keep":
+            return [str(r) for r in current]
+    else:
+        default = ":".join(str(g) for g in config.detect_roots())
+        answer = ui.ask("where do your projects live?", default)
+
+    chosen = [p for p in answer.split(":") if p]
     for path in chosen:
         if not Path(path).expanduser().is_dir():
-            print(f"  note: {path} does not exist yet")
+            ui.say("    " + ui.warn(f"{path} does not exist yet"))
     return chosen
 
 
 def _setup_agents(interactive: bool) -> tuple[dict, str]:
     """Offer what's installed, and let anything else be typed in."""
     print()
-    print("Agents")
-    found = detect_agents()
+    found = ui.spin("looking for installed agents", detect_agents)
     missing = [k for k in AGENT_CANDIDATES if k not in found]
+
+    body = []
     if found:
-        for key, command in found.items():
-            print(f"  {key:<10} {command}")
+        body += [ui.found(key, command) for key, command in found.items()]
     else:
-        print("  none of the ones workmap knows about are installed")
+        body.append(ui.warn("none of the ones workmap knows about are here"))
     if missing:
-        print(f"  not installed: {', '.join(missing)}")
+        body.append(ui.listing("not installed: " + ", ".join(missing)))
+    body.append("")
+    body.append(ui.note("anything else works too — type the command to run"))
+    ui.render(ui.panel("Which agent `work` launches", body, step=2, total=3))
 
     keys = list(found) + ["none"]
     default = keys[0] if keys else "none"
     if not interactive:
         return {}, default
-    print("  Anything else works too: type the command to run.")
-    answer = _ask(f"  Which should `work` launch by default? [{default}]: ",
-                  default)
+    answer = ui.ask("default agent", default)
 
     agents = {}
     if answer not in keys and answer != "none":
@@ -158,8 +163,8 @@ def _setup_agents(interactive: bool) -> tuple[dict, str]:
         words = answer.split()
         key = Path(words[0]).name if words else answer
         if words and not shutil.which(words[0]):
-            print(f"  note: {words[0]} is not on your PATH yet, so `work` will"
-                  f" fall back until it is")
+            ui.say("    " + ui.warn(
+                f"{words[0]} is not on your PATH yet, so `work` falls back"))
         agents[key] = answer
         return agents, key
     return agents, answer
@@ -167,34 +172,41 @@ def _setup_agents(interactive: bool) -> tuple[dict, str]:
 
 def _setup_shell(interactive: bool) -> None:
     print()
-    print("The `work` command")
     shell_name = current_shell()
     rc = rc_path(shell_name)
     line = init_line(shell_name)
+
     if already_wired(rc, line):
-        print(f"  already set up in {rc}")
+        ui.render(ui.panel("The `work` command", [
+            ui.listing(f"already set up in {ui.path_label(rc)}", ok=True),
+        ], step=3, total=3))
         return
-    print(f"  add this to {rc}:")
-    print(f"      {line}")
+
+    ui.render(ui.panel("The `work` command", [
+        ui.note("changing directory is something only your own shell can do"),
+        ui.note("to itself, so `work` is a function your shell evaluates."),
+        "",
+        ui.bullet(line),
+        ui.note(f"   goes in {ui.path_label(rc)}"),
+    ], step=3, total=3))
     if not interactive:
         return
-    answer = _ask("  Add it now? [y/N]: ", "n").lower()
-    if answer.startswith("y"):
+    if ui.ask("add it now? y/N", "n").lower().startswith("y"):
         if append_init(rc, line):
-            print(f"  added. Open a new tab, or run: source {rc}")
+            ui.say("    " + ui.listing(f"added — open a new tab, or: source {ui.path_label(rc)}", ok=True))
         else:
-            print(f"  could not write {rc}; add the line by hand")
+            ui.say("    " + ui.warn(f"could not write {rc}; add the line by hand"))
 
 
 def run(argv: list[str] | None = None) -> int:
     """Walk through everything workmap needs to know."""
     interactive = sys.stdin.isatty()
     print()
-    print("workmap setup")
-    print()
+    ui.render(ui.title_card(), stagger=False)
     if not interactive:
-        print("(not a terminal: showing what setup would ask, changing nothing)")
-        print()
+        ui.say(ui.note("  not a terminal: showing what setup would ask, "
+                       "changing nothing"))
+    print()
 
     roots = _setup_roots(interactive)
     agents, default_agent = _setup_agents(interactive)
@@ -206,13 +218,13 @@ def run(argv: list[str] | None = None) -> int:
             cfg.setdefault("agents", {}).update(agents)
         cfg["default_agent"] = default_agent
         config.save_config(cfg)
-        print()
-        print(f"  saved to {config.CONFIG_PATH}")
+        ui.say("    " + ui.listing(f"saved to {ui.path_label(config.CONFIG_PATH)}", ok=True))
     _setup_shell(interactive)
 
     print()
-    print("Then:")
-    print("  work              pick a project and start")
-    print("  workmap           the desk map")
+    ui.render(ui.done_card([
+        f"{ui.bullet('work')}      pick a project and start on it",
+        f"{ui.bullet('workmap')}   the desk map",
+    ]), stagger=False)
     print()
     return 0

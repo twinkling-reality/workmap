@@ -266,11 +266,14 @@ class Onboarding(unittest.TestCase):
     def test_setup_without_a_terminal_changes_nothing(self):
         """Piping into it must not silently rewrite someone's config."""
         import io
-        cfg_before = object()
+        from workmap.tui import onboarding as ui
+        # ui.render writes to sys.stdout directly, so patching print is not
+        # enough to keep the panels out of the test output.
         with mock.patch.object(self.setup.config, "save_config",
                                side_effect=AssertionError("wrote config")), \
              mock.patch.object(self.setup.sys, "stdin", io.StringIO()), \
              mock.patch.object(self.setup, "append_init",
                                side_effect=AssertionError("wrote rc file")), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
              mock.patch("builtins.print"):
             self.assertEqual(self.setup.run([]), 0)
