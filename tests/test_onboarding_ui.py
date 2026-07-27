@@ -223,6 +223,31 @@ class SpeaksToTheUser(unittest.TestCase):
             self.assertTrue(question.split("(")[0].strip().endswith("?"),
                             f"not actually a question: {question!r}")
 
+    def test_nothing_else_in_the_package_reads_a_line_from_the_person(self):
+        """`ask()` makes `enter_does` mandatory, and that only holds for
+        prompts that go through it. `setup.py` kept a private `_ask()` with no
+        such argument sitting beside it: nothing called it, so nothing caught
+        it, and it was a ready-made way around the rule for whoever added the
+        next question. The two that are left both name what Enter does.
+        """
+        import ast
+        repo = Path(__file__).resolve().parent.parent
+        found = set()
+        for path in sorted(repo.joinpath("workmap").rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                for inner in ast.walk(node):
+                    if (isinstance(inner, ast.Call)
+                            and isinstance(inner.func, ast.Name)
+                            and inner.func.id == "input"):
+                        found.add((path.relative_to(repo).as_posix(), node.name))
+        self.assertEqual(sorted(found), [
+            ("workmap/cli.py", "pick_agent"),
+            ("workmap/tui/onboarding.py", "ask"),
+        ], "a new prompt: does it say what Enter will do?")
+
     def test_ask_cannot_be_called_without_naming_the_default(self):
         """The signature is what stops this regressing."""
         with self.assertRaises(TypeError):

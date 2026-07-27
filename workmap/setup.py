@@ -97,15 +97,6 @@ def append_init(rc: Path, line: str) -> bool:
         return False
 
 
-def _ask(prompt: str, default: str = "") -> str:
-    try:
-        answer = input(prompt).strip()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return default
-    return answer or default
-
-
 def _setup_roots(interactive: bool) -> list[str]:
     """Confirm or ask where projects live."""
     current = ui.spin("Looking for your projects", config.configured_roots)
