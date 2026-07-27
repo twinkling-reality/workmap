@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import unittest
 
+import _helpers  # noqa: F401  (path setup, state redirect)
+
 from workmap.model import classify_cmd, executable_of, is_gui_app
 
 # The renderer whose --user-data-dir argument contains the literal "codex --".

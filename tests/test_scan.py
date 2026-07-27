@@ -107,6 +107,16 @@ class EveryTestInAFileActuallyRuns(unittest.TestCase):
     including the regression suite for the substring-matching bug class.
     """
 
+    def test_every_file_can_be_run_on_its_own(self):
+        """`_helpers` is what puts the package on sys.path and redirects the
+        kill log. A file without it imports only because some earlier file in
+        the same run did the setup, so it passes under discovery and cannot be
+        run by itself at all. test_gui_apps.py, the regression suite for the
+        substring bug that started this, was one."""
+        offenders = [p.name for p in sorted(REPO.joinpath("tests").glob("test_*.py"))
+                     if "_helpers" not in p.read_text()]
+        self.assertEqual(offenders, [], "no sys.path setup of their own")
+
     def test_no_test_class_is_defined_after_the_main_block(self):
         import ast
         offenders = []
