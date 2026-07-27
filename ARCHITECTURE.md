@@ -54,11 +54,11 @@ keeps when two of them reach it:
 | `pane` | a multiplexer pane has it | while the pane exists |
 
 The `multiplexer` row is why this is a record and not the `set[int]` it
-replaced. A set
-can say held and not held. It cannot say **I could not find out**, so the code
-answered the third case by permanently treating every multiplexer server as a
-pane. Naming it makes the fallback both conservative and temporary: the moment
-tmux answers, the server holds nothing and its panes hold their own.
+replaced. A set can say held and not held. It cannot say **I could not find
+out**, so the code answered that case by permanently treating every
+multiplexer server as a pane. Naming it makes the fallback both conservative
+and temporary: the moment tmux answers, the server holds nothing and its panes
+hold their own.
 
 The nearest claim wins, so the `why` a person reads is true: a pane inside a
 Terminal window is a better answer than the window.
@@ -297,7 +297,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-515 tests, about eight seconds, no Terminal and no real processes and no tmux:
+516 tests, about eight seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested

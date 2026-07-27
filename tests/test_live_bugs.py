@@ -182,8 +182,8 @@ class WhichProcessSaysWhereATabIs(unittest.TestCase):
     snapshot matches too, which is every Claude Code bash tool call.
     """
 
-    def placed(self, rows, cwds):
-        tabs = [{"window_id": 5, "title": "", "tty": "/dev/ttys001",
+    def placed(self, rows, cwds, title=""):
+        tabs = [{"window_id": 5, "title": title, "tty": "/dev/ttys001",
                  "busy": False, "procs": "", "profile": "Basic"}]
         with mock.patch.object(scan, "build_project_index",
                                return_value=index_for(FAKE_ROOT, "app", "other")), \
@@ -212,6 +212,19 @@ class WhichProcessSaysWhereATabIs(unittest.TestCase):
     def test_and_a_tab_with_no_shell_on_it_still_gets_placed(self):
         rows = [dict(pid=901, ppid=1, tty="ttys001", cmd="node /x/tool.js")]
         self.assertEqual(self.placed(rows, {901: FAKE_ROOT / "other"}), ["other"])
+
+    def test_a_tab_nothing_will_say_where_it_is_falls_back_to_its_title(self):
+        """Terminal puts the working directory in front of its own title, so a
+        tab whose processes will not answer can still be placed by what it is
+        called. Through the index like every other reading of a name: it used
+        to take any directory at all under a root, so a title naming one that
+        was not a project put the window under a project nobody has."""
+        rows = [dict(pid=900, ppid=1, tty="ttys001", cmd="/bin/zsh -l")]
+        for title, expect in (("app — zsh", "app"),
+                              ("nosuchproject — zsh", "other"),
+                              ("", "other")):
+            with self.subTest(title=title):
+                self.assertEqual(self.placed(rows, {}, title=title), [expect])
 
 
 class LsofExitStatus(unittest.TestCase):
