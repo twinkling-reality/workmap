@@ -300,7 +300,8 @@ def current_starts(pids: list[int]) -> dict[int, str]:
     return out
 
 
-def still_the_same(pids: list[int], expected: dict[int, str]) -> list[int]:
+def still_the_same(pids: list[int], expected: dict[int, str],
+                   live: dict[int, str] | None = None) -> list[int]:
     """Drop pids that are not the process we recorded.
 
     A scan can sit on screen for hours before the user acts on it, and macOS
@@ -314,12 +315,21 @@ def still_the_same(pids: list[int], expected: dict[int, str]) -> list[int]:
     time cannot be rewritten, and a recycled pid necessarily started later
     than the scan that recorded it.
 
-    Pids we cannot read are kept: unreadable means someone else's, and
-    killable_pids/os.kill will decline them anyway.
+    A pid `ps` answered about but did not list has exited, and keeping it costs
+    nothing: os.kill reports it already gone. A `ps` that answered about *none*
+    of them is a different thing, and used to be treated as the same one. It is
+    not evidence that all of them are fine, it is the absence of evidence, and
+    this check is the only thing standing between an hours-old scan and a
+    signal sent to whatever now holds those numbers. So nothing is signalled:
+    if they really are all gone there is nothing to lose, and if `ps` merely
+    timed out there is everything.
     """
     if not expected:
         return pids
-    live = current_starts(pids)
+    if live is None:
+        live = current_starts(pids)
+    if pids and not live:
+        return []
     out = []
     for pid in pids:
         want = expected.get(pid)
@@ -347,11 +357,18 @@ def kill_pids(pids: list[int], expected: dict[int, str] | None = None, *,
     """
     log = outcomes if outcomes is not None else []
     asked = list(dict.fromkeys(p for p in pids if p))
-    survivors = still_the_same(asked, expected or {})
+    # Read the identities once, so the log can tell "this pid is not the
+    # process we recorded" apart from "we could not find out". Both spare the
+    # pid; only one of them is a fact about the pid.
+    live = current_starts(asked) if (asked and expected) else {}
+    unchecked = bool(asked) and bool(expected) and not live
+    survivors = still_the_same(asked, expected or {}, live)
     uniq = killable_pids(survivors)
     for pid in asked:
         if pid not in survivors:
-            log.append({"pid": pid, "signal": None, "result": "skipped-recycled"})
+            log.append({"pid": pid, "signal": None,
+                        "result": "skipped-unchecked" if unchecked
+                        else "skipped-recycled"})
         elif pid not in uniq:
             log.append({"pid": pid, "signal": None, "result": "skipped-protected"})
 

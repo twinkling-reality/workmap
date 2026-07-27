@@ -201,9 +201,28 @@ class PidRecycling(unittest.TestCase):
         with mock.patch.object(procs, "run_partial", return_value=f"7 {padded}\n"):
             self.assertEqual(procs.still_the_same([7], recorded), [7])
 
-    def test_unreadable_pids_are_left_alone_for_os_kill_to_refuse(self):
+    def test_a_pid_ps_answered_about_but_did_not_list_has_exited(self):
+        """501 answered, 500 did not: 500 is gone, and os.kill says so."""
+        with mock.patch.object(procs, "run_partial",
+                               return_value=f"501 {self.OLD}\n"):
+            self.assertEqual(
+                procs.still_the_same([500, 501], {500: self.OLD, 501: self.OLD}),
+                [500, 501])
+
+    def test_a_ps_that_answers_about_nothing_signals_nothing(self):
+        """The guard used to fail open here: no answer read as "all fine", and
+        an hours-old scan signalled whatever now holds those numbers. No
+        answer is not an answer."""
         with mock.patch.object(procs, "run_partial", return_value=""):
-            self.assertEqual(procs.still_the_same([500], {500: self.OLD}), [500])
+            self.assertEqual(procs.still_the_same([500], {500: self.OLD}), [])
+
+    def test_and_the_log_says_which_of_the_two_it_was(self):
+        outcomes = []
+        with mock.patch.object(procs, "run_partial", return_value=""), \
+             mock.patch.object(procs.os, "kill") as killed:
+            procs.kill_pids([500], {500: self.OLD}, outcomes=outcomes)
+        killed.assert_not_called()
+        self.assertEqual([o["result"] for o in outcomes], ["skipped-unchecked"])
 
     def test_no_recorded_identity_means_no_filtering(self):
         self.assertEqual(procs.still_the_same([1, 2], {}), [1, 2])

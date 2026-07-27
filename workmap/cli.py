@@ -253,6 +253,7 @@ OUTCOME_WORDS = {
     "already-gone": "already gone",
     "not-permitted": "not ours to signal",
     "skipped-recycled": "pid was reused",
+    "skipped-unchecked": "couldn't check it was still the same",
     "skipped-protected": "protected",
 }
 

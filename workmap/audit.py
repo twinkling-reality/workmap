@@ -90,7 +90,7 @@ def record_outcome(event_id: str, outcomes: list[dict]) -> None:
 
     `outcomes` is one dict per pid: {"pid", "signal", "result"} where result is
     one of sent / already-gone / not-permitted / skipped-recycled /
-    skipped-protected / dry-run.
+    skipped-unchecked / skipped-protected / dry-run.
     """
     _write({
         "event": "outcome",
