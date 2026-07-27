@@ -211,18 +211,41 @@ class ClosingReportsReality(unittest.TestCase):
 
     def test_each_driver_proves_its_own_count_somewhere(self):
         """The generic check above is weak on purpose, so this makes sure the
-        specific one exists rather than assuming somebody wrote it."""
+        specific one exists rather than assuming somebody wrote it.
+
+        It looks for a test that *imports the driver and calls its
+        close_windows*. It used to look for the two words "close_windows" and
+        the driver's name anywhere in any test file's text, which this file
+        satisfies for itself: its own docstring says "Adding
+        `drivers/iterm2.py` adds a column, not a file", so a driver called
+        iterm2 passed with no test at all. Substring membership is not
+        evidence, which is the lesson this codebase keeps relearning.
+        """
+        import ast
         from pathlib import Path
         suites = Path(__file__).parent
         proven = set()
         for path in suites.glob("test_*.py"):
-            body = path.read_text()
-            for name, _ in DRIVERS:
-                if "close_windows" in body and name in body:
-                    proven.add(name)
+            if path.name == Path(__file__).name:
+                continue          # the generic checks live here; they are not it
+            tree = ast.parse(path.read_text())
+            imported = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    if node.module.endswith("drivers"):
+                        imported.update(a.name for a in node.names)
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        parts = alias.name.split(".")
+                        if "drivers" in parts:
+                            imported.add(parts[-1])
+            calls = {n.func.attr for n in ast.walk(tree)
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+            if "close_windows" in calls:
+                proven |= imported
         for name, _ in DRIVERS:
             self.assertIn(name, proven,
-                          f"nothing tests what {name}.close_windows returns")
+                          f"no test imports {name} and calls its close_windows")
 
 
 class SelectingADriver(unittest.TestCase):

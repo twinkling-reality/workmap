@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 import _helpers  # noqa: F401  (path setup, state redirect)
 
@@ -181,10 +182,26 @@ class GuardsHoldOnRealPids(RealProcessesBase):
         self.assertTrue(gone(proc))
 
     def test_workmap_never_signals_itself(self):
+        """Checked without handing a live pid we did not spawn to the real
+        signalling path.
+
+        This used to call kill_pids([getpid(), getppid(), 1, 0]) with os.kill
+        unpatched. os.getppid() is whatever started the test runner: your
+        shell, make, an IDE. The only thing standing between that and a
+        SIGTERM was killable_pids, which is the function under test, and a
+        test cannot be its own guard. When it regressed, the way you found out
+        was your terminal dying.
+        """
+        protected = [os.getpid(), os.getppid(), 1, 0]
+        self.assertEqual(procs.killable_pids(protected), [],
+                         "workmap would have signalled its own tree")
+
+        # And end to end, with the signal itself recorded rather than sent.
+        with mock.patch.object(procs.os, "kill") as signalled:
+            procs.kill_pids(protected)
+        signalled.assert_not_called()
+
         before = os.getpid()
-        procs.kill_pids([os.getpid(), os.getppid(), 1, 0])
-        time.sleep(0.2)
-        self.assertEqual(os.getpid(), before)
         self.assertTrue(procs.pid_alive(before), "workmap killed itself")
 
 
@@ -200,8 +217,25 @@ class AuditRecordsRealKills(RealProcessesBase):
         self.assertTrue(gone(proc), f"survived; outcomes={result['outcomes']}")
         sent = [o for o in result["outcomes"] if o["result"] == "sent"]
         self.assertEqual({o["pid"] for o in sent}, {proc.pid},
-                         "the log must name every pid that was signalled")
+                         "the return value must name every pid signalled")
         self.assertEqual(result["pids"], 1)
+
+        # Read it back off disk. The name of this test says "the log", and it
+        # only ever asserted on the in-memory list kill_pids had just filled
+        # in: record_outcome could have written an empty array and this stayed
+        # green.
+        from workmap import audit
+        records = audit.read_recent(50)
+        outcome = [r for r in records
+                   if r.get("event") == "outcome" and r["id"] == result["event_id"]]
+        self.assertEqual(len(outcome), 1, "no outcome record was written")
+        on_disk = {o["pid"] for o in outcome[0]["outcomes"]
+                   if o["result"] == "sent"}
+        self.assertEqual(on_disk, {proc.pid})
+        intent = [r for r in records
+                  if r.get("event") == "intent" and r["id"] == result["event_id"]]
+        self.assertEqual(len(intent), 1, "no intent record was written")
+        self.assertEqual({t["pid"] for t in intent[0]["targets"]}, {proc.pid})
 
 
 if __name__ == "__main__":
