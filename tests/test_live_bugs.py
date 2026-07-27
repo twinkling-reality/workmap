@@ -98,6 +98,35 @@ class ClassifiesTheExecutableNotTheArguments(unittest.TestCase):
         cmd = "node /Users/x/dev/app/packages/collector/bin/daemon.mjs"
         self.assertIsNone(classify_cmd(cmd))
 
+    def test_a_script_with_a_subcommand_is_still_named(self):
+        """`node .../.bin/astro dev` was read as a script called "astro dev".
+
+        The span runs to the next flag because a path can contain spaces and
+        ps does not quote, so the subcommand came along for the ride and the
+        result matched nothing: a dev server started this way classified as
+        None and was never swept.
+        """
+        for cmd, kind in (
+                ("node /Users/x/dev/app/node_modules/.bin/astro dev", "astro"),
+                ("node /Users/x/dev/app/node_modules/.bin/vite build", "vite"),
+                ("node /Users/x/dev/app/node_modules/.bin/wrangler dev",
+                 "node-dev"),
+                ("node /Users/x/dev/app/node_modules/.bin/next start",
+                 "node-dev")):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(classify_cmd(cmd), kind)
+
+    def test_a_path_with_a_space_in_it_is_still_one_path(self):
+        """The reason the span is allowed to be long in the first place."""
+        self.assertEqual(
+            classify_cmd("node /Users/ada smith/dev/app/node_modules/.bin/vite"),
+            "vite")
+
+    def test_a_script_that_names_no_package_is_still_not_classified(self):
+        self.assertIsNone(
+            classify_cmd("node /Users/x/dev/app/packages/collector/bin/daemon.mjs"))
+        self.assertIsNone(classify_cmd("node /Users/x/dev/app/server.js --port 3000"))
+
     def test_npm_scripts_keep_their_name(self):
         self.assertEqual(classify_cmd("npm run dev:worker"), "npm dev:worker")
         self.assertEqual(classify_cmd("npm exec astro preview --port 4321"),

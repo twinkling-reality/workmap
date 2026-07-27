@@ -365,33 +365,47 @@ def _subject(cmd: str) -> tuple[str, str]:
         return program, (_program_name(rest[0]) if rest else "")
 
     if program in INTERPRETERS:
-        script = _script_of(args)
-        if not script:
+        span = _script_words(args)
+        if not span:
             return program, ""
-        return program, (_package_of(script) or _program_name(script))
+        # The shortest prefix that names an npm package wins. Taking the whole
+        # span as one path made `node .../.bin/astro dev` a script called
+        # "astro dev", which is not a name anything matches, so a dev server
+        # invoked with a subcommand classified as nothing and was never swept.
+        # The span still has to be allowed to be long, because a path can
+        # contain spaces and ps does not quote: reading only the first word of
+        # "/Users/ada smith/dev/app/node_modules/.bin/vite" finds "ada".
+        for n in range(1, len(span) + 1):
+            package = _package_of(" ".join(span[:n]))
+            if package:
+                return program, package
+        return program, _program_name(" ".join(span))
 
     return program, ""
 
 
-def _script_of(args: list[str]) -> str:
-    """The path an interpreter was asked to run, or "" if it was not given one.
+def _script_words(args: list[str]) -> list[str]:
+    """The words of the path an interpreter was asked to run.
 
-    The script path can contain spaces, and ps does not quote, so it runs to
-    the next flag rather than the next word. "/Users/ada smith/dev/app/
-    node_modules/.bin/vite" is one path, not two, and reading only the first
-    word finds "ada".
+    Runs to the next flag rather than the next word, because a path can
+    contain spaces. Empty when it was given no script: `-c <code>` is an
+    inline program, not something we can name.
     """
     for i, tok in enumerate(args):
         if tok.startswith("-"):
-            # `-c <code>` is an inline program, not a script we can name.
             if tok == "-c":
-                return ""
+                return []
             continue
         rest = args[i:]
         end = next((j for j, t in enumerate(rest) if t.startswith("-")),
                    len(rest))
-        return " ".join(rest[:end])
-    return ""
+        return rest[:end]
+    return []
+
+
+def _script_of(args: list[str]) -> str:
+    """_script_words joined back into a path."""
+    return " ".join(_script_words(args))
 
 
 def classify_cmd(cmd: str) -> str | None:
