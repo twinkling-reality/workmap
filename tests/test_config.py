@@ -50,8 +50,22 @@ class Roots(unittest.TestCase):
             self.assertTrue(root.is_dir())
 
     def test_no_personal_path_is_baked_into_the_source(self):
-        src = Path(config.__file__).read_text()
-        self.assertNotIn("Technology", src)
+        """Every module, not just this one.
+
+        It used to read config.py alone, which is where the roots live and so
+        the obvious place for one to be typed. It is not the only place: a
+        docstring recording what was measured names whatever was measured, and
+        the machine it was measured on is somebody's. A user id is the same
+        kind of leak, and it appears in socket paths.
+        """
+        package = Path(config.__file__).parent
+        offenders = []
+        for path in sorted(package.rglob("*.py")):
+            src = path.read_text()
+            for word in ("Technology", "glendonchin", "tmux-501"):
+                if word in src:
+                    offenders.append(f"{path.name}: {word}")
+        self.assertEqual(offenders, [], "\n".join(offenders))
 
 
 class ProfileAssignment(unittest.TestCase):

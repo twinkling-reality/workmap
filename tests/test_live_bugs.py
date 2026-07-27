@@ -127,10 +127,76 @@ class ClassifiesTheExecutableNotTheArguments(unittest.TestCase):
             classify_cmd("node /Users/x/dev/app/packages/collector/bin/daemon.mjs"))
         self.assertIsNone(classify_cmd("node /Users/x/dev/app/server.js --port 3000"))
 
+    def test_a_flag_value_is_not_the_thing_being_run(self):
+        """Dropping the dashed tokens leaves the values of the ones that take
+        one, and then reads the first of those as the program. `npm --prefix
+        /opt/vite ci` was a running vite: a rule that decides "this IS a
+        target", reading a flag value.
+        """
+        self.assertEqual(classify_cmd("npm --prefix /opt/vite ci"), "npm ci")
+        self.assertEqual(classify_cmd("npm --silent run dev"), "npm dev")
+        self.assertEqual(classify_cmd("npx --package=vite@5 astro dev"),
+                         "astro", "a flag with an = carries its own value")
+        self.assertEqual(classify_cmd("npm --prefix /opt/vite install"),
+                         "npm install")
+
+    def test_a_flag_that_names_another_module_is_not_the_script(self):
+        """`--require`, `--import` and `--loader` name a module to load first,
+        which is not the program. The one that was found live loaded a package
+        this tool recognises, and the process was classified from it."""
+        self.assertIsNone(classify_cmd(
+            "node --require /x/node_modules/wrangler/init.js server.js"))
+        self.assertEqual(classify_cmd(
+            "node --experimental-vm-modules "
+            "/x/node_modules/wrangler/wrangler-dist/cli.js dev"), "node-dev",
+            "a boolean flag must not swallow the script after it")
+
     def test_npm_scripts_keep_their_name(self):
         self.assertEqual(classify_cmd("npm run dev:worker"), "npm dev:worker")
         self.assertEqual(classify_cmd("npm exec astro preview --port 4321"),
                          "astro")
+
+
+class WhichProcessSaysWhereATabIs(unittest.TestCase):
+    """A tab is placed by its shell's working directory, and the shell has to
+    be recognised as one.
+
+    It was picked by looking for "zsh" anywhere in the command line, so
+    anything with a zsh script in its arguments sorted first and answered for
+    the tab instead. On the live table a tmux server started with
+    `-c <a project path>` matched, and any command line mentioning a shell
+    snapshot matches too, which is every Claude Code bash tool call.
+    """
+
+    def placed(self, rows, cwds):
+        tabs = [{"window_id": 5, "title": "", "tty": "/dev/ttys001",
+                 "busy": False, "procs": "", "profile": "Basic"}]
+        with mock.patch.object(model, "ROOTS", [FAKE_ROOT]), \
+             mock.patch.object(scan, "ROOTS", [FAKE_ROOT]), \
+             mock.patch.object(scan.terminal, "list_terminal_tabs",
+                               return_value=tabs), \
+             mock.patch.object(scan.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}), \
+             mock.patch.object(scan.procs, "run_safe", return_value=ps_table(rows)), \
+             mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+             mock.patch.object(scan, "cwd_for_pids", return_value=cwds), \
+             mock.patch.object(scan, "profile_for", return_value="Basic"):
+            return [p.name for p in scan.build_projects()]
+
+    def test_the_shell_answers_for_the_tab(self):
+        # The impostor is listed first, because `ps` order is what decides
+        # when the sort key cannot tell the two apart.
+        rows = [
+            dict(pid=901, ppid=1, tty="ttys001",
+                 cmd="node /x/tool.js --shell /Users/x/.cache/zsh-snapshot.sh"),
+            dict(pid=900, ppid=901, tty="ttys001", cmd="/bin/zsh -l"),
+        ]
+        cwds = {900: FAKE_ROOT / "app", 901: FAKE_ROOT / "other"}
+        self.assertEqual(self.placed(rows, cwds), ["app"])
+
+    def test_and_a_tab_with_no_shell_on_it_still_gets_placed(self):
+        rows = [dict(pid=901, ppid=1, tty="ttys001", cmd="node /x/tool.js")]
+        self.assertEqual(self.placed(rows, {901: FAKE_ROOT / "other"}), ["other"])
 
 
 class LsofExitStatus(unittest.TestCase):
@@ -491,6 +557,27 @@ class APaneIsSomebodysToo(unittest.TestCase):
         self.assertTrue(is_multiplexer("/usr/bin/screen -S build"))
         self.assertFalse(is_multiplexer("/usr/sbin/screencapture -x out.png"))
         self.assertFalse(is_multiplexer("npm run dev --reporter=tmux"))
+
+    def test_a_subcommand_does_not_hide_the_executable(self):
+        """`tmux new-session -d` is how a server is usually started.
+
+        The executable was read as everything before the first flag, and a
+        subcommand carries no leading dash, so the name came out
+        "new-session" and the whole server was not a multiplexer at all. Every
+        pane under it was offered for killing.
+        """
+        from workmap.model import multiplexer_name
+        for cmd in ("tmux new-session -d -s work",
+                    "/opt/homebrew/bin/tmux new-session",
+                    "screen -S build",
+                    "/usr/bin/SCREEN -d -m -S build /bin/zsh",
+                    "/Users/ada smith/bin/tmux -L work"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(multiplexer_name(cmd), ("tmux", "screen"), cmd)
+        for cmd in ("npm run dev --reporter=tmux", "/usr/sbin/screencapture -x",
+                    "node /x/tmux/index.js"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(multiplexer_name(cmd), "", cmd)
 
 
 class UnsupportedHost(unittest.TestCase):

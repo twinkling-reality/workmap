@@ -170,6 +170,29 @@ def executable_of(cmd: str) -> str:
     """
     return cmd.split(" -", 1)[0].strip()
 
+def _executable_names(cmd: str) -> tuple:
+    """The names this command's executable could be going by.
+
+    There are two readings of where the executable ends and neither is right
+    on its own, because `ps` does not quote:
+
+        /Users/ada smith/bin/tmux -L work    the path runs past the first word
+        tmux new-session -d                  the span runs past the executable
+
+    executable_of() takes everything before the first flag, which is right for
+    the first and wrong for the second; the first word is right for the second
+    and wrong for the first. Telling them apart means asking the disk, and
+    these are the rules that are meant not to. So a rule that decides "leave
+    it alone" reads both, where being wrong costs a missed orphan, and a rule
+    that decides "this is a target" reads neither and goes through _subject().
+    """
+    tokens = cmd.split()
+    if not tokens:
+        return ()
+    first = _program_name(tokens[0])
+    span = _program_name(executable_of(cmd))
+    return (first,) if first == span else (first, span)
+
 
 def is_gui_app(cmd: str) -> bool:
     """Is this a piece of a running macOS application?
@@ -204,8 +227,8 @@ def is_gui_app(cmd: str) -> bool:
     return program not in INTERPRETERS
 
 
-def is_multiplexer(cmd: str) -> bool:
-    """Is this a terminal multiplexer holding sessions of its own?
+def multiplexer_name(cmd: str) -> str:
+    """Which terminal multiplexer this is, or "" if it is not one.
 
     A tmux or screen pane is a session somebody is sitting in, exactly like a
     tab, and the emulator cannot see it. Both of them daemonise their server
@@ -217,10 +240,22 @@ def is_multiplexer(cmd: str) -> bool:
     while the pane was on screen and attached.
 
     Read from the executable, like every other rule here that reads a command
-    line, so `screencapture` is not `screen`. This one decides "leave it
-    alone", where being wrong costs a missed orphan.
+    line, so `screencapture` is not `screen`. Both spellings of it: see
+    _executable_names. Reading only executable_of() meant `tmux new-session
+    -d`, which is how a server is usually started, was not a multiplexer at
+    all, because the subcommand carries no leading dash and so was swallowed
+    into the executable. Every pane under such a server was offered for
+    killing. This one decides "leave it alone", where being wrong the other
+    way costs a missed orphan.
     """
-    return _program_name(executable_of(cmd)) in MULTIPLEXERS
+    for name in _executable_names(cmd):
+        if name in MULTIPLEXERS:
+            return name
+    return ""
+
+
+def is_multiplexer(cmd: str) -> bool:
+    return bool(multiplexer_name(cmd))
 
 
 MULTIPLEXERS = frozenset({
@@ -338,8 +373,8 @@ def is_self_process(cmd: str) -> bool:
     argv positions any rule here is allowed to read: the executable, and the
     one argument an interpreter or a package runner is running.
 
-    `npm run dev --prefix ~/dev/Technology/workmap` names us in an argument
-    and is not us.
+    `npm run dev --prefix ~/dev/workmap` names us in an argument and is not
+    us.
     """
     program, runs = _subject(cmd)
     if any(_names_self(name) for name in (program, runs) if name):
@@ -371,7 +406,7 @@ def _subject(cmd: str) -> tuple[str, str]:
     args = tokens[1:]
 
     if program in RUNNERS:
-        rest = [a for a in args if not a.startswith("-")]
+        rest = _without_flag_values(args)
         if rest and rest[0].lower() in RUNNER_VERBS:
             rest = rest[1:]
         return program, (_program_name(rest[0]) if rest else "")
@@ -396,6 +431,40 @@ def _subject(cmd: str) -> tuple[str, str]:
     return program, ""
 
 
+def _without_flag_values(args: list[str]) -> list[str]:
+    """Arguments with the flags, and the values they take, removed.
+
+    Dropping only the tokens that start with a dash leaves the *value* of the
+    ones that take one, and then reads it as the thing being run: `npm
+    --prefix /opt/vite ci` was classified as a running vite, which is a rule
+    that decides "this IS a target" reading a flag value. That is the mistake
+    this file keeps finding, so a bare flag takes the word after it with it.
+    A flag written with an `=` carries its own value and takes nothing.
+    """
+    out: list[str] = []
+    skip = False
+    for tok in args:
+        if skip:
+            skip = False
+            continue
+        if tok.startswith("-"):
+            skip = "=" not in tok and tok != "--"
+            continue
+        out.append(tok)
+    return out
+
+
+# Interpreter flags whose value names *another* module, which is not the
+# program being run. Everything else a `node` flag can be is either a boolean
+# or a number, so reading the word after it as the script is only wrong for
+# these. Kept as a list rather than as "the word after any flag", because
+# `node --experimental-vm-modules app.js` is far commoner than any of them and
+# that rule would read `app.js` as the flag's value.
+_MODULE_FLAGS = frozenset({
+    "-r", "--require", "--import", "--loader", "--experimental-loader",
+})
+
+
 def _script_words(args: list[str]) -> list[str]:
     """The words of the path an interpreter was asked to run.
 
@@ -403,10 +472,15 @@ def _script_words(args: list[str]) -> list[str]:
     contain spaces. Empty when it was given no script: `-c <code>` is an
     inline program, not something we can name.
     """
+    skip = False
     for i, tok in enumerate(args):
+        if skip:
+            skip = False
+            continue
         if tok.startswith("-"):
             if tok == "-c":
                 return []
+            skip = tok in _MODULE_FLAGS
             continue
         rest = args[i:]
         end = next((j for j, t in enumerate(rest) if t.startswith("-")),

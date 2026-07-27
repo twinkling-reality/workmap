@@ -13,7 +13,7 @@ from pathlib import Path
 from . import procs, terminal
 from .config import (LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for,
                      same_name)
-from .model import (Project, Session, _program_name, classify_cmd,
+from .model import (SHELLS, Project, Session, _program_name, classify_cmd,
                     clean_label, is_gui_app, is_multiplexer, is_self_process,
                     path_in_cmd, project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
@@ -138,7 +138,14 @@ def build_projects() -> list[Project]:
         tty = tty_short(tab["tty"])
         procs_on_tty = by_tty.get(tty, [])
         cwd = None
-        for r in sorted(procs_on_tty, key=lambda x: 0 if "zsh" in x["cmd"] else 1):
+        # The shell first, because its working directory is the one the person
+        # is in. Read from the program name rather than by looking for "zsh"
+        # anywhere in the line: a tmux server started with a `-c <dir>` in a
+        # project whose path contains it matched, and so did every command
+        # with a zsh script somewhere in its arguments.
+        for r in sorted(procs_on_tty,
+                        key=lambda x: 0 if _program_name(
+                            (x["cmd"].split() or [""])[0]) in SHELLS else 1):
             cwd = cwd_by_pid.get(r["pid"])
             if cwd:
                 break
