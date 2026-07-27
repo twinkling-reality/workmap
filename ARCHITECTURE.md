@@ -112,8 +112,8 @@ six of its checks bit, including `owner_pids`.
 python3 -m unittest discover -s tests -t tests
 ```
 
-393 tests, about six seconds, no Terminal and no real processes: every OS call
-is stubbed. They cover the kill path (who gets signalled, and who is spared),
+449 tests, about seven seconds, no Terminal and no real processes: every OS
+call is stubbed. They cover the kill path (who gets signalled, and who is spared),
 the AppleScript the driver builds by hand, the display-width model (CJK and
 emoji in tab titles skew any `len()`-based layout), a whole-screen render at
 six terminal sizes in seven states, and the wording of everything the tool
@@ -123,7 +123,9 @@ says.
 signals those, because every other test stubs `os.kill` and none of them prove
 workmap can end a process. Two rules keep it safe to run anywhere: every
 target is a child that module started, and the registry is asserted against
-before any signal is sent.
+before any signal is sent. It broke both once, handing `os.getppid()` to the
+real signalling path with only the function under test standing between that
+and your shell.
 
 Two tests are skipped by default. They put a real AppleScript injection payload
 through `osascript` to check both that it no longer executes and that it still
@@ -137,6 +139,12 @@ CI runs the suite and the install on a clean macOS runner with none of these
 agents present, which catches tests that quietly depend on the author's
 laptop. One did: an agent test that asserted `claude` was installed passed
 locally for weeks and failed the first time CI saw it.
+
+Run a file directly and you get the same tests discovery does. That was not
+always true: five files defined classes below their `if __name__` guard, which
+`unittest.main()` never reaches, so running one printed OK having silently
+skipped 38 tests. `test_scan.EveryTestInAFileActuallyRuns` now fails if it
+comes back.
 
 ## Recording the screenshots
 

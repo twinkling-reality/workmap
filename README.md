@@ -133,6 +133,13 @@ colour derived from its name. Set an agent to `""` to take it off the list.
   difference rather than claiming them.
 - Of the eight agents offered, only claude, codex and cursor-agent have been
   confirmed to exist under those names. `shutil.which` gates all of them.
+- A pane inside `tmux` or `screen` is a live session the emulator cannot see,
+  so workmap counts a running multiplexer as owning what is under it. That
+  keeps a pane you are sitting in off the kill list; it also means workmap
+  will not find genuine orphans inside one.
+- `s` asks a separate tool called `devstack` to bring a project's servers
+  down before quitting its orphans. workmap does not ship it and does not
+  need it: without it, `s` quits the orphans and says so.
 - Verified against one machine: ~1000 processes, one roots layout, one user.
 
 ## Contributing

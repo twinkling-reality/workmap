@@ -14,8 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         # 3.9 is the Python that ships with macOS: workmap must run on a
-        # stock machine with nothing installed.
-        python-version: ["3.9", "3.13"]
+        # stock machine with nothing installed. 3.14 is what `install.sh`
+        # builds the venv with when Homebrew's python is the newest one
+        # around, so it is the version most people will actually run.
+        python-version: ["3.9", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
