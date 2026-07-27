@@ -10,7 +10,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from _helpers import proj, sess
+from _helpers import bare_desk, proj, sess
 
 from workmap import actions, themes
 from workmap.tui import app as tui
@@ -78,7 +78,7 @@ class RowGeometry(unittest.TestCase):
         self.assertEqual(len(cols), 1, f"RAM column drifted: {cols}")
 
     def test_header_and_rows_share_column_anchors(self):
-        desk = tui.Desk.__new__(tui.Desk)
+        desk = bare_desk()
         for inner in self.INNERS:
             head = T.strip_ansi(desk._column_head(inner))
             row = T.strip_ansi(W.project_row("proj", "Ocean", "1G", inner,
@@ -130,7 +130,7 @@ class FrameAssembly(unittest.TestCase):
     STATES = ["list", "none", "confirm", "color", "empty", "blocked", "expanded"]
 
     def desk(self):
-        d = tui.Desk.__new__(tui.Desk)
+        d = bare_desk()
         d.projects = [
             proj("other", "Clear Dark", [
                 sess("window", "Audit codebase and improve UI/UX", 200, wid=1),
@@ -225,7 +225,7 @@ class ContextSensitiveK(unittest.TestCase):
     """`k` means one thing at a time: this project, or everything."""
 
     def desk(self):
-        d = tui.Desk.__new__(tui.Desk)
+        d = bare_desk()
         d.projects = [proj("a", sessions=[sess(pids=[1], mb=10)]),
                       proj("b", sessions=[sess(pids=[2], mb=20)])]
         d.mem, d.tracked, d.bg_all = {}, 30, 2
@@ -334,7 +334,7 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
     """A project with more sessions than the viewport has lines."""
 
     def desk(self, expanded=True):
-        d = tui.Desk.__new__(tui.Desk)
+        d = bare_desk()
         big = proj("seorak", "Ocean", [sess("window", "claude", 500, wid=1)]
                    + [sess("bg", f"astro {i}", 100, pids=[9000 + i])
                       for i in range(20)])

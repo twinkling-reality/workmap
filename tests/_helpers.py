@@ -32,6 +32,19 @@ REPO = Path(__file__).resolve().parent.parent
 TEST_STATE_DIR = Path(_STATE)
 
 
+def bare_desk():
+    """A Desk with the state its own __init__ gives one, and no scan behind it.
+
+    Built through __init__ rather than by setting fields on __new__, which is
+    what the fixtures used to do: adding one field to the class then broke six
+    tests with an AttributeError raised from inside draw(), and the field they
+    were all missing was the one saying why the desk was shorter than the
+    machine. A fixture that has to be kept in step by hand will not be.
+    """
+    from workmap.tui.app import Desk
+    return Desk()
+
+
 def sess(kind="bg", label="codex", mb=100, pids=None, wid=None) -> Session:
     return Session(kind=kind, label=label, mb=mb, window_id=wid,
                    pids=[] if pids is None else pids)

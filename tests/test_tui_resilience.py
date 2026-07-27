@@ -13,7 +13,7 @@ import sys
 import unittest
 from unittest import mock
 
-from _helpers import proj, sess
+from _helpers import bare_desk, proj, sess
 
 from workmap.tui import app as tui
 from workmap.tui import text as T
@@ -24,7 +24,7 @@ FAKE_TERMIOS = [0, 0, 0, 0, 0, 0, []]  # shape of termios.tcgetattr
 
 
 def desk():
-    d = tui.Desk.__new__(tui.Desk)
+    d = bare_desk()
     d.projects = [proj("seorak", "Basic", [sess("bg", "vite", 90, pids=[7])])]
     d.mem = {"free_mb": 67, "swap_mb": "100"}
     d.tracked, d.bg_all = 90, 1
@@ -184,7 +184,7 @@ class TheHeaderSaysTheSameThingAtEveryWidth(unittest.TestCase):
 
     def head(self, cols, **state):
         from _helpers import proj, sess
-        d = tui.Desk.__new__(tui.Desk)
+        d = bare_desk()
         d.projects = [proj("a", sessions=[sess("bg", "vite", 120, pids=[1])])]
         d.mem = {"free_mb": 214, "swap_mb": "6704.5"}
         d.tracked, d.bg_all = 900, 1
@@ -259,7 +259,7 @@ class AFailureIsNotOverwrittenByALaterSuccess(unittest.TestCase):
 
     def test_the_desk_query_failure_is_the_one_reported(self):
         from _helpers import proj
-        d = tui.Desk.__new__(tui.Desk)
+        d = bare_desk()
         d.projects, d.cursor, d.expanded = [], -1, set()
         d.mode, d.message, d.pending = "list", "", None
         d.blocked, d.blocked_fix, d.advice = "", "", ""
@@ -294,7 +294,7 @@ class ClosingSaysWhichKindOfNothingHappened(unittest.TestCase):
 
     def desk_with_windows(self):
         from _helpers import proj, sess
-        d = tui.Desk.__new__(tui.Desk)
+        d = bare_desk()
         d.projects = [proj("a", sessions=[sess("window", "x", 10, wid=1)])]
         d.mem, d.tracked, d.bg_all = {}, 10, 0
         d.profiles, d.expanded = [], set()

@@ -234,7 +234,7 @@ def session(kind, label, mb, wid=None, pids=()):
 
 def desk() -> tui.Desk:
     """Projects nobody owns, holding memory nobody is using."""
-    d = tui.Desk.__new__(tui.Desk)
+    d = tui.Desk()
     d.projects = [
         Project(name="acme-api", path=None, profile="Homebrew", sessions=[
             session("window", "Rework the billing webhook retries", 612, wid=1),
