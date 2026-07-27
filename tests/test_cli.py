@@ -108,6 +108,84 @@ class UnknownWords(unittest.TestCase):
         self.assertIn("acme-api", err, "should suggest the real project")
 
 
+class ACommandWithItsArgumentLeftOff(unittest.TestCase):
+    """`workmap paint` used to answer "Did you mean `workmap paint`?".
+
+    Every command that needs an argument fell through to the branch that
+    reads a bare word as a project name, where difflib matched the word
+    against itself and suggested back the thing that had just been typed.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "acme-api").mkdir()
+        patcher = mock.patch.object(config, "ROOTS", [root])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_it_says_what_is_missing_and_shows_the_shape(self):
+        for cmd in ("paint", "path", "organize", "title"):
+            with self.subTest(cmd=cmd):
+                code, out, err = run(cmd)
+                self.assertEqual(code, 1)
+                self.assertIn(f"workmap {cmd} acme-api", err)
+
+    def test_it_never_suggests_the_word_just_typed(self):
+        for cmd in ("paint", "path", "organize", "title", "version"):
+            with self.subTest(cmd=cmd):
+                _, out, err = run(cmd)
+                self.assertNotIn(f"Did you mean `workmap {cmd}`", out + err)
+
+    def test_version_is_a_word_as_well_as_a_flag(self):
+        code, out, err = run("version")
+        self.assertEqual(code, 0)
+        self.assertIn("workmap ", out)
+
+
+class ANameThatIsNotOne(unittest.TestCase):
+    """`kill` was the one name-taking command that did not check.
+
+    An unknown project read exactly like a project with nothing to quit: a
+    calm success sentence and exit 0, which is a false all-clear and a lie to
+    any script testing the status.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "acme-api").mkdir()
+        patcher = mock.patch.object(config, "ROOTS", [root])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_an_unknown_project_is_not_reported_as_clean(self):
+        with mock.patch.object(cli.scan, "build_projects", return_value=[]):
+            code, out, err = run("kill", "-n", "acme-apy")
+        self.assertEqual(code, 1)
+        self.assertIn("acme-api", err, "should suggest the real project")
+        self.assertNotIn("nothing to quit", out.lower())
+
+    def test_a_project_on_the_desk_with_no_directory_still_counts(self):
+        """A session can be running somewhere that is not under a root."""
+        from _helpers import proj
+        with mock.patch.object(cli.scan, "build_projects",
+                               return_value=[proj("elsewhere")]), \
+             mock.patch.object(cli.scan, "background_sessions", return_value=[]):
+            code, out, err = run("kill", "-n", "elsewhere")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to quit", out.lower())
+
+    def test_an_unknown_agent_is_not_written_to_the_config(self):
+        with mock.patch.object(cli.config, "set_default_agent") as wrote:
+            code, out, err = run("agent", "clod")
+        self.assertEqual(code, 1)
+        wrote.assert_not_called()
+        self.assertIn("clod", err)
+
+
 class ScanOnce(unittest.TestCase):
     """Building the map costs about a second, so no command may pay twice.
 

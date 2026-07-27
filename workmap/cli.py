@@ -343,6 +343,14 @@ def print_no_such_project(name: str) -> str:
     return "\n".join(lines)
 
 
+def print_no_such_agent(name: str) -> str:
+    """Why that agent did not work, and what would."""
+    known = sorted(config.configured_agents())
+    return (f"There's no agent called \"{name}\".\n"
+            f"You have: {', '.join(known)}, or \"none\".\n"
+            f"To add another, put it under \"agents\" in {config.CONFIG_PATH}.")
+
+
 def print_agents() -> None:
     agents = config.configured_agents()
     available = config.available_agents()
@@ -428,6 +436,17 @@ def main(argv: list[str] | None = None) -> int:
         # printing one set of processes and signalling another, which is the
         # same mistake kill_sessions() exists to prevent.
         desk = scan.build_projects()
+        # A name that is not a project reads exactly like a project with
+        # nothing to quit, and `kill` was the one name-taking command that did
+        # not say which it was: `workmap kill seorack` answered "nothing to
+        # quit" and exited 0, which is a false all-clear and a lie to any
+        # script checking the status. A name counts if it is a directory under
+        # a root *or* a project on the desk, because a project can be on the
+        # desk without a directory of its own.
+        if (name is not None and config.project_path(name) is None
+                and not any(p.name == name for p in desk)):
+            print(print_no_such_project(name), file=sys.stderr)
+            return 1
         found = scan.background_sessions(name, projects=desk)
         where = f"on {name}" if name else "across every project"
         if not found:
@@ -506,7 +525,22 @@ def main(argv: list[str] | None = None) -> int:
                 print(key)
             return 0
         if len(args) >= 2:
-            print(f"default agent → {config.set_default_agent(args[1])}")
+            # Any word used to be written to the config and echoed back as
+            # though it had taken, while default_agent() quietly ignored it
+            # and fell back. The setting said one thing and the tool did
+            # another. `paint` already guards against the same typo.
+            want = args[1]
+            if want != "none" and want not in config.configured_agents():
+                print(print_no_such_agent(want), file=sys.stderr)
+                return 1
+            config.set_default_agent(want)
+            if want == "none":
+                print("`work` now opens the project without starting anything.")
+            elif want in config.available_agents():
+                print(f"`work` now starts {want}.")
+            else:
+                print(f"`work` will start {want} once it is installed. "
+                      f"Until then it starts {config.default_agent()}.")
             return 0
         print_agents()
         return 0
