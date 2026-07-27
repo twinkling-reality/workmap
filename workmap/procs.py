@@ -57,6 +57,23 @@ _LSTART_FIELDS = 5
 _PS_FORMAT = "pid=,ppid=,rss=,tty=,lstart=,command="
 
 
+def _start_time(raw: str) -> str:
+    """A start time in one spelling, whoever read it.
+
+    ps pads the day to two columns, so a process started on the 8th reports
+    "Wed Jul  8 07:14:41 2026" with two spaces. The scan reads lstart with
+    split(), which collapses that; the kill-time recheck read it with
+    split(None, 1), which kept it. The two never matched again, and since a
+    start time is what identity means here, every process started on the first
+    nine days of a month looked like a recycled pid and was spared. Measured on
+    this machine: 200 of 400 live pids. `workmap kill` reported the memory it
+    had freed and had signalled nothing.
+
+    One function, both readers, so they cannot drift apart again.
+    """
+    return " ".join(raw.split())
+
+
 def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
     """One `ps` pass for both the process table and the parent→child map.
 
@@ -74,7 +91,7 @@ def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
         if len(parts) < fields:
             continue
         pid_s, ppid_s, rss_s, tty = parts[:4]
-        started = " ".join(parts[4:4 + _LSTART_FIELDS])
+        started = _start_time(" ".join(parts[4:4 + _LSTART_FIELDS]))
         cmd = parts[4 + _LSTART_FIELDS]
         try:
             pid, ppid, rss = int(pid_s), int(ppid_s), int(rss_s)
@@ -279,7 +296,7 @@ def current_starts(pids: list[int]) -> dict[int, str]:
     for line in raw.splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) == 2 and parts[0].isdigit():
-            out[int(parts[0])] = parts[1].strip()
+            out[int(parts[0])] = _start_time(parts[1])
     return out
 
 

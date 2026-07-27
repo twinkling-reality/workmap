@@ -187,6 +187,20 @@ class PidRecycling(unittest.TestCase):
                                return_value=f"500 {self.OLD}\n"):
             self.assertEqual(procs.still_the_same([500], {500: self.OLD}), [500])
 
+    def test_a_single_digit_day_reads_the_same_at_scan_and_at_kill(self):
+        """ps pads the day to two columns. The scan collapsed that and the
+        kill-time recheck did not, so every process started on the first nine
+        days of a month looked recycled and was silently spared. On this
+        machine that was half the process table."""
+        padded = "Wed Jul  8 07:14:41 2026"
+        snapshot = "  7 1 900 ?? " + padded + " /usr/sbin/somed\n"
+        with mock.patch.object(procs, "run_safe", return_value=snapshot):
+            rows, _ = procs.process_snapshot()
+        recorded = {rows[0]["pid"]: rows[0]["started"]}
+
+        with mock.patch.object(procs, "run_partial", return_value=f"7 {padded}\n"):
+            self.assertEqual(procs.still_the_same([7], recorded), [7])
+
     def test_unreadable_pids_are_left_alone_for_os_kill_to_refuse(self):
         with mock.patch.object(procs, "run_partial", return_value=""):
             self.assertEqual(procs.still_the_same([500], {500: self.OLD}), [500])
