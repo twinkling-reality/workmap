@@ -150,6 +150,40 @@ class ScanOnce(unittest.TestCase):
         self.assertIn("nothing to quit", out)
 
 
+class PaintDoesNotInventProjects(unittest.TestCase):
+    """`paint` remembers the colour, so it writes to the settings file.
+
+    A name that is not a project was stored as though someone had chosen a
+    colour for it, and the file collected every mistyped name. Found by
+    reading a real settings file after an afternoon of testing and seeing
+    thirteen entries that were not projects.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "acme-api").mkdir()
+        patcher = mock.patch.object(config, "ROOTS", [root])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_real_project_is_painted(self):
+        with mock.patch.object(cli.actions, "paint_project",
+                               return_value="Ocean") as paint:
+            code, out, _ = run("paint", "acme-api")
+        self.assertEqual(code, 0)
+        paint.assert_called_once_with("acme-api")
+        self.assertIn("Ocean", out)
+
+    def test_a_name_that_is_not_a_project_writes_nothing(self):
+        with mock.patch.object(cli.actions, "paint_project",
+                               side_effect=AssertionError("wrote config")):
+            code, out, err = run("paint", "acme-apy")
+        self.assertEqual(code, 1)
+        self.assertIn("acme-api", err, "should suggest the real one")
+
+
 class ProjectHelp(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -323,6 +323,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "paint" and len(args) >= 2:
+        # Painting remembers the colour, so it writes to the settings file.
+        # Without this check a typo was stored as though it were a project
+        # someone had chosen a colour for, and the file quietly accumulated
+        # every name anyone had ever mistyped. Checking costs a directory
+        # listing and no desk scan.
+        if config.project_path(args[1]) is None:
+            print(print_no_such_project(args[1]), file=sys.stderr)
+            return 1
         colour = actions.paint_project(args[1])
         print(f"Front tab is now {colour}, {args[1]}'s colour.")
         return 0
