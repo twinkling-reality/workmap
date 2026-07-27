@@ -291,3 +291,54 @@ class HelpExamples(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TheReadmeImages(unittest.TestCase):
+    """The pictures are generated from the real render path, so they can go
+    stale the same way a hand-drawn mockup does, just more slowly.
+
+    These do not compare pixels. They check that every image the README points
+    at exists, and that regenerating produces what is committed, so a layout
+    change that nobody re-rendered fails here instead of shipping a picture of
+    a tool that no longer looks like that.
+    """
+
+    def readme_images(self):
+        import re
+        body = REPO.joinpath("README.md").read_text()
+        return sorted(set(re.findall(r'(docs/[\w.-]+\.svg)', body)))
+
+    def test_every_image_the_readme_points_at_exists(self):
+        referenced = self.readme_images()
+        self.assertTrue(referenced, "the README points at no images at all")
+        missing = [p for p in referenced if not REPO.joinpath(p).exists()]
+        self.assertEqual(missing, [], "README links a file that is not there, "
+                                      "which renders as a broken image")
+
+    def test_they_are_still_what_the_tool_draws(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "render_svg", REPO / "tools" / "render_svg.py")
+        render = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render)
+
+        fresh = {
+            "docs/desk.svg": render.to_svg(
+                render.frame(render.desk(), 94, 30), "workmap: the desk map"),
+        }
+        d = render.desk()
+        d._handle_list("k")
+        fresh["docs/confirm.svg"] = render.to_svg(
+            render.frame(d, 94, 30), "workmap: confirming a kill")
+
+        for name, expected in fresh.items():
+            with self.subTest(image=name):
+                self.assertEqual(
+                    REPO.joinpath(name).read_text(), expected,
+                    f"{name} is out of date. Run: python3 tools/render_svg.py")
+
+    def test_the_desk_picture_shows_a_leftover(self):
+        """It is the whole point of the tool, so it had better be in the
+        picture of the tool."""
+        body = REPO.joinpath("docs", "desk.svg").read_text()
+        self.assertIn("leftover", body)

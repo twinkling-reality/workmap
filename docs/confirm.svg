@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="592" height="568" viewBox="0 0 592 568" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14.0">
+<title>workmap: confirming a kill</title>
+<rect width="100%" height="100%" rx="10" fill="#15181e"/>
+<text x="18.00" y="32.00" fill="#585858" xml:space="preserve">╭</text>
+<text x="26.42" y="32.00" fill="#585858" xml:space="preserve">─</text>
+<text x="43.26" y="32.00" fill="#c8ccd4" font-weight="600" xml:space="preserve">workmap</text>
+<text x="110.62" y="32.00" fill="#585858" xml:space="preserve">───────────────</text>
+<text x="245.34" y="32.00" fill="#c8ccd4" font-weight="600" xml:space="preserve">2.1G</text>
+<text x="287.44" y="32.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">tracked</text>
+<text x="371.64" y="32.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">free 214M</text>
+<text x="472.68" y="32.00" fill="#ff8700" xml:space="preserve">swap 6.5G</text>
+<text x="556.88" y="32.00" fill="#585858" xml:space="preserve">─</text>
+<text x="565.30" y="32.00" fill="#585858" xml:space="preserve">╮</text>
+<rect x="21.87" y="40.50" width="1.00" height="19.00" fill="#585858"/>
+<text x="43.26" y="51.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">PROJECT        THEME                                      RAM</text>
+<rect x="569.17" y="40.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="59.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="59.50" width="6.06" height="19.00" fill="#00d700"/>
+<rect x="43.26" y="59.50" width="117.88" height="19.00" fill="#c8ccd4"/>
+<text x="43.26" y="70.00" fill="#15181e" xml:space="preserve">acme-api      </text>
+<text x="169.56" y="70.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">Homebrew      </text>
+<text x="497.94" y="70.00" fill="#c8ccd4" font-weight="600" xml:space="preserve">   1.0G</text>
+<rect x="569.17" y="59.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="78.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="78.50" width="6.06" height="19.00" fill="#00d700"/>
+<text x="43.26" y="89.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> ├─ Rework the billing webhook retries</text>
+<text x="497.94" y="89.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   612M</text>
+<rect x="569.17" y="78.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="97.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="97.50" width="6.06" height="19.00" fill="#00d700"/>
+<text x="43.26" y="108.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> ├─ npm dev:worker</text>
+<text x="194.82" y="108.00" fill="#af875f" xml:space="preserve"> · leftover                       </text>
+<text x="497.94" y="108.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   318M</text>
+<rect x="569.17" y="97.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="116.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="116.50" width="6.06" height="19.00" fill="#00d700"/>
+<text x="43.26" y="127.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> └─ esbuild</text>
+<text x="135.88" y="127.00" fill="#af875f" xml:space="preserve"> · leftover                              </text>
+<text x="497.94" y="127.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">    96M</text>
+<rect x="569.17" y="116.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="135.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="569.17" y="135.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="154.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="154.50" width="1.01" height="19.00" fill="#0087af"/>
+<text x="43.26" y="165.00" fill="#c8ccd4" xml:space="preserve">acme-web       </text>
+<text x="169.56" y="165.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">Ocean         </text>
+<text x="497.94" y="165.00" fill="#c8ccd4" font-weight="600" xml:space="preserve">   575M</text>
+<rect x="569.17" y="154.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="173.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="173.50" width="1.01" height="19.00" fill="#0087af"/>
+<text x="43.26" y="184.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> ├─ Ship the new pricing page</text>
+<text x="497.94" y="184.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   447M</text>
+<rect x="569.17" y="173.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="192.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="192.50" width="1.01" height="19.00" fill="#0087af"/>
+<text x="43.26" y="203.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> └─ vite</text>
+<text x="497.94" y="203.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   128M</text>
+<rect x="569.17" y="192.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="211.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="569.17" y="211.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="230.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="230.50" width="1.01" height="19.00" fill="#00af00"/>
+<text x="43.26" y="241.00" fill="#c8ccd4" xml:space="preserve">marketing-site </text>
+<text x="169.56" y="241.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">Grass         </text>
+<text x="497.94" y="241.00" fill="#c8ccd4" font-weight="600" xml:space="preserve">   433M</text>
+<rect x="569.17" y="230.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="249.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="249.50" width="1.01" height="19.00" fill="#00af00"/>
+<text x="43.26" y="260.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> ├─ astro</text>
+<text x="119.04" y="260.00" fill="#af875f" xml:space="preserve"> · leftover                                </text>
+<text x="497.94" y="260.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   146M</text>
+<rect x="569.17" y="249.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="268.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="268.50" width="1.01" height="19.00" fill="#00af00"/>
+<text x="43.26" y="279.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> ├─ astro</text>
+<text x="119.04" y="279.00" fill="#af875f" xml:space="preserve"> · leftover                                </text>
+<text x="497.94" y="279.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   146M</text>
+<rect x="569.17" y="268.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="287.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="287.50" width="1.01" height="19.00" fill="#00af00"/>
+<text x="43.26" y="298.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> └─ astro</text>
+<text x="119.04" y="298.00" fill="#af875f" xml:space="preserve"> · leftover                                </text>
+<text x="497.94" y="298.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">   141M</text>
+<rect x="569.17" y="287.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="306.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="569.17" y="306.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="325.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="325.50" width="1.01" height="19.00" fill="#d75f00"/>
+<text x="43.26" y="336.00" fill="#c8ccd4" xml:space="preserve">docs-site      </text>
+<text x="169.56" y="336.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">Red Sands     </text>
+<text x="497.94" y="336.00" fill="#c8ccd4" font-weight="600" xml:space="preserve">    88M</text>
+<rect x="569.17" y="325.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="344.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="344.50" width="1.01" height="19.00" fill="#d75f00"/>
+<text x="43.26" y="355.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve"> └─ claude</text>
+<text x="497.94" y="355.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">    88M</text>
+<rect x="569.17" y="344.50" width="1.00" height="19.00" fill="#585858"/>
+<text x="18.00" y="374.00" fill="#585858" xml:space="preserve">╰</text>
+<text x="26.42" y="374.00" fill="#585858" xml:space="preserve">─</text>
+<text x="34.84" y="374.00" fill="#585858" xml:space="preserve">──────────────────────────────────────────────────────────────</text>
+<text x="556.88" y="374.00" fill="#585858" xml:space="preserve">─</text>
+<text x="565.30" y="374.00" fill="#585858" xml:space="preserve">╯</text>
+<text x="18.00" y="412.00" fill="#585858" xml:space="preserve">╭</text>
+<text x="26.42" y="412.00" fill="#585858" xml:space="preserve">─</text>
+<text x="43.26" y="412.00" fill="#ff8700" font-weight="600" xml:space="preserve">Confirm</text>
+<text x="110.62" y="412.00" fill="#585858" xml:space="preserve">─────────────────────────────────────────────────────</text>
+<text x="556.88" y="412.00" fill="#585858" xml:space="preserve">─</text>
+<text x="565.30" y="412.00" fill="#585858" xml:space="preserve">╮</text>
+<rect x="21.87" y="420.50" width="1.00" height="19.00" fill="#585858"/>
+<text x="26.42" y="431.00" fill="#c8ccd4" xml:space="preserve"> Quit 2 leftovers on acme-api, holding about 414M?              </text>
+<rect x="569.17" y="420.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="439.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="569.17" y="439.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="458.50" width="1.00" height="19.00" fill="#585858"/>
+<text x="34.84" y="469.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">  41201  npm dev:worker                                       </text>
+<rect x="569.17" y="458.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="477.50" width="1.00" height="19.00" fill="#585858"/>
+<text x="34.84" y="488.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">  41208  esbuild                                              </text>
+<rect x="569.17" y="477.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="496.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="569.17" y="496.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="21.87" y="515.50" width="1.00" height="19.00" fill="#585858"/>
+<rect x="34.84" y="515.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="34.84" y="526.00" fill="#ffffff" font-weight="600" xml:space="preserve"> y </text>
+<text x="60.10" y="526.00" fill="#c8ccd4" xml:space="preserve">  yes     </text>
+<rect x="144.30" y="515.50" width="25.26" height="19.00" fill="#444444"/>
+<text x="144.30" y="526.00" fill="#ffffff" font-weight="600" xml:space="preserve"> n </text>
+<text x="169.56" y="526.00" fill="#c8ccd4" xml:space="preserve">  cancel                                       </text>
+<rect x="569.17" y="515.50" width="1.00" height="19.00" fill="#585858"/>
+<text x="18.00" y="545.00" fill="#585858" xml:space="preserve">╰</text>
+<text x="26.42" y="545.00" fill="#585858" xml:space="preserve">─</text>
+<text x="34.84" y="545.00" fill="#585858" xml:space="preserve">──────────────────────────────────────────────────────────────</text>
+<text x="556.88" y="545.00" fill="#585858" xml:space="preserve">─</text>
+<text x="565.30" y="545.00" fill="#585858" xml:space="preserve">╯</text>
+</svg>

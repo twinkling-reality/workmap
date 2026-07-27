@@ -2,6 +2,22 @@
 
 Not part of the package. Nothing here is installed by `pip`.
 
+## `render_svg.py`
+
+Draws the README's pictures, with no desk and no Terminal.
+
+```sh
+python3 tools/render_svg.py     # writes docs/desk.svg, docs/confirm.svg
+```
+
+It composes a real frame through the real render path against a process table
+that never existed, then turns the ANSI into SVG. Nothing is drawn by hand, so
+the pictures cannot claim a layout the tool no longer has. A test regenerates
+them and fails if what is committed has drifted, which is the part that keeps
+it true.
+
+Re-run it after any change to `tui/`, and commit the result.
+
 ## `stage_desk.py`
 
 Builds a desk worth photographing, out of projects nobody owns.
