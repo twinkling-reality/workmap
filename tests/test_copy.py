@@ -743,6 +743,33 @@ class EveryNumberInTheDocs(unittest.TestCase):
         listed = re.findall(r"^\| `(\w+)` \|", body, re.M)
         self.assertEqual(listed, list(model.SPECIFIC))
 
+    def test_the_number_of_agents_offered_is_the_number_there_are(self):
+        """A count in the README that nothing reads is the test-count bug
+        again, in the one list a reader is most likely to check against."""
+        import re
+        from workmap import config
+        words = {"four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                 "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+        body = REPO.joinpath("README.md").read_text()
+        said = re.search(r"Of the (\w+) agents offered", body)
+        self.assertIsNotNone(said, "the README stopped saying how many")
+        self.assertIn(said.group(1), words, f"{said.group(1)!r} is not a number")
+        self.assertEqual(words[said.group(1)], len(config.AGENT_DEFAULTS))
+
+    def test_the_agents_it_vouches_for_are_the_ones_the_code_knows(self):
+        """The README names three as confirmed to exist. Those are the three
+        `classify_cmd` can recognise on a command line, and if the two lists
+        stop matching, one of them is telling the reader something untrue."""
+        import re
+        # Collapsed, because the sentence wraps and a regex that cannot cross
+        # a line break would quietly match nothing and pass forever.
+        body = re.sub(r"\s+", " ", REPO.joinpath("README.md").read_text())
+        said = re.search(r"only ([\w, -]+?) have been confirmed to exist", body)
+        self.assertIsNotNone(said, "the README stopped naming them")
+        named = {n.strip() for n in re.split(r",|\band\b", said.group(1))
+                 if n.strip()}
+        self.assertEqual(named, set(model.AGENTS))
+
     def test_the_recordings_are_as_long_as_the_docs_say(self):
         """Both were wrong: twelve seconds and eight for a 7.6s and a 6.2s
         recording. They are the numbers in this repository that nothing could
