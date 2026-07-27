@@ -254,6 +254,75 @@ class SpeaksToTheUser(unittest.TestCase):
             self.assertTrue(question.split("(")[0].strip().endswith("?"),
                             f"not actually a question: {question!r}")
 
+    def test_pressing_enter_does_what_the_prompt_said_it_would(self):
+        """The promise and the behaviour are two separate expressions, and
+        only the promise was ever read. `(Enter = skip)` with a default of
+        yes edits somebody's shell startup file after telling them it would
+        not, which is the one thing this screen must never do.
+        """
+        from workmap import setup
+        wrote = []
+        with mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": default), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup, "already_wired", return_value=False), \
+             mock.patch.object(setup, "append_init",
+                               side_effect=lambda rc, line: wrote.append(rc)), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            state, _ = setup._setup_shell(interactive=True)
+        self.assertEqual(state, "skipped")
+        self.assertEqual(wrote, [], "Enter edited the shell startup file")
+
+    def test_saying_yes_to_that_question_does_wire_it(self):
+        """The other half: a prompt nothing can answer yes to is worse than
+        no prompt, and would pass the check above."""
+        from workmap import setup
+        wrote = []
+        with mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": "y"), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup, "already_wired", return_value=False), \
+             mock.patch.object(setup, "append_init",
+                               side_effect=lambda rc, line: wrote.append(rc) or True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            state, _ = setup._setup_shell(interactive=True)
+        self.assertEqual(state, "wired")
+        self.assertEqual(len(wrote), 1)
+
+    def test_enter_keeps_the_agent_already_chosen(self):
+        """It used to take the first agent on PATH, so re-running setup and
+        pressing Enter, which the screen invites, replaced a choice that had
+        already been made."""
+        from workmap import setup
+        with mock.patch.object(setup.config, "default_agent",
+                               return_value="codex"), \
+             mock.patch.object(setup, "detect_agents",
+                               return_value={"claude": "claude",
+                                             "codex": "codex"}), \
+             mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": default), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            _, default = setup._setup_agents(interactive=True)
+        self.assertEqual(default, "codex")
+
+    def test_enter_keeps_the_roots_already_configured(self):
+        """"Use these? (Enter = yes)" has to mean yes. Answering nothing used
+        to be read as an empty list, which wiped them."""
+        from workmap import setup
+        with mock.patch.object(setup.config, "configured_roots",
+                               return_value=[Path("/x/dev")]), \
+             mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": default), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            roots = setup._setup_roots(interactive=True)
+        self.assertEqual(roots, ["/x/dev"])
+
     def test_nothing_else_in_the_package_reads_a_line_from_the_person(self):
         """`ask()` makes `enter_does` mandatory, and that only holds for
         prompts that go through it. `setup.py` kept a private `_ask()` with no
