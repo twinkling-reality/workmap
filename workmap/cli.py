@@ -25,6 +25,18 @@ COMMANDS = (
     "help", "version",
 )
 
+# Commands that mean nothing on their own, and what each one is missing. They
+# used to fall through to the branch that reads a bare word as a project name,
+# where `workmap paint` came back as "workmap has no 'paint' command. Did you
+# mean `workmap paint`?", suggesting the thing that had just been typed.
+WANTS_AN_ARGUMENT = {
+    "paint": "a project to paint",
+    "path": "a project to find",
+    "organize": "a project to lay out",
+    "org": "a project to lay out",
+    "title": "a name for the front tab",
+}
+
 
 def unsupported_platform() -> str:
     """Why workmap cannot read this machine, if it cannot.
@@ -363,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         print(help_text())
         return 0
 
-    if cmd in ("-V", "--version"):
+    if cmd in ("-V", "--version", "version"):
         from . import __version__
         print(f"workmap {__version__}")
         return 0
@@ -546,7 +558,16 @@ def main(argv: list[str] | None = None) -> int:
     # A bare word means a project: lay that project's windows out on screen.
     # Before paying a second for a desk scan, rule out the likelier reading:
     # that it was meant to be one of the commands above and got mistyped.
+    # A real command with its argument left off. Answering this as a mistyped
+    # project name is how `workmap paint` came to suggest `workmap paint`.
+    if cmd in WANTS_AN_ARGUMENT:
+        print(f"`workmap {cmd}` needs {WANTS_AN_ARGUMENT[cmd]}. Try: "
+              f"workmap {cmd} {sample_project()}", file=sys.stderr)
+        return 1
+
     mistyped = difflib.get_close_matches(cmd, COMMANDS, n=1, cutoff=0.7)
+    if mistyped and mistyped[0] == cmd:
+        mistyped = []          # never suggest the word that was just typed
     if cmd.startswith("-") or (mistyped and config.project_path(cmd) is None):
         if mistyped:
             print(f"workmap has no {cmd!r} command. Did you mean "
