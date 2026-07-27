@@ -543,3 +543,24 @@ class WindowsAreNotSkippedForHavingOurNameInThem(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.window(cmd), [],
                                  "workmap put its own desk on the desk")
+
+    def test_a_project_of_your_own_called_exactly_workmap(self):
+        """The third outing of the same mistake. `workmap` is a project
+        directory on the machine this was written on, so its own dev servers
+        carried our name in their path: the window went off the desk and the
+        server could never be swept."""
+        cmd = ("node /Users/someone/dev/workmap/node_modules/.bin/vite")
+        self.assertEqual(len(self.window(cmd)), 1,
+                         "dropped for working in a directory called workmap")
+
+    def test_and_that_dev_server_can_be_swept_like_any_other(self):
+        from workmap.model import classify_cmd
+        self.assertEqual(
+            classify_cmd("node /Users/someone/dev/workmap/node_modules/.bin/vite"),
+            "vite")
+
+    def test_naming_us_in_an_argument_is_not_being_us(self):
+        from workmap.model import is_self_process
+        self.assertFalse(is_self_process(
+            "npm run dev --prefix /Users/someone/dev/workmap"))
+        self.assertTrue(is_self_process("/Users/someone/.local/bin/workmap"))

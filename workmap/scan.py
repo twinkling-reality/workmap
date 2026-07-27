@@ -12,9 +12,9 @@ from pathlib import Path
 
 from . import procs, terminal
 from .config import LEFTOVER_FLOOR_MB, ROOTS, load_config, profile_for
-from .model import (Project, Session, _is_self, _program_name, classify_cmd,
-                    clean_label, is_gui_app, is_multiplexer, path_in_cmd,
-                    project_from_path, tty_short)
+from .model import (Project, Session, _program_name, classify_cmd,
+                    clean_label, is_gui_app, is_multiplexer, is_self_process,
+                    path_in_cmd, project_from_path, tty_short)
 from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
                     footprint_by_pid, process_snapshot, tree_mb)
 
@@ -163,13 +163,13 @@ def build_projects() -> list[Project]:
         if not session_pids:
             session_pids = {r["pid"] for r in procs_on_tty}
 
-        # Skip the workmap desk window itself. Via _is_self, which reads path
-        # segments, rather than asking whether "workmap" appears anywhere in
-        # the command line: a dev server started from a directory with workmap
-        # in its name carries that string in argv, and the whole window
-        # disappeared off the desk. Exactly the substring-matching mistake that
-        # once had ChatGPT.app classified as codex, still living here.
-        if any(_is_self(r["cmd"]) for r in procs_on_tty):
+        # Skip the workmap desk window itself: the one running workmap, not
+        # every window that mentions it. This asks whether a process here *is*
+        # workmap, because the cost of being wrong is a live window vanishing
+        # off the desk with its memory uncounted. The looser _is_self(), which
+        # reads every token, is for the other question: never make this a
+        # target. Two decisions, two costs, two rules.
+        if any(is_self_process(r["cmd"]) for r in procs_on_tty):
             claimed_pids |= session_pids
             continue
 

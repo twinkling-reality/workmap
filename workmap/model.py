@@ -286,23 +286,61 @@ def _package_of(token: str) -> str:
     return rest[0].lower()
 
 
+def _names_self(token: str) -> bool:
+    """Does this argv token *name* workmap, rather than merely pass through it?
+
+    The name a token refers to is its last path segment. `python3 -m
+    workmap.cli` names the module, so the dotted head counts too.
+    """
+    name = _program_name(token)
+    return name in SELF or name.split(".", 1)[0] in SELF
+
+
 def _is_self(cmd: str) -> bool:
     """Is this workmap (or the devstack it drives) in any form?
 
-    Deliberately the one rule that scans every token, and every path segment
-    within it: this decides "leave it alone", so a false positive costs a
-    missed leftover and a false negative costs the tool killing its own
-    process tree. Everything that decides "this IS a target" reads the
-    executable only.
+    Deliberately the one rule that scans every token rather than only the
+    executable: this decides "leave it alone", so a false positive costs a
+    missed orphan and a false negative costs the tool killing its own process
+    tree. `npx workmap` has to match, and it is not the executable.
+
+    What it reads of each token is the name that token refers to, not every
+    directory the token passes through. Those are different questions, and
+    reading the second one is the third outing of the mistake that once had
+    ChatGPT.app classified as codex: `workmap` is itself a project directory
+    here, so a dev server started in it carried our name in its path and was
+    treated as us. Its whole Terminal window dropped off the desk, and it
+    could never be swept.
     """
-    for token in cmd.split():
-        for part in token.split("/"):
-            name = _program_name(part)
-            # `python3 -m workmap.cli` names the module, not a file, so the
-            # dotted head counts too. A directory called "workmap.dev" would
-            # match as well, and that is the right way to be wrong here: it
-            # costs a missed leftover, not a tool that kills its own tree.
-            if name in SELF or name.split(".", 1)[0] in SELF:
+    return any(_names_self(token) for token in cmd.split())
+
+
+def is_self_process(cmd: str) -> bool:
+    """Is this process workmap itself?
+
+    Narrower than _is_self(), and the difference is the point. _is_self()
+    answers "never make this a target", where being wrong costs one missed
+    orphan, so it reads every token. This answers "this is the desk window,
+    leave it off the map", where being wrong costs a live Terminal window
+    disappearing along with the memory it is holding, so it reads only the
+    argv positions any rule here is allowed to read: the executable, and the
+    one argument an interpreter or a package runner is running.
+
+    `npm run dev --prefix ~/dev/Technology/workmap` names us in an argument
+    and is not us.
+    """
+    program, runs = _subject(cmd)
+    if any(_names_self(name) for name in (program, runs) if name):
+        return True
+    # `python3 share/workmap/tui.py` runs a module of ours from a checkout.
+    # The one directory that counts is the one holding the script, which is
+    # the package it belongs to, and only for a Python file: a `.js` sitting
+    # in a directory called workmap is somebody's project, not our package.
+    if program in INTERPRETERS:
+        script = _script_of(cmd.split()[1:])
+        if script.endswith(".py"):
+            parts = script.rsplit("/", 2)
+            if len(parts) > 1 and _names_self(parts[-2]):
                 return True
     return False
 
@@ -327,24 +365,33 @@ def _subject(cmd: str) -> tuple[str, str]:
         return program, (_program_name(rest[0]) if rest else "")
 
     if program in INTERPRETERS:
-        for i, tok in enumerate(args):
-            if tok.startswith("-"):
-                # `-c <code>` is an inline program, not a script we can name.
-                if tok == "-c":
-                    return program, ""
-                continue
-            # The script path can contain spaces, and ps does not quote, so
-            # take everything up to the next flag rather than one token.
-            # "/Users/ada smith/dev/app/node_modules/.bin/vite" is one path,
-            # not two, and reading only the first word finds "ada".
-            rest = args[i:]
-            end = next((j for j, t in enumerate(rest) if t.startswith("-")),
-                       len(rest))
-            script = " ".join(rest[:end])
-            return program, (_package_of(script) or _program_name(script))
-        return program, ""
+        script = _script_of(args)
+        if not script:
+            return program, ""
+        return program, (_package_of(script) or _program_name(script))
 
     return program, ""
+
+
+def _script_of(args: list[str]) -> str:
+    """The path an interpreter was asked to run, or "" if it was not given one.
+
+    The script path can contain spaces, and ps does not quote, so it runs to
+    the next flag rather than the next word. "/Users/ada smith/dev/app/
+    node_modules/.bin/vite" is one path, not two, and reading only the first
+    word finds "ada".
+    """
+    for i, tok in enumerate(args):
+        if tok.startswith("-"):
+            # `-c <code>` is an inline program, not a script we can name.
+            if tok == "-c":
+                return ""
+            continue
+        rest = args[i:]
+        end = next((j for j, t in enumerate(rest) if t.startswith("-")),
+                   len(rest))
+        return " ".join(rest[:end])
+    return ""
 
 
 def classify_cmd(cmd: str) -> str | None:
