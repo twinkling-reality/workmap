@@ -479,6 +479,113 @@ class Onboarding(unittest.TestCase):
             self.assertEqual(self.setup.run([]), 0)
 
 
+class TheFunctionActuallyRuns(unittest.TestCase):
+    """`work` parsing is not `work` working.
+
+    Everything above checks that the generated source is syntax. This runs it,
+    in both shells, against a `workmap` that records what it was asked, which
+    is the only way to see that the project goes where a project goes and the
+    directory survives having a space in it. It is also the one piece of this
+    tool that is evaluated straight out of somebody's rc file.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.out = self.root / "out"
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        # Two projects, one with a space, because the quoting is the point.
+        for name in ("acme-api", "my proj"):
+            (self.root / name).mkdir()
+        stub = self.bin / "workmap"
+        stub.write_text(f"""#!/bin/sh
+case "$1" in
+  projects) printf '%s\\n' 'acme-api' 'my proj' ;;
+  path)     printf '%s\\n' "{self.root}/$2" ;;
+  agent)
+     case "$2" in
+       --pick)    printf 'picked\\n' ;;
+       --command) printf '%s\\n' "printf 'AGENT=%s\\\\n' '$3' >> {self.out}" ;;
+     esac ;;
+  paint|title) printf '%s %s %s\\n' "$1" "$2" "$3" >> {self.out} ;;
+esac
+exit 0
+""")
+        stub.chmod(0o755)
+
+    def run_work(self, sh, args, stdin=""):
+        binary = shutil.which(sh)
+        if not binary:
+            self.skipTest(f"{sh} not installed")
+        src = self.root / f"init.{sh}"
+        src.write_text(shell.shell_init(sh, name="wm_test_fn"))
+        script = f'eval "$(cat {src})"\nwm_test_fn {args}\nprintf "CWD=%s\\n" "$PWD" >> {self.out}\n'
+        env = dict(os.environ, PATH=f"{self.bin}:/usr/bin:/bin")
+        done = subprocess.run([binary, "-c", script], input=stdin, env=env,
+                              capture_output=True, text=True, timeout=60,
+                              cwd=self.root)
+        return done, (self.out.read_text() if self.out.exists() else "")
+
+    def test_it_lands_in_the_project_directory(self):
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "acme-api picked")
+                self.assertIn(f"CWD={self.root}/acme-api", log)
+
+    def test_a_directory_with_a_space_in_it_is_not_split(self):
+        """`cd $dir` unquoted lands in `/tmp/.../my`, which does not exist, so
+        the function returns from the wrong place having changed nothing."""
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "'my proj' picked")
+                self.assertIn(f"CWD={self.root}/my proj", log)
+
+    def test_the_project_is_the_first_word_and_the_agent_the_second(self):
+        """Swapped, `work acme-api claude` starts the agent `acme-api` in a
+        project called `claude`, and both names exist often enough to look
+        like it worked."""
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "acme-api claude")
+                self.assertIn("AGENT=claude", log)
+                self.assertIn(f"CWD={self.root}/acme-api", log)
+                self.assertIn("title acme-api claude", log)
+
+    def test_with_no_agent_named_it_asks_which_one(self):
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "acme-api")
+                self.assertIn("AGENT=picked", log)
+
+    def test_picking_by_number_takes_that_line_of_the_list(self):
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "", stdin="2\n")
+                self.assertIn(f"CWD={self.root}/my proj", log)
+
+    def test_picking_by_name_takes_the_name(self):
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "", stdin="acme-api\n")
+                self.assertIn(f"CWD={self.root}/acme-api", log)
+
+    def test_the_tab_is_titled_project_then_what_is_running(self):
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "'my proj' claude")
+                self.assertIn("title my proj claude", log)
+                self.assertIn("paint my proj", log)
+
+
 class TheShellArgumentIsPositional(unittest.TestCase):
     """`--name` used to be filtered out of the positionals by value.
 
