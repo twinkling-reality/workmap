@@ -462,29 +462,45 @@ def close_windows(window_ids: list[int]) -> int:
     the sheet is deliberately not attempted: agreeing to it kills whatever is
     running in that tab, and workmap has two keys that already do that on
     purpose. The user gets told what is waiting for them instead.
+
+    It asks twice, and the second question is why. "How many of these are
+    gone now" counts an id that was already gone as one this call closed,
+    and ids come off the last refresh: a window the user closed by hand a
+    moment ago is exactly that. Measured against a real Terminal, closing an
+    id that had already gone reported one closed. So it takes the ones that
+    were open before, and counts how many of those are not open after.
+
+    A closed window stays addressable rather than raising: measured, it
+    answers `exists` true, `visible` false, and no tabs. So having a tab is
+    the test for open, which is also what puts a window on the desk map.
+    One definition, used in both places.
     """
     if not window_ids:
         return 0
+
+    def probe(var):
+        out = [f'set {var} to ""']
+        for wid in window_ids:
+            out += ["try",
+                    f"  if (count of tabs of window id {wid}) > 0 then",
+                    f'    set {var} to {var} & "{wid}" & linefeed',
+                    "  end if",
+                    "end try"]
+        return out
+
     lines = ['tell application "Terminal"']
+    lines += probe("started")
     for wid in window_ids:
         lines += ["try", f"  close (first window whose id is {wid})", "end try"]
     # Terminal needs a moment to take a window down before it stops answering
     # for it; without this the survivor check races the close it just asked for.
     lines.append("delay 0.4")
-    lines.append('set out to ""')
-    # A closed window stays addressable: Terminal answers for it with
-    # `visible` false and no tabs rather than raising. So the test is whether
-    # it still has a tab, which is also what makes a window show up on the desk
-    # map at all. One definition of "open", used in both places.
-    for wid in window_ids:
-        lines += ["try",
-                  f"  if (count of tabs of window id {wid}) > 0 then",
-                  f'    set out to out & "{wid}" & linefeed',
-                  "  end if",
-                  "end try"]
-    lines += ["return out", "end tell"]
+    lines += probe("ended")
+    lines += ['return started & "--" & ended', "end tell"]
     raw = _osascript("\n".join(lines), timeout=10.0)
     if not terminal_status()["ok"]:
         return 0
-    survivors = {ln.strip() for ln in raw.splitlines() if ln.strip()}
-    return len([w for w in window_ids if str(w) not in survivors])
+    started, _, ended = raw.partition("--")
+    was_open = {ln.strip() for ln in started.splitlines() if ln.strip()}
+    still_open = {ln.strip() for ln in ended.splitlines() if ln.strip()}
+    return len(was_open - still_open)

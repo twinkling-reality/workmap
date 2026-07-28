@@ -325,10 +325,18 @@ class ClosingWindows(unittest.TestCase):
     one of the two.
     """
 
-    def close_with(self, ids, survivors):
-        """Run close_windows with Terminal answering that `survivors` remain."""
-        with mock.patch.object(terminal, "_osascript",
-                               return_value="\n".join(str(s) for s in survivors)), \
+    def close_with(self, ids, survivors, *, open_first=None):
+        """Run close_windows against a Terminal that answers this way.
+
+        `open_first` is which of the ids were open before the close, and
+        defaults to all of them. It exists because the count is a
+        difference, not a headcount: an id that was already gone is one
+        this call did not close, and only asking twice can tell.
+        """
+        started = ids if open_first is None else open_first
+        answer = ("\n".join(str(s) for s in started) + "\n--\n"
+                  + "\n".join(str(s) for s in survivors))
+        with mock.patch.object(terminal, "_osascript", return_value=answer), \
              mock.patch.object(terminal, "terminal_status",
                                return_value={"ok": True, "reason": ""}):
             return terminal.close_windows(ids)
@@ -341,6 +349,32 @@ class ClosingWindows(unittest.TestCase):
 
     def test_nothing_closed(self):
         self.assertEqual(self.close_with([1, 2], [1, 2]), 0)
+
+    def test_a_window_that_had_already_gone_is_not_one_this_call_closed(self):
+        """Ids come off the last refresh, and a window the reader closed by
+        hand a moment ago is an id that is already gone. Counting how many
+        of them are absent afterwards counts that one, so `w` on a project
+        whose window you just closed reported closing it.
+
+        Measured against a real Terminal with the confirmation sheet turned
+        off: closing an id, then closing the same id again, reported one
+        closed both times.
+        """
+        self.assertEqual(self.close_with([1, 2], [], open_first=[1]), 1)
+        self.assertEqual(self.close_with([1], [], open_first=[]), 0)
+
+    def test_it_asks_what_was_open_before_it_closes_anything(self):
+        """Without the first question there is nothing to take a difference
+        from, and the count goes back to being a headcount of what is absent
+        at the end."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.close_windows([42])
+        script = seen["s"]
+        first_probe = script.index("count of tabs of window id 42")
+        self.assertLess(first_probe, script.index("close (first window"),
+                        "never asked what was open before closing it")
 
     def test_nothing_asked_for(self):
         self.assertEqual(terminal.close_windows([]), 0)
