@@ -371,6 +371,53 @@ class SpeaksToTheUser(unittest.TestCase):
         self.assertEqual(state, "wired")
         self.assertEqual(len(wrote), 1)
 
+    def test_a_write_that_fails_is_not_reported_as_wired(self):
+        """The same lie as the decline path, by a different route.
+
+        Saying yes and then not being able to write the file lands on the
+        finish card: "wired" heads it "you're all set" and tells the reader
+        to open a new tab and run `work`, which is not there. A read-only rc
+        file, a symlink into somewhere unwritable, a full disk. `append_init`
+        already answers False for all of them and nothing was reading it.
+        """
+        from workmap import setup
+        said = []
+        with mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": "y"), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup, "already_wired", return_value=False), \
+             mock.patch.object(setup, "append_init", return_value=False), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print",
+                        lambda *a, **k: said.append(" ".join(map(str, a)))):
+            state, rc = setup._setup_shell(interactive=True)
+        self.assertEqual(state, "skipped")
+        text = T.strip_ansi("\n".join(said))
+        self.assertIn("by hand", text,
+                      "said nothing about the line still needing adding")
+        self.assertIn(str(rc.name), text, "did not name the file to edit")
+
+    def test_a_line_already_there_is_not_added_twice(self):
+        """Setup is meant to be safe to re-run, and this is the path a
+        re-run takes. Appending a second `eval` is not fatal and is not
+        invisible either: it is in the file the reader opens when they want
+        to know what workmap did to their shell.
+        """
+        from workmap import setup
+        asked, wrote = [], []
+        with mock.patch.object(setup.ui, "ask",
+                               lambda q, **k: asked.append(q) or "y"), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup, "already_wired", return_value=True), \
+             mock.patch.object(setup, "append_init",
+                               side_effect=lambda rc, line: wrote.append(rc)), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            state, _ = setup._setup_shell(interactive=True)
+        self.assertEqual(state, "already")
+        self.assertEqual(wrote, [], "wrote the line a second time")
+        self.assertEqual(asked, [], "asked to do something already done")
+
     def test_enter_keeps_the_agent_already_chosen(self):
         """It used to take the first agent on PATH, so re-running setup and
         pressing Enter, which the screen invites, replaced a choice that had
