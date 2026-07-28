@@ -566,6 +566,36 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
                 self.assertEqual(self.scroll_hint(frame), [])
 
 
+class TheColourTable(unittest.TestCase):
+    """Three views of one table, and the ways they can stop agreeing."""
+
+    def test_the_swatch_every_unknown_profile_falls_back_to_is_there(self):
+        """`Project.to_dict` reads `PROFILE_SWATCHES["Basic"]` directly as its
+        default, so losing that one key is a KeyError on every project whose
+        Terminal profile is not in the table, which is every custom one
+        anybody has made."""
+        self.assertIn("Basic", themes.PROFILE_SWATCHES)
+        drawn = proj("x", profile="A Profile Nobody Has Heard Of").to_dict()
+        self.assertEqual(drawn["swatch"], themes.PROFILE_SWATCHES["Basic"])
+
+    def test_every_colour_it_hands_out_has_a_swatch(self):
+        """`ASSIGN_ORDER` is what a project with no chosen colour gets. A
+        name in it with no swatch draws that project as the fallback, so two
+        projects that were meant to look different do not."""
+        for name in themes.ASSIGN_ORDER:
+            self.assertIn(name, themes.PROFILE_SWATCHES, name)
+
+    def test_no_swatch_draws_its_text_in_its_own_background(self):
+        for name, swatch in themes.PROFILE_SWATCHES.items():
+            with self.subTest(profile=name):
+                self.assertNotEqual(swatch["fg"], swatch["bg"])
+
+    def test_every_swatch_has_all_three_parts(self):
+        for name, swatch in themes.PROFILE_SWATCHES.items():
+            with self.subTest(profile=name):
+                self.assertEqual(sorted(swatch), ["bg", "fg", "rail"])
+
+
 class WhatPressingYActuallyDoes(unittest.TestCase):
     """Arming is checked above. This is the step after it.
 

@@ -483,6 +483,111 @@ class WrongProjectName(unittest.TestCase):
         self.assertIn("roots", text.lower())
 
 
+class TheAnswerAQuestionComesBackWith(unittest.TestCase):
+    """`ask` prints what Enter will do. This is whether it then does it.
+
+    The prompts are checked elsewhere against the text they print. What that
+    cannot see is the value handed back, and the two halves of the promise
+    are only worth anything together.
+    """
+
+    def answered(self, typed):
+        with mock.patch("builtins.input", **typed), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            return ui.ask("Use these?", enter_does="yes", default="~/dev")
+
+    def test_pressing_enter_gives_back_what_it_said_it_would(self):
+        self.assertEqual(self.answered({"return_value": ""}), "~/dev")
+
+    def test_whitespace_alone_is_still_pressing_enter(self):
+        self.assertEqual(self.answered({"return_value": "   "}), "~/dev")
+
+    def test_typing_something_gives_back_that(self):
+        self.assertEqual(self.answered({"return_value": "~/code"}), "~/code")
+
+    def test_giving_up_keeps_the_answer_that_was_on_screen(self):
+        """Ctrl-C and Ctrl-D at a prompt offering "Enter = yes" must not be
+        read as "no". Setup writes the answer to the config file, so an empty
+        one here is what takes the reader's roots away."""
+        for interrupt in (EOFError, KeyboardInterrupt):
+            with self.subTest(key=interrupt.__name__):
+                self.assertEqual(self.answered({"side_effect": interrupt}),
+                                 "~/dev")
+
+
+class ShorteningAPathForTheScreen(unittest.TestCase):
+    def test_a_directory_inside_home_is_shortened(self):
+        home = Path(os.path.expanduser("~"))
+        self.assertEqual(ui.path_label(home / "dev" / "Company"),
+                         os.path.join("~", "dev", "Company"))
+
+    def test_home_itself_is_just_a_tilde(self):
+        self.assertEqual(ui.path_label(os.path.expanduser("~")), "~")
+
+    def test_a_sibling_of_home_is_not_mistaken_for_a_child_of_it(self):
+        """A string prefix test turns /Users/glen2/dev into ~2/dev, which is
+        not a path and is not where their code is."""
+        home = str(os.path.expanduser("~"))
+        self.assertEqual(ui.path_label(home + "2/dev"), home + "2/dev")
+
+
+class TheDemoRunsThisCopyInItsOwnHome(unittest.TestCase):
+    """`workmap demo` walks a person through the real first run, so what
+    keeps it a practice run is which program it starts and what HOME it
+    starts it with.
+
+    Both are already right. Neither was checked: the tests around it call
+    `child_env` and `build_home` directly, and a helper that returns the
+    correct environment proves nothing about whether `run` passes it on. This
+    drives `run` and reads the call it made.
+    """
+
+    def invoked(self, argv=None, returncode=0):
+        import sys as _sys
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"] = list(cmd)
+            seen["env"] = kw.get("env") or {}
+            return mock.Mock(returncode=returncode)
+
+        with mock.patch.object(demo.subprocess, "run", side_effect=fake_run), \
+             mock.patch("builtins.print"):
+            seen["code"] = demo.run(list(argv or []))
+        seen["python"] = _sys.executable
+        return seen
+
+    def test_it_starts_this_copy_and_not_whatever_is_on_path(self):
+        """A `workmap` on PATH is a different build, and on a machine that
+        has none this fails with "command not found" in place of the walk
+        through it is meant to be showing you."""
+        seen = self.invoked()
+        self.assertEqual(seen["cmd"][:3],
+                         [seen["python"], "-m", "workmap.cli"])
+
+    def test_it_walks_through_setup_and_not_another_command(self):
+        self.assertEqual(self.invoked()["cmd"][-1], "setup")
+
+    def test_the_child_gets_the_pretend_home_and_not_yours(self):
+        """This is the whole safety property. Setup writes a config file and
+        offers to edit a shell rc, and against the real HOME the practice run
+        would do both to the machine you are sitting at."""
+        seen = self.invoked()
+        home = Path(seen["env"]["HOME"])
+        self.assertNotEqual(home, Path.home())
+        self.assertIn("workmap-demo-", str(home))
+
+    def test_the_child_cannot_inherit_this_machines_roots(self):
+        seen = self.invoked()
+        for leaked in ("WORKMAP_ROOTS", "DEVSTACK_ROOTS", "WORKMAP_STATE_DIR"):
+            self.assertNotIn(leaked, seen["env"])
+
+    def test_what_setup_exited_with_is_what_the_demo_exits_with(self):
+        self.assertEqual(self.invoked(returncode=3)["code"], 3)
+        self.assertEqual(self.invoked(returncode=0)["code"], 0)
+
+
 class WhatSetupWritesDown(unittest.TestCase):
     """The three answers, and what reaches the settings file.
 

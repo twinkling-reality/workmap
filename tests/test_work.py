@@ -359,11 +359,27 @@ class GeneratedShellSource(unittest.TestCase):
         """`if() { ... }` is a parse error, not a function definition, and the
         generated source is evaluated from the user's rc file — so accepting
         one of these costs a shell that will not start. str.isidentifier(),
-        which used to be the whole test, says yes to every one of them."""
-        for word in ("if", "for", "while", "done", "function", "case", "in"):
+        which used to be the whole test, says yes to every one of them.
+
+        Named one by one rather than looped over `SHELL_KEYWORDS`: reading
+        the list this is meant to be checking makes a word dropped from it a
+        word the test stops asking about. `do` was exactly that.
+        """
+        for word in ("if", "then", "elif", "else", "fi", "for", "while",
+                     "until", "do", "done", "case", "esac", "select",
+                     "function", "in", "time", "coproc", "declare", "local",
+                     "return", "exit"):
             self.assertTrue(word.isidentifier(), "premise of this test")
             with self.assertRaises(ValueError, msg=word):
                 shell.shell_init("zsh", name=word)
+
+    def test_the_picker_reads_the_line_exactly_as_typed(self):
+        """`read` without `-r` treats a backslash as an escape, so a project
+        whose name has one in it can never be picked by typing it."""
+        for sh in ("zsh", "bash"):
+            src = shell.shell_init(sh)
+            self.assertIn("read -r ", src)
+            self.assertNotRegex(src, r"(?m)^\s*read\s+(?!-r\b)")
 
     def test_a_non_ascii_name_is_refused(self):
         """Python calls it an identifier; bash will not define it."""
@@ -534,6 +550,19 @@ exit 0
                 self.out.unlink(missing_ok=True)
                 _, log = self.run_work(sh, "acme-api picked")
                 self.assertIn(f"CWD={self.root}/acme-api", log)
+
+    def test_a_server_manager_it_does_not_ship_is_never_just_run(self):
+        """`devstack` is optional and absent here, exactly as it is on a
+        machine that has not installed it. Run unguarded it puts "command not
+        found" on the screen of everyone who types `work`, every time. The
+        presence check being on the line is not the same as the line being
+        conditional on it, which is what a source-level check can miss."""
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                done, _ = self.run_work(sh, "acme-api picked")
+                self.assertNotIn("devstack", done.stderr)
+                self.assertNotIn("devstack", done.stdout)
 
     def test_a_directory_with_a_space_in_it_is_not_split(self):
         """`cd $dir` unquoted lands in `/tmp/.../my`, which does not exist, so
