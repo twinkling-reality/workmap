@@ -294,6 +294,26 @@ class ReadingTheDesk(unittest.TestCase):
     def test_rubbish_does_not_raise(self):
         self.assertEqual(self.parse("not a line\nWINDOW|notanumber|x\n"), [])
 
+    def test_a_line_that_merely_starts_with_TAB_is_not_a_tab(self):
+        """The separator is part of the tag. Accepting any `TAB` prefix turns
+        a malformed line into a session with empty fields that then shows up
+        on the desk."""
+        tabs = self.parse(
+            "WINDOW|9|t\n"
+            "TABLE|9|/dev/ttys001|profile=Pro\n"
+            "TAB|9|/dev/ttys002|profile=Ocean\n"
+        )
+        self.assertEqual(len(tabs), 1)
+        self.assertEqual(tabs[0]["tty"], "/dev/ttys002")
+        self.assertEqual(tabs[0]["profile"], "Ocean")
+
+    def test_an_unlabelled_fourth_field_is_not_a_profile_name(self):
+        """The profile is `profile=...`. A bare fourth field is not one, and
+        treating it as the name invents a profile the window never had."""
+        tabs = self.parse("WINDOW|9|t\nTAB|9|/dev/ttys001|Ocean\n")
+        self.assertEqual(tabs[0]["profile"], "")
+        self.assertEqual(tabs[0]["tty"], "/dev/ttys001")
+
 
 class ClosingWindows(unittest.TestCase):
     """close_windows() reports what closed, not what it asked to close.

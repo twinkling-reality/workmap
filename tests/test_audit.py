@@ -179,6 +179,8 @@ class Trimming(unittest.TestCase):
     def small_ceiling(self, max_bytes=2000, keep_bytes=1000, max_lines=5000):
         for name, value in (("MAX_BYTES", max_bytes), ("KEEP_BYTES", keep_bytes),
                             ("MAX_LINES", max_lines)):
+            if value is None:
+                continue
             p = mock.patch.object(audit, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -307,6 +309,37 @@ class Trimming(unittest.TestCase):
         with mock.patch.object(audit.os, "replace",
                                side_effect=OSError("read-only")):
             audit._trim_if_huge(path)          # must not raise
+
+    def test_the_keep_target_is_half_the_ceiling(self):
+        """KEEP_BYTES is derived from MAX_BYTES so that trimming cuts the file
+        in half. Patching both constants independently left `// 4000` free:
+        every behavioural test then used the patched target and never saw the
+        real ratio."""
+        self.assertEqual(audit.KEEP_BYTES, audit.MAX_BYTES // 2)
+
+    def test_after_a_trim_the_file_is_back_under_the_half(self):
+        """Cutting only to just under MAX_BYTES means the next write trims
+        again, reading and rewriting the whole file every time. The half is
+        what makes rotation rare."""
+        self.small_ceiling()
+        path = self.fill(400)
+        audit._trim_if_huge(path)
+        # One record may push a few bytes past KEEP_BYTES because the loop
+        # accepts the line that crosses the line, then stops.
+        self.assertLessEqual(path.stat().st_size,
+                             audit.KEEP_BYTES + 200)
+
+    def test_the_line_ceiling_is_not_one(self):
+        """Bounded by count as well as bytes, but the bound has to leave a
+        history. Patching MAX_LINES in every other test left `= 1` uncaught."""
+        self.small_ceiling(max_bytes=200, keep_bytes=10 ** 9, max_lines=None)
+        # Leave MAX_LINES at the module value. Many tiny records then prove
+        # the count ceiling is large enough to keep a trail.
+        path = self.fill(100)
+        audit._trim_if_huge(path)
+        self.assertGreater(len(self.ids()), 1,
+                           "the line ceiling collapsed the log to one record")
+        self.assertEqual(self.ids()[-1], 99)
 
 
 class WhatTheRecordActuallySays(unittest.TestCase):

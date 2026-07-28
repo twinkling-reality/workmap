@@ -252,6 +252,25 @@ class LsofExitStatus(unittest.TestCase):
             procs.cwd_for_pids([900])
         safe.assert_not_called()
 
+    def test_an_unparseable_pid_line_does_not_keep_the_previous_pid(self):
+        """A malformed `p` line must clear the current pid. Leaving it alone
+        files the next `n` path under whatever came before.
+
+        The pid must not already have a cwd in the result: `cur_pid not in
+        out` would then hide the mis-attribution and the mutation that
+        keeps the previous pid would still pass.
+        """
+        raw = (
+            "p901\n"
+            "pnot-a-pid\n"
+            "n/Users/x/dev/stolen\n"
+        )
+        with mock.patch.object(procs, "run_partial", return_value=raw), \
+             mock.patch.object(procs, "_still_there", return_value=True):
+            out = procs.cwd_for_pids([901])
+        self.assertEqual(out, {})
+        self.assertNotIn(901, out)
+
 
 class MemoryIsFootprintNotRss(unittest.TestCase):
     """ps rss omits compressed pages. Eleven orphaned astro servers holding

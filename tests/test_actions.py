@@ -508,6 +508,90 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
                                                 dry_run=True)
         self.assertTrue(result["background"]["dry_run"])
 
+    def test_check_true_cannot_turn_a_failed_devstack_into_a_traceback(self):
+        """`return_value=` on the mock never sees `check=`. A real
+        subprocess.run with check=True raises CalledProcessError on a
+        non-zero exit, which used to end the keypress before orphans were
+        signalled. The mock has to behave like that for the guard to matter."""
+        import subprocess
+
+        def like_subprocess(*args, check=False, **kwargs):
+            done = mock.Mock(returncode=1, stderr="could not reach the daemon",
+                             stdout="")
+            if check and done.returncode != 0:
+                raise subprocess.CalledProcessError(
+                    done.returncode, args[0], stderr=done.stderr)
+            return done
+
+        with mock.patch.object(actions.subprocess, "run",
+                               side_effect=like_subprocess), \
+             mock.patch.object(actions, "kill_pids", return_value=2) as killed:
+            result = actions.stop_project_stack("api", projects=self.desk)
+        self.assertFalse(result["servers_stopped"])
+        self.assertEqual(result["reason"], "could not reach the daemon")
+        self.assertEqual(killed.call_args.args[0], [902, 903])
+
+    def test_organize_all_skips_projects_that_have_no_windows(self):
+        """An empty project must not take a cell. Giving it one shrinks every
+        real project's region, and with enough empties the grid itself moves."""
+        desk = self.desk + [
+            proj("agents-only", "Basic",
+                 [sess("bg", "codex", 40, pids=[99])]),
+        ]
+        result = actions.organize_all(projects=desk)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["projects"], 2)
+        placed_ids = sorted(
+            wid for call in self.driver.place_windows.call_args_list
+            for wid in dict(call.args[0]))
+        self.assertEqual(placed_ids, [11, 12, 21])
+
+    def test_organize_all_keeps_every_region_on_the_desktop(self):
+        """Wrong cell divisors or swapped row/col put a project past the
+        right or bottom edge on a non-square grid. Two projects sit in a
+        1x2 and do not show it; five do."""
+        desk = [
+            proj(f"p{i}", "Ocean",
+                 [sess("window", "shell", 10, wid=100 + i)])
+            for i in range(5)
+        ]
+        left, top, right, bottom = layout._usable_desktop()
+        actions.organize_all(projects=desk)
+        for call in self.driver.place_windows.call_args_list:
+            for box in dict(call.args[0]).values():
+                self.assertGreaterEqual(box[0], left, box)
+                self.assertGreaterEqual(box[1], top, box)
+                self.assertLessEqual(box[2], right, box)
+                self.assertLessEqual(box[3], bottom, box)
+
+    def test_organize_all_lays_projects_out_row_major(self):
+        """`row, col = i // cols, i % cols` is the order the cells are
+        meant. Swapping them walks down the first column instead of across
+        the first row.
+
+        The expected shape comes from `_grid_shape` itself so a pure grid
+        preference (portrait vs landscape for five windows) is not pinned
+        here; only the indexing into whatever grid that function returns.
+        """
+        desk = [
+            proj(f"p{i}", "Ocean",
+                 [sess("window", "shell", 10, wid=100 + i)])
+            for i in range(5)
+        ]
+        rows, cols = layout._grid_shape(5)
+        self.assertGreaterEqual(cols, 2, "premise: a multi-column grid")
+        actions.organize_all(projects=desk)
+        origins = []
+        for call in self.driver.place_windows.call_args_list:
+            for box in dict(call.args[0]).values():
+                origins.append((box[0], box[1]))
+        # First `cols` projects share a top edge (row 0); the next is lower.
+        for i in range(cols - 1):
+            self.assertEqual(origins[i][1], origins[i + 1][1], origins)
+            self.assertLess(origins[i][0], origins[i + 1][0], origins)
+        if rows > 1:
+            self.assertLess(origins[0][1], origins[cols][1], origins)
+
 
 class SigkillOnlyReachesWhatSurvived(unittest.TestCase):
     """"SIGTERM, wait, then SIGKILL only what is still alive" is the whole

@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-867 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+877 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -462,7 +462,7 @@ were caught and 85 remained, each one enumerated with its reason.
 Re-running those 85 against HEAD before writing anything new: **0 died, 0
 BAD_SPEC**. Nothing had closed by collateral. This round closed **35** of
 them, proven by re-applying each mutation to a copy with the new tests in
-place. 206 of the original 258 now die and **50 remain**, enumerated below.
+place. 206 of the original 258 now die and **50 remain**, enumerated at the end of that round and since reduced; see the fourth round.
 
 What closed, in the order that mattered:
 
@@ -485,8 +485,8 @@ What closed, in the order that mattered:
   git+https://…`, which fails for anyone without access to a private repo.
   It now leads with clone and `./install.sh`.
 
-The live write-path test is still gated and still has not been run against a
-real Terminal in this round; see below.
+The live write-path test stayed gated in this round; a later round ran it
+against a real Terminal, see below.
 
 Four things came out of it that were not on the list:
 
@@ -580,24 +580,77 @@ close one is a suite nobody will run. Run it on a machine you are not working
 on, without the audit guard on `PATH`, since `_osascript` resolves `osascript`
 through `PATH`.
 
-This round did not run it. The machine still has live work in its Terminal
-windows, and the owner asked that the test be confirmed before anyone turns
-the guard off. Until it runs, `close_windows`, `set_window_titles` and
-`place_windows` are still verified only against stubs for the live half of
-what they do.
+### The fourth round, measured against the third
 
-Coverage moved with the tests. After this round the floor is
-`drivers/apple_terminal.py` at 87.8% and `tui/app.py` at 87.9%. What is
-uncovered in the driver is still mostly error-path wording and
-`simplify_title_settings`, which only a live Terminal can see. In the desk it
-is the run loop, scroll arithmetic, and the branches choosing which of five
-notes the status bar shows. `actions.py` is at 100%, `setup.py` at 97.1%,
-`cli.py` at 90.1%. Measured with `trace` against executable lines taken from
-each module's AST, so a line under a false guard still counts as uncovered.
+Re-running the open 50 against HEAD before writing anything new: **0 died, 0
+BAD_SPEC**. This round closed **11** of them, each proven by re-applying the
+mutation to a copy. 217 of the original 258 now die and **39 remain**,
+enumerated below.
+
+What closed:
+
+- **Audit trim actually keeps half the ceiling.** Patching `KEEP_BYTES` and
+  `MAX_LINES` in every trim test had left `// 4000`, `MAX_LINES = 1`, and
+  trimming to `MAX_BYTES` free. The suite now pins the half-ceiling ratio,
+  that a trim lands back under the half, and that the line ceiling is not one.
+- **`organize-all` geometry that costs a placement.** Empty projects no longer
+  take a cell; cell width and height follow the grid's columns and rows; and
+  projects are indexed row-major. Checked against a five-project desk so a
+  non-square grid can put a region off-screen when any of those are wrong.
+- **A failed `devstack` cannot raise past the orphan cleanup.** The old mock
+  returned a failed process without honouring `check=`, so `check=True` still
+  passed. The mock now raises `CalledProcessError` the way a real
+  `subprocess.run` would.
+- **An unparseable `lsof` pid line clears the current pid.** The fixture that
+  hid this put the stolen path on a pid that already had a cwd; `cur_pid not
+  in out` then made the bug invisible.
+- **Project suggestions from a fragment alone.** `seo` is close enough to
+  `seorak` that edit distance found it while both containments were required,
+  and `assertIn("seorak", said)` passed for `my-seorak-checkout` because the
+  typed name already contained the word. Fuzzy matching is stubbed out and
+  the suggestion line is what is checked.
+- **TAB records need the separator, and a bare fourth field is not a
+  profile.** Malformed listing lines no longer become sessions.
+
+One near miss: a row-major placement test that assumed a 2x3 grid for five
+windows killed a layout preference that was meant to stay open. The expected
+shape now comes from `_grid_shape` itself, so only the indexing is pinned.
+
+### `WORKMAP_LIVE_WRITE=1` was run
+
+It ran on this machine with the audit guard off `PATH`, against a real
+Terminal that already had eight windows of live work. The test opened its own
+window, and the original eight ids were still present afterwards with their
+titles unchanged. Config and the kill log did not move.
+
+What it found:
+
+- `set_window_titles` named the window it was given.
+- `place_windows` moved the window it was given.
+- `close_windows` did **not** take the window down. Terminal is set to confirm
+  before closing, so the test window stayed open wearing a sheet while the
+  call once reported `1` closed and then `1` again on a second close of the
+  same id. Cascade failures on later cases came from leftover test windows
+  entering the "foreign" set, not from the driver touching the eight work
+  windows.
+
+So the live half of title-setting and placement is now exercised. The
+survivor-count honesty of `close_windows` under a confirmation sheet is not,
+and those two script mutations stay open for that reason. Run it again on a
+machine whose Terminal does not prompt before closing, still without the
+audit guard on `PATH`.
+
+Coverage after this round: `drivers/apple_terminal.py` at 87.8% and
+`tui/app.py` at 87.9%. What is uncovered in the driver is still mostly
+error-path wording and `simplify_title_settings`. In the desk it is the run
+loop, scroll arithmetic, and status-bar branches. `actions.py` is at 100%,
+`setup.py` at 97.1%, `cli.py` at 90.1%, `procs.py` at 93.5%. Measured with
+`trace` against executable lines taken from each module's AST, so a line
+under a false guard still counts as uncovered.
 
 ### Every mutation still open, and why
 
-The whole list, not a summary of it. 50 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Five reasons recur; the rest carry their own.
+The whole list, not a summary of it. 39 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Five reasons recur; the rest carry their own.
 
 **geometry**: Screen geometry. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Tiling is already checked for non-overlap and for staying on screen; pinning the arithmetic itself would be a second copy of it, and would fail on the next display anybody plugs in.
 
@@ -609,45 +662,20 @@ The whole list, not a summary of it. 50 textual changes that can be made to the 
 
 **equivalent**: Equivalent. It cannot change behaviour, so no test can close it, and removing the redundancy to make it killable would trade a real protection for a better score.
 
-#### `workmap/actions.py` (4)
-
-| the change | why it is open |
-| --- | --- |
-| organize-all: cell size divided by the wrong dimension | geometry |
-| organize-all: projects with no windows get screen cells | geometry |
-| organize-all: row/col swapped, projects land off-screen | geometry |
-| stop: a failing devstack raises instead of reporting | Closed for `check=False`; this variant raises from a different line and is caught by the same handler, so it is equivalent. |
-
-#### `workmap/audit.py` (3)
-
-| the change | why it is open |
-| --- | --- |
-| a trim cuts the log to ~1KB instead of 2MB | Open, same as above. |
-| a trim keeps one single record | Open, same as above. |
-| trim cuts back to the ceiling, not half of it, so it never shrinks | Open, same as above: it changes how often the trim runs, not what it keeps. |
-
-#### `workmap/cli.py` (1)
-
-| the change | why it is open |
-| --- | --- |
-| no-such-project: fragment match needs containment both ways | Open in one direction. A fragment of a real name is checked and a name containing the project is checked; what survives is the case where edit distance would have found it anyway. |
-
 #### `workmap/demo.py` (1)
 
 | the change | why it is open |
 | --- | --- |
 | D9 the header is not flushed before the child writes | Open. The three-line header can land after the screens it introduces. Ordering of two writes to one terminal, with nothing to assert against that is not the flush call itself. |
 
-#### `workmap/drivers/apple_terminal.py` (7)
+#### `workmap/drivers/apple_terminal.py` (5)
 
 | the change | why it is open |
 | --- | --- |
-| close_windows script: every window counts as a survivor | Open, and the one here worth closing next. The count is built from the script's answer, and every test of it hands `_osascript` a canned answer instead, so the script that produces it is checked by reading. `WORKMAP_LIVE_WRITE=1` covers this end to end. |
-| close_windows script: no settle time before the survivor check | Open, same as above: it is a `delay` in the script text. The live write-path test is what can see it. |
+| close_windows script: every window counts as a survivor | Open, and the one here worth closing next. The count is built from the script's answer, while every unit test hands `_osascript` a canned answer. A `WORKMAP_LIVE_WRITE=1` run proved title-setting and placement on a test window, but Terminal's close confirmation sheet left that window open after `close_windows` reported it closed. It therefore did not establish survivor-count honesty end to end. |
+| close_windows script: no settle time before the survivor check | Open, same limitation as above. This is a `delay` in the script text, and the live write run cannot validate its survivor check while Terminal confirmation sheets leave a supposedly closed window present. |
 | list_terminal_tabs script: stop normalising `missing value` | Open. Two windows on this machine answer `missing value` to every property, and the parser handles the normalised form. This is the script half of that pair. |
 | list_terminal_tabs: 1s budget, so a big desk reads as 'not responding' | Open. A timeout figure, exercised by nothing that runs in the suite. Measured rather than tested: 9 windows answer in well under a second. |
-| list_terminal_tabs: accept any line starting TAB, separator or not | Open. Costs a malformed line being parsed into a tab with empty fields, which the desk then shows as a session with no name. |
-| list_terminal_tabs: an unlabelled 4th field becomes the profile name | Open, same parser, same cost. |
 | simplify_title_settings: Terminal never shows the titles workmap sets | Open. It writes Terminal's own preferences, so the only honest test is against a real Terminal, and it is the one call here that changes something outside a window. Written down rather than tested, and the idempotence that decides how often it runs is pinned. |
 
 #### `workmap/layout.py` (9)
@@ -664,11 +692,10 @@ The whole list, not a summary of it. 50 textual changes that can be made to the 
 | L8 usable desktop ends 6px past the right edge of the display | geometry |
 | L9 no room left for the menu bar | geometry |
 
-#### `workmap/procs.py` (2)
+#### `workmap/procs.py` (1)
 
 | the change | why it is open |
 | --- | --- |
-| cwd: an unparseable lsof pid line keeps the previous pid | Open. An `lsof` `p` line that is not a number would leave the following `n` lines filed under the previous pid. The parser sets the pid to None instead, and no real `lsof` emits one, so this is a guard against a shape nobody has seen. |
 | killable: init is not protected by the boundary | Equivalent. It cannot change behaviour, so no test can close it, and removing the redundancy to make it killable would trade a real protection for a better score. `pid > 1` relaxed to `pid >= 1` still refuses pid 1, because the same line checks `pid not in forbidden` and `forbidden` is built containing 1. |
 
 #### `workmap/themes.py` (2)

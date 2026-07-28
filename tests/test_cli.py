@@ -1000,7 +1000,14 @@ class TheWordsItAnswersTo(unittest.TestCase):
 class SuggestingAProjectYouActuallyHave(unittest.TestCase):
     """Typing part of a name is deliberate, and typing it wrong is not. Both
     have to reach the same list, so the two containment tests are alternatives
-    and not conditions that must both hold."""
+    and not conditions that must both hold.
+
+    The fragment cases must not lean on edit distance: "seo" is close enough
+    to "seorak" that difflib finds it alone, which is exactly how requiring
+    both containments used to stay green. And asserting the project name is
+    anywhere in the message is not enough either: the typed string
+    "my-seorak-checkout" already contains it.
+    """
 
     def known(self):
         return mock.patch.object(
@@ -1008,20 +1015,27 @@ class SuggestingAProjectYouActuallyHave(unittest.TestCase):
             return_value=[("seorak", Path("/x/seorak")),
                           ("chesstinker", Path("/x/chesstinker"))])
 
+    def without_fuzzy(self):
+        return mock.patch.object(cli.difflib, "get_close_matches",
+                                 return_value=[])
+
     def test_a_fragment_of_a_real_name_finds_it(self):
-        with self.known():
+        with self.known(), self.without_fuzzy():
             said = cli.print_no_such_project("seo")
-        self.assertIn("seorak", said)
+        self.assertIn("Did you mean:", said)
+        self.assertIn("seorak", said.split("Did you mean:", 1)[1])
 
     def test_a_name_with_the_project_inside_it_finds_it_too(self):
-        with self.known():
+        with self.known(), self.without_fuzzy():
             said = cli.print_no_such_project("my-seorak-checkout")
-        self.assertIn("seorak", said)
+        self.assertIn("Did you mean:", said)
+        self.assertIn("seorak", said.split("Did you mean:", 1)[1])
 
     def test_a_typo_still_finds_it(self):
         with self.known():
             said = cli.print_no_such_project("seorack")
-        self.assertIn("seorak", said)
+        self.assertIn("Did you mean:", said)
+        self.assertIn("seorak", said.split("Did you mean:", 1)[1])
 
 
 class TheProjectNameInTheHelpExamples(unittest.TestCase):
