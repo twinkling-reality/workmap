@@ -760,6 +760,95 @@ because the only way to run it is `python3 -m workmap`, which happens in a
 child process that `trace` is not watching; the test that covers it is in
 `test_install.py`.
 
+### What an adversarial read of the fifth round found
+
+The round above was reviewed by someone whose only brief was to break it, and
+eight of the findings were real. Two were bugs in shipped code that the new
+tests had walked past, one was a bug the fix itself introduced, and the rest
+were tests claiming more than they measured. Every one below was reproduced
+before it was fixed, and the fix was then checked by making the change again
+and watching the suite go red.
+
+- **The two-probe close script was covered by nothing.** `close_windows` now
+  asks what is open, closes, and asks again. Deleting the second question
+  left the suite green while making the script return a variable it never
+  set, which osascript refuses, so `w` would have reported nothing closed on
+  every machine. Moving the second question to before the close was also
+  green, and would have made the count nought for ever. Both are still valid
+  AppleScript and both leave a stubbed `_osascript` answering exactly as
+  before. The script's shape is the method, so the shape is what is pinned:
+  two questions, with the close between them.
+- **The fix changed what a shortfall means, and the desk was not told.** With
+  the count honest, closing fewer windows than were asked for no longer
+  implies Terminal is holding a sheet: it also happens when an id was already
+  gone, which is what a window closed by hand between the last scan and the
+  keypress looks like. The desk was still deriving "how many are waiting"
+  from `asked - closed`, so it pointed the reader at a dialog that was not on
+  their screen. It now asks the refresh it was already doing.
+- **A message named a tool the reader never installed.** `actions.py` fell
+  back to the string `devstack failed` when the server manager exited without
+  output, and the desk prints that string inside a sentence written expressly
+  to avoid saying the word. The test that was supposed to catch it listed the
+  reasons by hand and left that one out. The reasons now come from the real
+  `stop_project_stack`, driven by how the process ended, so the list cannot
+  drift from the code again.
+- **Asking a subcommand what it does ran the subcommand.** `--help` was read
+  only as the first word, so `workmap setup --help` ran the real setup on the
+  reader's machine, `workmap demo --help` ran the demo, and
+  `workmap kill --help` scanned the whole desk to report that there is no
+  project called `--help`. It is now answered from any position.
+- **A keystroke that sends SIGTERM was on no screen.** Return confirms an
+  armed kill and Escape cancels it, and the confirmation offered only `y` and
+  `n`. Setup has been held to "a prompt names what Enter does" since its first
+  version; this is the prompt where it matters most. Both are now named, in
+  the boxed panel, the narrow strip and the README's picture.
+- **Two tests pinned the numeric end of the emoji range.** The search for a
+  codepoint the width table calls narrow ran to U+1FAFF, which is not a
+  character at all. Tightening the fallback to stop claiming two columns for
+  codepoints that do not exist yet is a better rule than the one shipped, and
+  it turned the suite red. The search is now restricted to assigned symbols,
+  and both improvements pass.
+- **Three claims were narrowed to what they measure.** A test named for the
+  East Asian Width branch reached it and the fallback equally, so it pinned
+  neither and now says so. A test named for escaping cannot escape anything,
+  because the twelve profile names are literals a few lines above the loop:
+  it measures drift between the list and the script, and is named for that.
+  And the module entry point's help was compared against the installed
+  script's by parsing every word after "workmap", which picked up "the" out
+  of a description and a project name off the reader's own disk; the two
+  sides agreed only because the same roots happened to be exported into both.
+
+Three things the same read turned up that were nobody's regression, and are
+fixed here because they are the same kind of thing:
+
+- `work` with no argument asks "Which project?" and answers Return by
+  returning silently. It is the first prompt a new user meets, because setup
+  ends by telling them to run `work`.
+- `q` is the way out of a full-screen program, and the only test that
+  mentioned it replaced the handler with `key != "q"`, so the stub was what
+  knew.
+- `--dry-run` was implemented, tested, and in no document. Every flag `main`
+  reads is now checked against the help, read out of `cli.py` rather than
+  listed, the same way the command list already was.
+
+Coverage after the review, with one correction to the measurement itself:
+`global` and `nonlocal` emit no bytecode, so `trace` can never record them and
+counting them as executable held four lines permanently uncovered.
+`coverage_run.py` now excludes them, which is why `audit.py` reads 100% rather
+than 98.4%.
+
+| module | after the fifth round | after the review |
+| --- | --- | --- |
+| `tui/app.py` | 90.0% | 91.6% |
+| `drivers/apple_terminal.py` | 95.1% | 96.5% |
+| `cli.py` | 94.6% | 94.6% |
+| `procs.py` | 93.5% | 94.0% |
+| `audit.py` | 98.4% | 100% |
+
+The floor is now `scan.py` at 92.1%, where what is left is `snapshot()`
+itself and two early returns for a machine that answers nothing. All eighteen
+open mutations were re-run against this HEAD and all eighteen still survive.
+
 ### Every mutation still open, and why
 
 The whole list, not a summary of it. 18 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Three reasons recur; the rest carry their own.
