@@ -105,6 +105,16 @@ class Tiling(unittest.TestCase):
             layout.tile_windows_in_rect([], self.RECT)
         place.assert_not_called()
 
+    def test_the_front_flag_reaches_the_driver_unflipped(self):
+        """`front_first=not front` raises the other project's windows.
+        Geometry tests already pin the rectangles; this is the targeting
+        half, and it was free."""
+        with mock.patch.object(layout.terminal, "place_windows") as place:
+            layout.tile_windows_in_rect([1, 2], self.RECT, front=True)
+            self.assertTrue(place.call_args.kwargs["front_first"])
+            layout.tile_windows_in_rect([1, 2], self.RECT, front=False)
+            self.assertFalse(place.call_args.kwargs["front_first"])
+
     def test_the_usable_desktop_leaves_room_for_the_menu_bar_and_dock(self):
         with mock.patch.object(layout.terminal, "desktop_bounds",
                                return_value=(0, 0, 1512, 945)):
@@ -157,6 +167,21 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(titles[11], "seorak · claude")
         self.assertEqual(titles[21], "api · shell")
 
+    def test_retitling_skips_orphans_that_have_no_window(self):
+        """An orphan's window_id is None. Titling it is a write the driver
+        drops, and counting it makes the reported total a lie."""
+        n = actions.retitle_all(projects=self.desk)
+        titles = self.driver.set_window_titles.call_args.args[0]
+        self.assertNotIn(None, titles)
+        self.assertEqual(n, 3)
+        self.assertEqual(sorted(titles), [11, 12, 21])
+
+    def test_organizing_one_project_titles_its_windows_not_its_orphans(self):
+        actions.organize_project("seorak", projects=self.desk)
+        titles = self.driver.set_window_titles.call_args.args[0]
+        self.assertEqual(sorted(titles), [11, 12])
+        self.assertNotIn(None, titles)
+
     def test_retitling_one_project_leaves_the_others_alone(self):
         actions.retitle_project("api", projects=self.desk)
         titles = self.driver.set_window_titles.call_args.args[0]
@@ -174,6 +199,25 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("reason", result)
         self.driver.place_windows.assert_not_called()
+
+    def test_organizing_a_known_project_that_has_only_orphans_says_so(self):
+        """`if not hit` alone lets a project with window_ids=[] fall through
+        and report ok after tiling nothing. The name has to be on the desk
+        so the missing-project path is not what fails."""
+        desk = self.desk + [
+            proj("agents-only", "Basic", [sess("bg", "codex", 40, pids=[99])]),
+        ]
+        result = actions.organize_project("agents-only", projects=desk)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["windows"], 0)
+        self.driver.place_windows.assert_not_called()
+
+    def test_organizing_an_empty_desk_does_not_report_success(self):
+        result = actions.organize_all(projects=[])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["projects"], 0)
+        self.driver.place_windows.assert_not_called()
+        self.driver.apply_profile.assert_not_called()
 
     def test_organizing_everything_gives_each_project_its_own_region(self):
         result = actions.organize_all(projects=self.desk)
@@ -207,6 +251,28 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
             actions.paint_project("seorak")
         self.driver.paint_front_window.assert_called_once()
         self.driver.set_window_titles.assert_not_called()
+
+    def test_painting_the_front_tab_uses_the_projects_colour(self):
+        """The cheap path looked the colour up and then painted Basic.
+        Window ids are checked on the full-paint path; the colour on this
+        one was not, so a hardcoded profile still passed."""
+        with mock.patch.object(actions, "load_config", return_value={}), \
+             mock.patch.object(actions, "save_config"), \
+             mock.patch.object(actions, "ensure_project_profile",
+                               return_value="Homebrew") as ensure:
+            got = actions.paint_project("seorak")
+        self.assertEqual(got, "Homebrew")
+        ensure.assert_called_once()
+        self.driver.paint_front_window.assert_called_once_with("Homebrew")
+
+    def test_organizing_everything_paints_each_project_its_own_colour(self):
+        """`apply_profile(..., scan[0].profile)` paints the whole desk one
+        colour, which is the opposite of what colours are for."""
+        actions.organize_all(projects=self.desk)
+        by_profile = {c.args[1]: c.args[0]
+                      for c in self.driver.apply_profile.call_args_list}
+        self.assertEqual(by_profile["Homebrew"], [11, 12])
+        self.assertEqual(by_profile["Ocean"], [21])
 
     # -- whose windows get recoloured ------------------------------------
     #
