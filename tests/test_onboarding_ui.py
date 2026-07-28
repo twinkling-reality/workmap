@@ -247,6 +247,11 @@ class DemoSandbox(unittest.TestCase):
 
 
 
+# The sentinel for "the reader pressed Enter", so a test cannot
+# accidentally type the empty string and mean something else.
+ENTER = object()
+
+
 class SpeaksToTheUser(unittest.TestCase):
     """Copy, held to the standard the first version failed.
 
@@ -320,56 +325,157 @@ class SpeaksToTheUser(unittest.TestCase):
             self.assertTrue(question.split("(")[0].strip().endswith("?"),
                             f"not actually a question: {question!r}")
 
+    def shell_step(self, answer, taken=()):
+        """Run step three with one answer, and report what it did."""
+        from workmap import setup
+        wrote, seen = [], {}
+
+        def record(q, *, enter_does, default=""):
+            seen["enter_does"] = enter_does
+            seen["default"] = default
+            return default if answer is ENTER else answer
+
+        with mock.patch.object(setup.ui, "ask", record), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup, "already_wired", return_value=False), \
+             mock.patch.object(setup, "name_is_taken",
+                               side_effect=lambda n, rc: n in taken), \
+             mock.patch.object(setup, "append_init",
+                               side_effect=lambda rc, line, **kw:
+                                   wrote.append((line, kw.get("name"))) or True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            state, rc = setup._setup_shell(interactive=True)
+        return {"state": state, "wrote": wrote, **seen}
+
     def test_pressing_enter_does_what_the_prompt_said_it_would(self):
         """The promise and the behaviour are two separate expressions, and
         only the promise was ever read. `(Enter = skip)` with a default of
         yes edits somebody's shell startup file after telling them it would
         not, which is the one thing this screen must never do.
 
-        What was still open: the label and the value were each checked and
-        never checked against each other, so `enter_does="add it"` with a
-        default of "n" passed every test while naming the opposite of what
-        Enter did.
+        Which way round it should be is a decision, and the decision moved:
+        Enter adds the line now, because the two questions before it are also
+        taken by Enter and the likeliest guided run was ending with the
+        command the tool is named for not installed. So this asserts the two
+        agree rather than asserting one of them, and holds if it moves again.
         """
+        got = self.shell_step(ENTER)
+        promised = got["enter_does"].strip().lower()
+        said_yes = promised.startswith(("yes", "add"))
+        self.assertTrue(said_yes or promised.startswith(("skip", "no")),
+                        f"Enter = {promised!r} answers neither way")
+        self.assertEqual(bool(got["wrote"]), said_yes,
+                         f"Enter = {promised!r}, and it "
+                         f"{'wrote' if got['wrote'] else 'wrote nothing'}")
+        self.assertEqual(got["state"], "wired" if said_yes else "skipped")
+
+    def test_the_other_answer_is_the_one_that_is_left(self):
+        """A prompt only one answer can reach is not a question. Whichever
+        way Enter goes, typing the opposite has to work."""
+        for typed, expect in (("y", "wired"), ("n", "skipped")):
+            with self.subTest(typed=typed):
+                got = self.shell_step(typed)
+                self.assertEqual(got["state"], expect)
+                self.assertEqual(bool(got["wrote"]), expect == "wired")
+
+    def test_a_work_command_they_already_have_is_not_shadowed(self):
+        """`work` is an ordinary word and an ordinary personal alias, and
+        the code that generates the function says so. Enter answers yes now,
+        so somebody with their own `work` would have had it taken over in
+        every new tab without typing anything."""
+        got = self.shell_step(ENTER, taken=("work",))
+        self.assertEqual(len(got["wrote"]), 1)
+        self.assertIn("--name", got["wrote"][0][0],
+                      "installed itself as `work` over theirs")
+        self.assertNotIn("--name work", got["wrote"][0][0])
+        self.assertEqual(got["wrote"][0][1], "wm",
+                         "labelled their file with the wrong name")
+
+    def test_a_name_nobody_is_using_is_left_alone(self):
+        """The other half: renaming when there is no clash would give
+        everybody a command they never heard of."""
+        got = self.shell_step(ENTER)
+        self.assertEqual(len(got["wrote"]), 1)
+        self.assertNotIn("--name", got["wrote"][0][0])
+
+    def test_a_work_program_on_PATH_counts_as_taken_too(self):
+        """Two ways to already have one, and only the startup file half was
+        being exercised. A `work` script in ~/bin never appears in an rc
+        file, and shadowing it is the same harm."""
+        import tempfile
         from workmap import setup
-        wrote = []
-        seen = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = Path(tmp) / ".zshrc"
+            rc.write_text("# nothing of theirs in here\n")
+            self.assertFalse(setup.name_is_taken("work", rc),
+                             "premise: nothing is taken yet")
+            with mock.patch.object(setup.shutil, "which",
+                                   side_effect=lambda n: "/usr/local/bin/work"
+                                   if n == "work" else None):
+                self.assertTrue(setup.name_is_taken("work", rc))
+                self.assertEqual(setup.free_name(rc), "wm")
 
-        def record(q, *, enter_does, default=""):
-            seen["enter_does"] = enter_does
-            seen["default"] = default
-            return default
-
-        with mock.patch.object(setup.ui, "ask", record), \
-             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
-             mock.patch.object(setup, "already_wired", return_value=False), \
-             mock.patch.object(setup, "append_init",
-                               side_effect=lambda rc, line: wrote.append(rc)), \
-             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
-             mock.patch("builtins.print"):
-            state, _ = setup._setup_shell(interactive=True)
-        self.assertEqual(seen["enter_does"], "skip")
-        self.assertFalse(seen["default"].lower().startswith("y"),
-                         "Enter = skip cannot default to yes")
-        self.assertEqual(state, "skipped")
-        self.assertEqual(wrote, [], "Enter edited the shell startup file")
-
-    def test_saying_yes_to_that_question_does_wire_it(self):
-        """The other half: a prompt nothing can answer yes to is worse than
-        no prompt, and would pass the check above."""
+    def test_our_own_line_is_not_mistaken_for_a_command_of_theirs(self):
+        """Setup has to be re-runnable, and the line it wrote last time
+        mentions the name. Reading that back as a clash renames the command
+        on every re-run until it runs out of names."""
+        import tempfile
         from workmap import setup
-        wrote = []
-        with mock.patch.object(setup.ui, "ask",
-                               lambda q, *, enter_does, default="": "y"), \
-             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
-             mock.patch.object(setup, "already_wired", return_value=False), \
-             mock.patch.object(setup, "append_init",
-                               side_effect=lambda rc, line: wrote.append(rc) or True), \
-             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
-             mock.patch("builtins.print"):
-            state, _ = setup._setup_shell(interactive=True)
-        self.assertEqual(state, "wired")
-        self.assertEqual(len(wrote), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = Path(tmp) / ".zshrc"
+            setup.append_init(rc, setup.init_line("zsh"), name="work")
+            self.assertFalse(setup.name_is_taken("work", rc))
+            self.assertEqual(setup.free_name(rc), "work")
+
+    def test_the_line_it_writes_is_labelled_with_what_it_installed(self):
+        """Through the real `append_init`, because the tests above replace
+        it and can only see what they were handed.
+
+        This comment is what somebody reads when they open their own startup
+        file months later and want to know what put a line there. Naming a
+        command they were never given sends them looking for it.
+        """
+        import tempfile
+        from workmap import setup
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = Path(tmp) / ".zshrc"
+            rc.write_text("alias work='cd ~/co'\n")
+            name = setup.free_name(rc)
+            self.assertEqual(name, "wm", "premise: `work` is taken here")
+            setup.append_init(rc, setup.init_line("zsh", name=name), name=name)
+            body = rc.read_text()
+        comment = next(ln for ln in body.splitlines()
+                       if ln.startswith("# workmap:"))
+        self.assertIn(f"`{name}`", comment, f"comment reads {comment!r}")
+        self.assertIn("alias work=", body, "edited a line that was theirs")
+
+    def test_the_card_that_tells_you_to_do_it_by_hand_names_the_right_one(self):
+        """The step offers `wm` when `work` is taken. This card used to print
+        the `work` line regardless, so somebody who declined was told by hand
+        to install a different command from the one they had just been shown.
+        """
+        import tempfile
+        from workmap import setup
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = Path(tmp) / ".zshrc"
+            rc.write_text("alias work='cd ~/co'\n")
+            with mock.patch.object(setup, "rc_path", return_value=rc), \
+                 mock.patch.object(setup, "_setup_roots", return_value=[]), \
+                 mock.patch.object(setup, "_setup_agents",
+                                   return_value=({}, "none")), \
+                 mock.patch.object(setup, "_setup_shell",
+                                   return_value=("skipped", rc)), \
+                 mock.patch.object(setup.sys.stdin, "isatty",
+                                   return_value=False), \
+                 mock.patch.object(ui.sys, "stdout", buf), \
+                 mock.patch("builtins.print",
+                            lambda *a, **k: buf.write(" ".join(map(str, a)) + "\n")):
+                setup.run([])
+        text = T.strip_ansi(buf.getvalue())
+        self.assertIn("--name wm", text,
+                      "told them to install a command they were not offered")
 
     def test_a_write_that_fails_is_not_reported_as_wired(self):
         """The same lie as the decline path, by a different route.

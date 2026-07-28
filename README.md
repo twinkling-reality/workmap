@@ -123,7 +123,8 @@ function workmap prints and your shell evaluates, the same arrangement
 eval "$(workmap shell-init zsh)"    # ~/.zshrc, or bash in ~/.bashrc
 ```
 
-Already have a `work` command? `--name proj` renames it.
+Already have a `work` command? `workmap setup` notices and calls its one `wm`
+instead, leaving yours alone. `--name proj` picks any other name yourself.
 
 ## Configure
 

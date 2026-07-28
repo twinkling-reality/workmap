@@ -12,6 +12,7 @@ that talks to a person, so the rest is testable.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -66,6 +67,45 @@ def init_line(shell_name: str, *, name: str = "work") -> str:
     return f'eval "$(workmap shell-init {shell_name}{extra})"'
 
 
+def name_is_taken(name: str, rc: Path) -> bool:
+    """Does the reader already have a command by this name?
+
+    `work` is an ordinary English word and a very ordinary personal alias,
+    which `shell.shell_init` says out loud as the reason `--name` exists.
+    Adding ours on top shadows theirs in every new tab, and the person least
+    able to work out why is the person this screen is written for.
+
+    Two places, because the likely collision is not on PATH. A shell function
+    or alias in their own startup file is what `work` usually is, and
+    `shutil.which` cannot see one.
+    """
+    if shutil.which(name):
+        return True
+    try:
+        body = rc.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    pattern = re.compile(
+        r"^\s*(alias\s+%s=|(function\s+)?%s\s*\(\s*\))" % (re.escape(name),
+                                                           re.escape(name)))
+    # Never read our own line back as a command of theirs, or a second run of
+    # setup renames the command on every pass until it runs out of names.
+    # Redundant while the pattern above only matches `alias x=` and `x()`,
+    # since the line we write is an `eval`, and kept because the day somebody
+    # widens that pattern is the day it stops being redundant.
+    return any(pattern.match(ln) for ln in body.splitlines()
+               if not ln.lstrip().startswith("#")
+               and "workmap shell-init" not in ln)
+
+
+def free_name(rc: Path) -> str:
+    """`work`, or the first thing near it that nobody is using."""
+    for name in ("work", "wm", "wk", "workon"):
+        if not name_is_taken(name, rc):
+            return name
+    return "workmap-work"
+
+
 def already_wired(rc: Path, line: str) -> bool:
     """Is the init line already live in this rc file? Setup must be re-runnable.
 
@@ -82,8 +122,14 @@ def already_wired(rc: Path, line: str) -> bool:
                for ln in body.splitlines() if not ln.lstrip().startswith("#"))
 
 
-def append_init(rc: Path, line: str) -> bool:
-    """Add the init line to an rc file. True if it wrote anything."""
+def append_init(rc: Path, line: str, *, name: str = "work") -> bool:
+    """Add the init line to an rc file. True if it wrote anything.
+
+    `name` only labels the line. It is what somebody reads when they open
+    their own startup file six months later and want to know what put this
+    here, so it has to be the command they actually got rather than the one
+    it is usually called.
+    """
     if already_wired(rc, line):
         return False
     try:
@@ -91,7 +137,7 @@ def append_init(rc: Path, line: str) -> bool:
         existing = rc.read_text(encoding="utf-8") if rc.exists() else ""
         prefix = "" if existing.endswith("\n") or not existing else "\n"
         with open(rc, "a", encoding="utf-8") as fh:
-            fh.write(f"{prefix}\n# workmap: the `work` command\n{line}\n")
+            fh.write(f"{prefix}\n# workmap: the `{name}` command\n{line}\n")
         return True
     except OSError:
         return False
@@ -230,20 +276,40 @@ def _setup_shell(interactive: bool) -> tuple[str, Path]:
         ], step=3, total=3))
         return "already", rc
 
-    ui.render(ui.panel("Last thing: switching on `work`", [
-        ui.note("`work` moves you into a project folder, and only your"),
+    # A name nobody is using. `work` is an ordinary word and an ordinary
+    # personal alias, and since Enter now says yes, a reader who has one gets
+    # theirs shadowed in every new tab without having typed anything.
+    name = free_name(rc)
+    line = init_line(shell_name, name=name)
+    body = [
+        ui.note(f"`{name}` moves you into a project folder, and only your"),
         ui.note("own shell can do that, so it lives in your shell,"),
         ui.note("not in workmap. It needs this one line:"),
         "",
         ui.bullet(line),
-        "",
-        ui.note(f"We can add it to {ui.path_label(rc)} for you."),
-    ], step=3, total=3))
+    ]
+    if name != "work":
+        body += [
+            "",
+            ui.warn(f"You already have a `work` command, so this one is"),
+            ui.warn(f"called `{name}` instead. Yours is untouched."),
+        ]
+    body += ["", ui.note(f"We can add it to {ui.path_label(rc)} for you."),
+             ui.note("Nothing else in that file is changed, and taking the"),
+             ui.note("line out again switches it back off.")]
+    ui.render(ui.panel(f"Last thing: switching on `{name}`", body,
+                       step=3, total=3))
     if not interactive:
         return "skipped", rc
-    if ui.ask("Add it for you?",
-              enter_does="skip", default="n").lower().startswith("y"):
-        if append_init(rc, line):
+    # Enter adds it, like the two questions before this one. It used to skip,
+    # which meant the likeliest guided run, three presses of Enter, ended with
+    # the command the whole tool is named for not installed, and a card
+    # telling the reader to edit a startup file by hand. The screen above
+    # shows the exact line and names the file before asking, so Enter here is
+    # still an answer to a question that was put.
+    if not ui.ask("Add it for you?",
+                  enter_does="yes", default="y").lower().startswith("n"):
+        if append_init(rc, line, name=name):
             ui.say("    " + ui.listing("Added.", ok=True))
             return "wired", rc
         ui.say("    " + ui.warn(
@@ -295,12 +361,16 @@ def run(argv: list[str] | None = None) -> int:
             "",
         ]
     if shell_state == "skipped":
-        # `work` was not switched on, so nothing below may suggest typing it.
+        # The name the step above offered, which is not always `work`: this
+        # card used to print the `work` line regardless, so a reader who had
+        # been shown `wm` was told by hand to install something else.
+        name = free_name(rc)
+        # It was not switched on, so nothing below may suggest typing it.
         rows += [
-            ui.note("`work` is not switched on. To do it yourself, add"),
+            ui.note(f"`{name}` is not switched on. To do it yourself, add"),
             ui.note(f"this line to {ui.path_label(rc)}:"),
             "",
-            ui.bullet(init_line(current_shell())),
+            ui.bullet(init_line(current_shell(), name=name)),
             "",
             ui.note("Then open a new terminal tab. In the meantime:"),
             "",
