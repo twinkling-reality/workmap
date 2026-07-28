@@ -309,5 +309,110 @@ class Trimming(unittest.TestCase):
             audit._trim_if_huge(path)          # must not raise
 
 
+class WhatTheRecordActuallySays(unittest.TestCase):
+    """The record read after something went wrong.
+
+    Every fixture above signals exactly one pid, which makes "names every
+    process" and "names the first process" the same assertion, and leaves the
+    counts checked by nothing. These use three, because that is the smallest
+    number where writing one, writing all and miscounting are three different
+    answers.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ,
+                                  {"WORKMAP_STATE_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    TARGETS = [{"pid": 11, "cmd": "node vite", "label": "vite", "mb": 90},
+               {"pid": 22, "cmd": "npm run api", "label": "api", "mb": 50},
+               {"pid": 33, "cmd": "python worker.py", "label": "worker",
+                "mb": 20}]
+    OUTCOMES = [{"pid": 11, "signal": "SIGTERM", "result": "sent"},
+                {"pid": 22, "signal": "SIGKILL", "result": "sent"},
+                {"pid": 33, "signal": None, "result": "already-gone"}]
+
+    def lines(self) -> list[dict]:
+        return [json.loads(x) for x in
+                audit.log_path().read_text().splitlines() if x.strip()]
+
+    def test_every_process_it_was_given_is_in_the_record(self):
+        audit.record_intent("orphans:api", self.TARGETS, dry_run=False)
+        written = self.lines()[0]["targets"]
+        self.assertEqual([t["pid"] for t in written], [11, 22, 33])
+        self.assertEqual([t["cmd"] for t in written],
+                         [t["cmd"] for t in self.TARGETS])
+
+    def test_the_count_is_how_many_there_were(self):
+        """A count that disagrees with the list is worse than no count: it is
+        the first thing read and the last thing checked."""
+        audit.record_intent("orphans:api", self.TARGETS, dry_run=False)
+        record = self.lines()[0]
+        self.assertEqual(record["count"], 3)
+        self.assertEqual(record["count"], len(record["targets"]))
+
+    def test_every_outcome_is_in_the_record(self):
+        audit.record_outcome("e1", self.OUTCOMES)
+        written = self.lines()[0]["outcomes"]
+        self.assertEqual([o["pid"] for o in written], [11, 22, 33])
+        self.assertEqual([o["result"] for o in written],
+                         ["sent", "sent", "already-gone"])
+
+    def test_the_outcome_count_is_how_many_there_were(self):
+        audit.record_outcome("e1", self.OUTCOMES)
+        record = self.lines()[0]
+        self.assertEqual(record["count"], 3)
+        self.assertEqual(record["count"], len(record["outcomes"]))
+
+    def test_a_dry_run_is_written_down_as_a_dry_run(self):
+        audit.record_intent("orphans:all", self.TARGETS, dry_run=True)
+        self.assertIs(self.lines()[0]["dry_run"], True)
+
+    def test_a_real_kill_is_written_down_as_a_real_kill(self):
+        audit.record_intent("orphans:all", self.TARGETS, dry_run=False)
+        self.assertIs(self.lines()[0]["dry_run"], False)
+
+    def test_the_reason_is_kept_as_given(self):
+        audit.record_intent("orphans:seorak", self.TARGETS, dry_run=False)
+        self.assertEqual(self.lines()[0]["reason"], "orphans:seorak")
+
+    def test_the_outcome_can_be_found_from_the_intent(self):
+        """Two records are only better than one if they can be paired."""
+        event = audit.record_intent("orphans:all", self.TARGETS, dry_run=True)
+        audit.record_outcome(event, self.OUTCOMES)
+        intent, outcome = self.lines()
+        self.assertEqual(intent["id"], outcome["id"])
+        self.assertTrue(event)
+
+    def test_the_timestamp_is_the_time_it_happened(self):
+        """Read months after the fact by someone working out what ran when.
+        Hours and minutes the wrong way round is a record that looks fine and
+        points at the wrong part of the day."""
+        import time
+        # `audit.time` is the time module itself, so patching its strftime
+        # replaces the one this lambda would otherwise call.
+        real = time.strftime
+        fixed = time.struct_time((2026, 7, 27, 13, 45, 5, 0, 208, 0))
+        with mock.patch.object(audit.time, "strftime",
+                               side_effect=lambda fmt: real(fmt, fixed)):
+            audit.record_intent("orphans:all", self.TARGETS, dry_run=True)
+        self.assertTrue(self.lines()[0]["at"].startswith("2026-07-27T13:45:05"),
+                        self.lines()[0]["at"])
+
+    def test_the_first_kill_on_a_machine_is_still_recorded(self):
+        """The state directory does not exist until something writes to it,
+        so a first run that cannot create it logs nothing at all, and the one
+        kill nobody has a record of is the first one."""
+        fresh = Path(self.tmp.name) / "never" / "existed" / "state"
+        with mock.patch.dict(os.environ, {"WORKMAP_STATE_DIR": str(fresh)}):
+            audit.record_intent("orphans:all", self.TARGETS, dry_run=True)
+            self.assertTrue(audit.log_path().exists(),
+                            "the first kill on a new machine went unrecorded")
+            self.assertEqual(len(audit.read_recent(10)), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
