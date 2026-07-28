@@ -459,5 +459,190 @@ class TheTextViewLinesUpItsColumns(unittest.TestCase):
         self.assertNotIn("orphaned", row)
 
 
+def two_project_desk(alpha_sessions=None, beta_sessions=None):
+    """Two projects with orphans on each, which is the whole point.
+
+    Every kill fixture in this suite put its orphans on one project, so
+    `background_sessions("api")` and `background_sessions(None)` returned the
+    same list and no test could tell a kill scoped to one project from a kill
+    across the desk. `actions.kill_background` was pinned against that after
+    it was found; the CLI layer that passes the name down to it was not, so
+    dropping the name here still went unnoticed.
+    """
+    from workmap.model import Project, Session
+    if alpha_sessions is None:
+        alpha_sessions = [Session(kind="bg", label="vite", mb=90, pids=[111],
+                                  cmds={111: "node vite alpha"},
+                                  starts={111: "t"})]
+    if beta_sessions is None:
+        beta_sessions = [Session(kind="bg", label="next", mb=50, pids=[222],
+                                 cmds={222: "node next beta"},
+                                 starts={222: "t"})]
+    return [Project(name="alpha", path=None, sessions=alpha_sessions),
+            Project(name="beta", path=None, sessions=beta_sessions)]
+
+
+def recording_kill(pids, expected, *, dry_run=False, outcomes=None):
+    """Stand in for the one function that signals, and report what it was
+    given so the caller's summary has something real to describe."""
+    for pid in pids:
+        outcomes.append({"pid": pid, "signal": "SIGTERM",
+                         "result": "dry-run" if dry_run else "sent"})
+    return 0 if dry_run else len(pids)
+
+
+class KillActsOnTheProjectYouNamed(unittest.TestCase):
+    """`workmap kill <project>` at the CLI, not at the actions layer.
+
+    The dangerous mutations here are the ones that widen the scope: the report
+    is built from one scan and the signal sent from another, or the name is
+    read and then not passed on. Both leave a command that prints a plausible
+    summary while signalling another project's processes.
+    """
+
+    def test_the_name_you_typed_is_the_name_that_is_signalled(self):
+        desk = two_project_desk()
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_background",
+                               return_value={"sessions": 1, "pids": 1, "mb": 90,
+                                             "outcomes": []}) as killed:
+            code, out, _ = run("kill", "alpha")
+        self.assertEqual(code, 0)
+        killed.assert_called_once()
+        self.assertEqual(killed.call_args.args[0], "alpha",
+                         "the project named was not the project killed")
+
+    def test_a_project_with_nothing_to_quit_is_not_told_about_another_one(self):
+        """The report and the kill have to be the same question. Built from a
+        scan of every project, `workmap kill alpha` finds beta's orphans,
+        decides there is something to do, and reports on a kill of nothing."""
+        desk = two_project_desk(alpha_sessions=[])
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_background",
+                               side_effect=AssertionError("signalled anyway")):
+            code, out, _ = run("kill", "alpha")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to quit", out)
+        self.assertIn("on alpha", out)
+        self.assertNotIn("222", out, "named another project's process")
+
+    def test_only_the_named_project_is_named_and_signalled(self):
+        desk = two_project_desk()
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_pids",
+                               side_effect=recording_kill):
+            code, out, _ = run("kill", "alpha")
+        self.assertEqual(code, 0)
+        self.assertIn("111", out)
+        self.assertIn("node vite alpha", out)
+        self.assertNotIn("222", out, "signalled beta's process too")
+        self.assertNotIn("node next beta", out)
+
+    def test_quitting_everything_still_reaches_every_project(self):
+        """The other half of the same property: a scope that is too narrow is
+        a command that silently does less than it says."""
+        desk = two_project_desk()
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_pids",
+                               side_effect=recording_kill):
+            code, out, _ = run("kill")
+        self.assertEqual(code, 0)
+        self.assertIn("111", out)
+        self.assertIn("222", out)
+        self.assertIn("across every project", out)
+
+    def test_a_real_kill_says_it_quit_them(self):
+        desk = two_project_desk()
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_pids",
+                               side_effect=recording_kill):
+            code, out, _ = run("kill", "alpha")
+        self.assertIn("Quit ", out)
+        self.assertNotIn("Would quit", out, "a real kill reported as a dry run")
+        self.assertNotIn("Nothing was signalled", out)
+        self.assertIn("`workmap log` reads it back", out)
+
+    def test_a_dry_run_says_it_would_and_signals_nothing(self):
+        desk = two_project_desk()
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_pids",
+                               side_effect=recording_kill) as killer:
+            code, out, _ = run("kill", "-n", "alpha")
+        self.assertIn("Would quit", out)
+        self.assertIn("Nothing was signalled", out)
+        self.assertNotIn("`workmap log` reads it back", out)
+        self.assertTrue(killer.call_args.kwargs["dry_run"],
+                        "-n reached the signal as a real kill")
+
+    def test_a_pid_that_was_not_signalled_says_why(self):
+        """The list is consent, so a line that quietly did nothing has to say
+        so. Inverting this guard prints the explanation for the ones that
+        worked and stays silent about the ones that did not."""
+        def refuse(pids, expected, *, dry_run=False, outcomes=None):
+            outcomes.append({"pid": 111, "signal": "", "result": "protected"})
+            return 0
+        desk = two_project_desk()
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.actions, "kill_pids", side_effect=refuse):
+            code, out, _ = run("kill", "alpha")
+        self.assertIn("protected", out)
+
+
+class TheLogSaysWhatHappened(unittest.TestCase):
+    """The README sells this as the audit trail, so it is the one surface
+    where a wrong word is worse than no word. Each of these was a mutation
+    that inverted a meaning while leaving the shape of the output intact."""
+
+    def test_a_dry_run_and_a_kill_do_not_read_the_same(self):
+        self.assertEqual(cli.outcome_words({"result": "dry-run",
+                                            "signal": "SIGTERM"}),
+                         "would send SIGTERM")
+        self.assertEqual(cli.outcome_words({"result": "sent",
+                                            "signal": "SIGTERM"}),
+                         "SIGTERM sent")
+
+    def test_which_signal_was_sent_is_part_of_the_record(self):
+        self.assertIn("SIGKILL", cli.outcome_words({"result": "sent",
+                                                    "signal": "SIGKILL"}))
+
+    def test_the_scope_of_a_kill_is_not_reversed(self):
+        self.assertEqual(cli.reason_words("orphans:alpha"), "orphans on alpha")
+        self.assertEqual(cli.reason_words("orphans:all"), "orphans everywhere")
+        self.assertEqual(cli.reason_words("orphans:"), "orphans everywhere")
+
+    def test_a_reason_that_is_not_about_orphans_is_left_alone(self):
+        self.assertEqual(cli.reason_words("stack:alpha"), "stack:alpha")
+
+    def test_a_dry_run_is_labelled_a_dry_run(self):
+        from workmap import audit
+        event = audit.record_intent("orphans:alpha",
+                                    [{"pid": 111, "cmd": "node vite"}],
+                                    dry_run=True)
+        audit.record_outcome(event, [{"pid": 111, "result": "dry-run",
+                                      "signal": "SIGTERM"}])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.print_log(20)
+        body = out.getvalue()
+        self.assertIn("dry run", body)
+        self.assertIn("orphans on alpha", body)
+        self.assertIn("would send SIGTERM", body)
+
+    def test_a_real_kill_is_not_labelled_a_dry_run(self):
+        from workmap import audit
+        event = audit.record_intent("orphans:all",
+                                    [{"pid": 222, "cmd": "node next"}],
+                                    dry_run=False)
+        audit.record_outcome(event, [{"pid": 222, "result": "sent",
+                                      "signal": "SIGTERM"}])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.print_log(20)
+        body = out.getvalue()
+        line = next(l for l in body.splitlines() if "orphans everywhere" in l)
+        self.assertIn("quit", line)
+        self.assertNotIn("dry run", line)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
