@@ -281,7 +281,7 @@ class ScanOnce(unittest.TestCase):
             code, out, _ = run("kill", "-n")
         self.assertIn("4242", out)
         self.assertIn("node /p/node_modules/.bin/vite", out)
-        self.assertIn("Nothing was signalled", out)
+        self.assertIn("Nothing was quit", out)
 
     def test_nothing_to_quit_says_so_without_a_kill(self):
         with mock.patch.object(cli.scan, "build_projects", return_value=[]), \
@@ -625,7 +625,7 @@ class KillActsOnTheProjectYouNamed(unittest.TestCase):
             code, out, _ = run("kill", "alpha")
         self.assertIn("Quit ", out)
         self.assertNotIn("Would quit", out, "a real kill reported as a dry run")
-        self.assertNotIn("Nothing was signalled", out)
+        self.assertNotIn("Nothing was quit", out)
         self.assertIn("`workmap log` reads it back", out)
 
     def test_a_kill_that_found_something_still_mentions_a_multiplexer(self):
@@ -650,7 +650,7 @@ class KillActsOnTheProjectYouNamed(unittest.TestCase):
                                side_effect=recording_kill) as killer:
             code, out, _ = run("kill", "-n", "alpha")
         self.assertIn("Would quit", out)
-        self.assertIn("Nothing was signalled", out)
+        self.assertIn("Nothing was quit", out)
         self.assertNotIn("`workmap log` reads it back", out)
         self.assertTrue(killer.call_args.kwargs["dry_run"],
                         "-n reached the signal as a real kill")

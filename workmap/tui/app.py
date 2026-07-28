@@ -757,7 +757,7 @@ class Desk:
     def _cancel_pending(self) -> None:
         self.pending = None
         self._armed_sessions = []
-        self.message = "Cancelled, nothing was signalled"
+        self.message = "Cancelled, nothing was quit"
 
     def _confirm_pending(self) -> None:
         kind = self.pending

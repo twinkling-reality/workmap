@@ -134,11 +134,11 @@ one-shot command, so you can pipe it or put it in a script.
   Seeing what you have open
     workmap                    the interactive map
     workmap list               the same thing as text
-    workmap log                what workmap has signalled lately, and what
+    workmap log                what workmap has quit lately, and what
                                happened to each one. `workmap log 100` for more
 
   Quitting what outlived its window
-    workmap kill -n/--dry-run  show what would be signalled, signal nothing
+    workmap kill -n/--dry-run  show what it would quit, and quit nothing
     workmap kill               quit every orphan
     workmap kill {sample:<14}quit just that project's orphans
 
@@ -303,7 +303,7 @@ def print_log(limit: int = 20) -> None:
     outcomes = {r["id"]: r for r in records if r.get("event") == "outcome"}
     if not intents:
         print()
-        print("  workmap hasn't signalled anything yet.")
+        print("  workmap hasn't quit anything yet.")
         print(f"  When it does, it goes here first: {audit.log_path()}")
         print()
         return
@@ -606,7 +606,7 @@ def main(argv: list[str] | None = None) -> int:
         if note:
             print(note)
         if dry:
-            print("Nothing was signalled. Run the same command without -n "
+            print("Nothing was quit. Run the same command without -n "
                   "to do it.")
         else:
             print(f"Written to {audit.log_path()}; `workmap log` reads it back.")

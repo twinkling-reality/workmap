@@ -22,9 +22,9 @@ Grouped by project, with what each one is using in RAM.
 
 Rows marked **orphaned** are dev servers and agents still running with no
 Terminal window left to close. `k` quits them, and names them before it does,
-five at a time; `workmap kill -n` lists them all without signalling anything:
+five at a time; `workmap kill -n` lists them all without quitting anything:
 
-<img src="docs/confirm.svg" alt="the confirmation prompt naming the processes it will signal, by pid" width="592">
+<img src="docs/confirm.svg" alt="the confirmation prompt naming the processes it will quit, by pid" width="592">
 
 It doesn't own your sessions. No tmux, no wrapper, no new way to open a
 terminal. It reads the windows you already have.
@@ -46,6 +46,10 @@ git clone https://github.com/athledev-labs/workmap.git
 cd workmap
 ./install.sh
 ```
+
+If that last line says `permission denied`, run `sh install.sh` instead. That
+happens when the files arrived as a downloaded ZIP rather than a clone, which
+drops the flag that marks a script runnable.
 
 You need a Mac with the Xcode command line tools, which is what gives you
 `git` and `python3`, and a working connection to `pypi.org` for the length of
@@ -93,9 +97,9 @@ and any of it goes back in Terminal > Settings > Profiles > Window.
 ```sh
 workmap                 # the map above
 workmap list            # the same thing as text
-workmap kill -n         # name what quitting the orphans would signal
+workmap kill -n         # name what it would quit, without quitting it
 workmap kill            # quit them
-workmap log             # the last 20 things workmap signalled
+workmap log             # the last 20 things workmap quit
 workmap log 100         # more of them
 ```
 
