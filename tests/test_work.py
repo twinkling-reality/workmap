@@ -402,6 +402,41 @@ class GeneratedShellSource(unittest.TestCase):
                                   text=True)
             self.assertEqual(proc.returncode, 0, f"{sh}: {proc.stderr}")
 
+    def test_every_prompt_it_prints_says_what_enter_does(self):
+        """The same rule the setup screens are held to, in the one place it
+        was not: `work` with no argument. Its project prompt read "Which
+        project? (number or name)" and answered Enter by returning silently,
+        with no line saying anything happened.
+
+        It is also the first prompt a new user meets, because setup ends by
+        telling them to run `work`. The agent prompt after it has said what
+        Enter does since it was written, and is checked above.
+        """
+        for sh in ("zsh", "bash"):
+            for line in shell.shell_init(sh).splitlines():
+                if "printf" not in line or "read" in line:
+                    continue
+                text = line.split("printf", 1)[1]
+                if "?" not in text:
+                    continue        # not a question
+                with self.subTest(shell=sh, prompt=text.strip()[:40]):
+                    self.assertIn("Enter", text,
+                                  "a prompt that does not name its default "
+                                  "is one you have to guess at")
+
+    def test_enter_at_the_project_prompt_does_what_it_says(self):
+        """Naming it is half the rule. The other half is that an empty
+        answer takes the branch the prompt promised, rather than falling
+        through to `workmap path ''`."""
+        src = shell.shell_init("zsh")
+        prompt = next(ln for ln in src.splitlines()
+                      if "Which project?" in ln)
+        self.assertIn("cancel", prompt)
+        # The case arm for an empty pick, whatever else moves around it.
+        empty_arm = next(ln for ln in src.splitlines()
+                         if ln.strip().startswith("''"))
+        self.assertIn("return 1", empty_arm)
+
     def test_it_only_calls_commands_workmap_ships(self):
         """The generated source is the one place that could reintroduce a
         dependency on an unshipped tool."""
