@@ -314,7 +314,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-629 tests, about eight seconds, no Terminal and no real processes and no tmux:
+633 tests, about eight seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -432,6 +432,31 @@ again.
   than as holes, and the harness distinguishes a mutation that did not apply
   from one that applied and survived, so a spec that matched nothing can never
   be counted as either.
+
+### The one surface nothing could test, and what was done about it
+
+`close_windows`, `set_window_titles` and `place_windows` are the only calls in
+workmap that change a window you are working in, and until now they were the
+part of the driver never run against Terminal at all. Every test of them hands
+`_osascript` a canned string, which checks the script workmap builds and not
+what Terminal does when it arrives. A script can be well formed, escape every
+name correctly, and still address the wrong window, and no stub can tell you
+that: a stub answers for the window you asked about whether or not the real
+call would have.
+
+`tests/test_live_write_path.py` closes it, and is skipped unless you set
+`WORKMAP_LIVE_WRITE=1`, because running it opens and closes a Terminal window.
+It never acts on a window it did not create. It records every window id that
+exists before it starts, refuses to pass any of them to the driver, operates
+only on the one it opened, and ends by checking that each of the others still
+exists with the bounds it began with. That last check is the point of the
+file. It is the property that matters and the one a stub cannot answer.
+
+It is opt-in rather than part of the run because the machines this is
+developed on have live agent sessions in their windows, and a suite that can
+close one is a suite nobody will run. Run it on a machine you are not working
+on, without the audit guard on `PATH`, since `_osascript` resolves `osascript`
+through `PATH`.
 
 `cli.py` remains the least covered module at roughly seven lines in ten, and
 `drivers/apple_terminal.py` next. Both are mostly one-shot text output and
