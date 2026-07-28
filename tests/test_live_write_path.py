@@ -84,6 +84,57 @@ def bounds_of(wid: int) -> str:
     return osa(f'tell application "Terminal" to return bounds of window id {wid}').strip()
 
 
+class Trespass(AssertionError):
+    """Raised instead of letting a pre-existing window reach the driver."""
+
+
+def only_mine(ids, foreign):
+    """The guard, on its own so it can be tested without a Terminal.
+
+    Everything below routes through this. It is the piece that decides
+    whether somebody's live session is safe, so it is the piece that must
+    not be trusted on inspection: it is checked on every run of the suite,
+    by the tests underneath, while the calls that use it are skipped.
+    """
+    trespass = sorted(set(ids) & set(foreign))
+    if trespass:
+        raise Trespass(
+            "refusing to call the driver on windows this test did not "
+            "create: %r" % (trespass,))
+    return list(ids)
+
+
+class TheGuardThatProtectsWindowsYouAreUsing(unittest.TestCase):
+    """Not skipped, and deliberately so.
+
+    The rest of this file only runs when you ask for it, which would leave
+    the one thing standing between it and somebody's work checked by nothing
+    but reading it.
+    """
+
+    def test_a_window_it_did_not_create_never_reaches_the_driver(self):
+        with self.assertRaises(Trespass):
+            only_mine([11], foreign={11, 12})
+
+    def test_it_refuses_the_whole_batch_for_one_trespasser(self):
+        """Partial obedience is the more dangerous answer: it would act on
+        some windows and report nothing wrong."""
+        with self.assertRaises(Trespass):
+            only_mine([99, 11], foreign={11})
+
+    def test_a_window_it_created_passes_through_unchanged(self):
+        self.assertEqual(only_mine([99], foreign={11, 12}), [99])
+
+    def test_an_empty_desk_is_not_a_reason_to_refuse(self):
+        self.assertEqual(only_mine([99], foreign=set()), [99])
+
+    def test_it_names_what_it_refused(self):
+        with self.assertRaises(Trespass) as caught:
+            only_mine([11, 12], foreign={11, 12})
+        self.assertIn("11", str(caught.exception))
+        self.assertIn("12", str(caught.exception))
+
+
 @unittest.skipUnless(LIVE, "set WORKMAP_LIVE_WRITE=1 on macOS to move real windows")
 class TheWritePathAgainstRealTerminal(unittest.TestCase):
     """One window, created here, written to here, closed here."""
@@ -120,12 +171,7 @@ class TheWritePathAgainstRealTerminal(unittest.TestCase):
 
     def only_mine(self, ids):
         """The guard. Nothing reaches the driver without passing through it."""
-        trespass = set(ids) & self.foreign
-        self.assertFalse(
-            trespass,
-            "refusing to call the driver on windows this test did not create: "
-            "%r" % (trespass,))
-        return list(ids)
+        return only_mine(ids, self.foreign)
 
     def assert_foreign_untouched(self):
         still = window_ids()
