@@ -563,6 +563,21 @@ class KillActsOnTheProjectYouNamed(unittest.TestCase):
         self.assertNotIn("Nothing was signalled", out)
         self.assertIn("`workmap log` reads it back", out)
 
+    def test_a_kill_that_found_something_still_mentions_a_multiplexer(self):
+        """The note after an empty kill is checked. The same note after a
+        kill that found something is the line that stops the rest of the
+        desk reading as quiet when a tmux pane still holds a process."""
+        desk = two_project_desk()
+        note = "1 process is open in a tmux pane, so it is not orphaned."
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli, "held_note", return_value=note), \
+             mock.patch.object(cli.actions, "kill_pids",
+                               side_effect=recording_kill):
+            code, out, _ = run("kill", "alpha")
+        self.assertEqual(code, 0)
+        self.assertIn("Quit ", out)
+        self.assertIn(note, out)
+
     def test_a_dry_run_says_it_would_and_signals_nothing(self):
         desk = two_project_desk()
         with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
