@@ -483,5 +483,126 @@ class WrongProjectName(unittest.TestCase):
         self.assertIn("roots", text.lower())
 
 
+class WhatSetupWritesDown(unittest.TestCase):
+    """The three answers, and what reaches the settings file.
+
+    The questions are checked above. This is the step after them, where an
+    answer is turned into a config file, and where the screen can say
+    "Saved" having saved something other than what was asked.
+    """
+
+    def saved(self, *, roots, agents, default_agent, existing=None):
+        import tempfile
+        from workmap import setup
+        cfg = dict(existing if existing is not None else
+                   {"roots": ["/old/dev"], "agents": {"codex": "codex"},
+                    "default_agent": "codex"})
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        written: dict = {}
+        with mock.patch.object(setup, "_setup_roots", return_value=roots), \
+             mock.patch.object(setup, "_setup_agents",
+                               return_value=(agents, default_agent)), \
+             mock.patch.object(setup, "_setup_shell",
+                               return_value=("skipped", Path(tmp.name) / "rc")), \
+             mock.patch.object(setup.config, "load_config", return_value=cfg), \
+             mock.patch.object(setup.config, "save_config",
+                               side_effect=lambda c: written.update(c)), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            setup.run([])
+        return written
+
+    def test_answering_nothing_leaves_the_roots_you_had(self):
+        """Setup is meant to be safe to re-run. Writing an empty answer
+        through takes away every root the reader already had, and the screen
+        that follows says "Saved"."""
+        got = self.saved(roots=[], agents={}, default_agent="codex")
+        self.assertEqual(got["roots"], ["/old/dev"])
+
+    def test_naming_roots_replaces_the_old_ones(self):
+        got = self.saved(roots=["/new/dev"], agents={}, default_agent="codex")
+        self.assertEqual(got["roots"], ["/new/dev"])
+
+    def test_an_agent_you_typed_in_is_kept_under_its_own_name(self):
+        got = self.saved(roots=[], agents={"aider": "aider --model sonnet"},
+                         default_agent="aider")
+        self.assertEqual(got["agents"]["aider"], "aider --model sonnet")
+        self.assertEqual(got["agents"]["codex"], "codex",
+                         "replaced the agents already configured")
+
+    def test_changing_which_agent_starts_takes_effect(self):
+        got = self.saved(roots=[], agents={}, default_agent="claude")
+        self.assertEqual(got["default_agent"], "claude")
+
+    def test_a_preview_saves_nothing_at_all(self):
+        """Piped, setup says on screen that nothing will be saved."""
+        from workmap import setup
+        with mock.patch.object(setup, "_setup_roots", return_value=["/new"]), \
+             mock.patch.object(setup, "_setup_agents",
+                               return_value=({}, "claude")), \
+             mock.patch.object(setup, "_setup_shell",
+                               return_value=("skipped", Path("/tmp/rc"))), \
+             mock.patch.object(setup.config, "save_config",
+                               side_effect=AssertionError("wrote the config")), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=False), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            self.assertEqual(setup.run([]), 0)
+
+
+class IsTheShellAlreadyWired(unittest.TestCase):
+    """Setup has to be re-runnable, so it asks the rc file rather than
+    remembering. What counts as an answer is the whole of it."""
+
+    def wired(self, body):
+        import tempfile
+        from workmap import setup
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rc = Path(tmp.name) / ".zshrc"
+        rc.write_text(body, encoding="utf-8")
+        return setup.already_wired(rc, setup.init_line("zsh"))
+
+    def test_a_live_init_line_counts(self):
+        self.assertTrue(self.wired('eval "$(workmap shell-init zsh)"\n'))
+
+    def test_a_commented_out_one_does_not(self):
+        """Someone who switched `work` off by putting a `#` in front of it
+        was told "Already done" and had no way to switch it back on."""
+        self.assertFalse(self.wired('# eval "$(workmap shell-init zsh)"\n'))
+        self.assertFalse(self.wired('   #eval "$(workmap shell-init zsh)"\n'))
+
+    def test_merely_mentioning_workmap_does_not(self):
+        """An alias or a comment is not the `work` function."""
+        self.assertFalse(self.wired("# workmap is great\nalias wm=workmap\n"))
+
+    def test_a_rc_file_that_is_not_there_is_not_wired(self):
+        from workmap import setup
+        self.assertFalse(setup.already_wired(Path("/no/such/rc"),
+                                             setup.init_line("zsh")))
+
+
+class FindingTheAgentsYouHave(unittest.TestCase):
+    def test_it_looks_up_the_program_and_not_the_whole_command_line(self):
+        """`which("aider --model sonnet")` is never on PATH, so an agent
+        configured with arguments reads as not installed."""
+        from workmap import setup
+        with mock.patch.object(
+                setup.shutil, "which",
+                side_effect=lambda w: "/usr/bin/aider" if w == "aider" else None):
+            found = setup.detect_agents({"aider": "aider --model sonnet",
+                                         "codex": "codex"})
+        self.assertEqual(found, {"aider": "aider --model sonnet"})
+
+    def test_the_table_here_is_the_table_the_rest_of_the_tool_uses(self):
+        """Two lists of agent names in one program is one list that goes
+        stale. Setup would offer one it cannot then save."""
+        from workmap import config, setup
+        self.assertEqual(sorted(setup.AGENT_CANDIDATES),
+                         sorted(config.AGENT_DEFAULTS))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
