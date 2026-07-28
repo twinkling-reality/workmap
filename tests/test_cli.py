@@ -362,6 +362,30 @@ class HelpAndVersion(unittest.TestCase):
                 continue
             self.assertIn(command, out, f"--help never mentions {command}")
 
+    def test_help_names_every_flag_the_cli_reads(self):
+        """The command list is checked against the dispatch above. Flags were
+        not, and `--dry-run` was implemented, tested, and in no document: the
+        only way to find it was to read `main`.
+
+        The list comes out of `cli.py` rather than being written here, so a
+        flag added in one place and not the other cannot pass. `--help` and
+        `--version` are exempt because they answer for themselves from
+        anywhere, including on a machine where nothing else works.
+        """
+        import ast
+        from pathlib import Path
+        tree = ast.parse(Path(cli.__file__).read_text())
+        flags = {n.value for n in ast.walk(tree)
+                 if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                 and n.value.startswith("--") and len(n.value) > 2
+                 and " " not in n.value}
+        flags -= {"--help", "--version"}
+        self.assertTrue(flags, "the flags were not read out of cli.py at all")
+        code, out, _ = run("--help")
+        for flag in sorted(flags):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, out, f"--help never mentions {flag}")
+
     def test_version_prints_the_package_version(self):
         from workmap import __version__
         code, out, _ = run("--version")

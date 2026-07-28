@@ -27,8 +27,8 @@ SESSION_W = PROJECT_W - 2   # sessions are indented two further
 # project name, which is what a bare word otherwise means.
 COMMANDS = (
     "setup", "demo", "list", "kill", "log", "titles", "title", "paint",
-    "organize", "organize-all", "projects", "path", "agent", "shell-init",
-    "help", "version",
+    "organize", "org", "organize-all", "org-all", "projects", "path", "agent",
+    "shell-init", "help", "version",
 )
 
 # Commands that mean nothing on their own, and what each one is missing. They
@@ -138,13 +138,13 @@ one-shot command, so you can pipe it or put it in a script.
                                happened to each one. `workmap log 100` for more
 
   Quitting what outlived its window
-    workmap kill -n            show what would be signalled, signal nothing
+    workmap kill -n/--dry-run  show what would be signalled, signal nothing
     workmap kill               quit every orphan
     workmap kill {sample:<14}quit just that project's orphans
 
   Tidying the screen
-    workmap {sample:<19}lay that project's windows out
-    workmap organize-all       give every project its own region of the screen
+    workmap {sample:<19}lay its windows out (`organize {sample}`, `org`)
+    workmap organize-all       give every project its own region (`org-all`)
     workmap titles             rename every window to "project · what"
     workmap paint {sample:<13}put that project's colour on the front tab
 
@@ -153,6 +153,9 @@ one-shot command, so you can pipe it or put it in a script.
     workmap path {sample:<14}where a project lives
     workmap agent              which agents you have, and which `work` starts
     workmap agent codex        start that one from now on
+    workmap agent --pick       ask which one, and print the answer
+    workmap agent --command x  the command line that agent name stands for
+    workmap title {sample:<13}name the front tab, without a desk scan
     workmap shell-init zsh     print the `work` function, for your shell to
                                evaluate. Add --name proj if `work` is taken.
 
