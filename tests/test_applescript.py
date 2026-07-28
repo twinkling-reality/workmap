@@ -122,10 +122,14 @@ class Escaping(unittest.TestCase):
                 self.assertEqual(bare, 0, "unescaped quote left in the body")
 
     def test_control_characters_never_reach_the_script(self):
-        for name in HOSTILE:
+        """DEL is the one that does not sort below space. Testing `ch < " "`
+        alone let 0x7f through, and it is a control character wherever it
+        sorts: it is why as_string names it separately rather than taking
+        everything under space and calling the job done."""
+        for name in HOSTILE + ["del\x7fhere", "\x7f", "trailing\x7f"]:
             with self.subTest(name=name):
                 body = terminal.as_string(name)
-                bad = [ch for ch in body if ch < " "]
+                bad = [ch for ch in body if ch < " " or ch == "\x7f"]
                 self.assertEqual(bad, [], f"control chars survived: {bad!r}")
 
 
@@ -397,6 +401,178 @@ class EveryQueryIsBounded(unittest.TestCase):
         self.assertGreater(seen["timeout"], 0)
         self.assertLessEqual(seen["timeout"], 30,
                              "long enough that it reads as a hang")
+
+
+class WhyTheDeskIsEmpty(unittest.TestCase):
+    """What `_osascript` records when Terminal will not answer.
+
+    The desk shows this instead of drawing nothing and implying a quiet
+    machine, and only one of the failures is a permission problem, so the
+    "allow it under Privacy" instructions must not be printed for the others.
+    Each of these is a mutation that made two different failures read alike.
+    """
+
+    def setUp(self):
+        before = terminal.terminal_status()
+        self.addCleanup(lambda: terminal._note_terminal(
+            before["ok"], before["reason"], before["fix"]))
+        terminal._note_terminal(True)
+
+    def fail_with(self, stderr):
+        boom = terminal.subprocess.CalledProcessError(1, "osascript")
+        boom.stderr = stderr
+        with mock.patch.object(terminal.subprocess, "check_output",
+                               side_effect=boom):
+            terminal._osascript("return 1")
+        return terminal.terminal_status()
+
+    def test_a_permission_refusal_is_recognised_by_its_code(self):
+        got = self.fail_with("execution error: Not authorised (-1743)")
+        self.assertFalse(got["ok"])
+        self.assertIn("authorised", got["reason"])
+        self.assertEqual(got["fix"], terminal.AUTOMATION_FIX)
+
+    def test_a_permission_refusal_is_recognised_by_its_words(self):
+        """The code and the phrase are two ways of spotting the same
+        failure, not two conditions that both have to hold."""
+        got = self.fail_with("execution error: not allowed to send Apple events")
+        self.assertEqual(got["fix"], terminal.AUTOMATION_FIX)
+
+    def test_terminal_not_running_is_recognised_either_way(self):
+        for stderr in ("execution error: (-600)",
+                       "execution error: Terminal is not running"):
+            with self.subTest(stderr=stderr):
+                terminal._note_terminal(True)
+                got = self.fail_with(stderr)
+                self.assertIn("isn't running", got["reason"])
+                self.assertEqual(got["fix"], "Open Terminal.")
+
+    def test_any_other_failure_suggests_nothing_rather_than_guessing(self):
+        got = self.fail_with("execution error: something else entirely (-1)")
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["fix"], "",
+                         "offered the Automation instructions for a failure "
+                         "that is not a permission problem")
+
+    def test_a_query_that_works_clears_the_last_failure(self):
+        """Otherwise one refusal leaves the desk claiming Terminal is broken
+        for the rest of the session, including after you grant permission."""
+        self.fail_with("execution error: Not authorised (-1743)")
+        self.assertFalse(terminal.terminal_status()["ok"])
+        with mock.patch.object(terminal.subprocess, "check_output",
+                               return_value="ok"):
+            terminal._osascript("return 1")
+        self.assertTrue(terminal.terminal_status()["ok"])
+        self.assertEqual(terminal.terminal_status()["reason"], "")
+
+    def test_a_wedged_terminal_is_reported_as_busy_not_forbidden(self):
+        with mock.patch.object(
+                terminal.subprocess, "check_output",
+                side_effect=terminal.subprocess.TimeoutExpired("osascript", 8)):
+            terminal._osascript("return 1")
+        got = terminal.terminal_status()
+        self.assertIn("responding", got["reason"])
+        self.assertNotEqual(got["fix"], terminal.AUTOMATION_FIX)
+
+
+class WhichWindowEachCallTouches(unittest.TestCase):
+    """The write path builds a script per window id. These pin which id."""
+
+    def script_from(self, call, *args, **kw):
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k:
+                               seen.setdefault("s", s) or ""):
+            call(*args, **kw)
+        return seen.get("s", "")
+
+    def test_placing_nothing_does_not_talk_to_terminal_at_all(self):
+        """It ends with `activate`, so a call with an empty list pulls
+        Terminal in front of whatever you were reading and moves nothing."""
+        self.assertEqual(self.script_from(terminal.place_windows, []), "")
+
+    def test_placing_a_window_brings_it_forward_when_asked(self):
+        script = self.script_from(terminal.place_windows, [(7, (0, 0, 10, 10))])
+        self.assertIn("set index of w to 1", script)
+        self.assertIn("id is 7", script)
+
+    def test_and_leaves_the_order_alone_when_not(self):
+        script = self.script_from(terminal.place_windows,
+                                  [(7, (0, 0, 10, 10))], front_first=False)
+        self.assertNotIn("set index of w to 1", script)
+
+    def test_focusing_a_window_puts_it_first_and_not_second(self):
+        script = self.script_from(terminal.focus_window, 7)
+        self.assertIn("set index of w to 1", script)
+        self.assertNotIn("set index of w to 2", script)
+
+    def test_painting_the_front_tab_paints_the_selected_one(self):
+        """`workmap paint` colours the tab you are in. Repainting every tab
+        of the window recolours the other projects sharing it."""
+        script = self.script_from(terminal.paint_front_window, "Ocean")
+        self.assertIn("selected tab of front window", script)
+        self.assertNotIn("repeat with", script)
+
+    def test_setting_a_title_on_the_front_tab_does_the_same(self):
+        script = self.script_from(terminal.set_front_title, "seorak")
+        self.assertIn("selected tab of front window", script)
+
+
+class WhatTerminalAnswersAboutItself(unittest.TestCase):
+    def test_a_screen_it_cannot_measure_falls_back_rather_than_guessing(self):
+        """Indexing past a short answer raises, and reading three numbers as
+        four lays every window out against a rectangle that is not there."""
+        for answer in ("", "0, 0, 1512", "nonsense"):
+            with self.subTest(answer=answer):
+                with mock.patch.object(terminal, "run_safe",
+                                       return_value=answer):
+                    self.assertEqual(terminal.desktop_bounds(),
+                                     (0, 0, 1440, 900))
+
+    def test_a_full_answer_is_used_as_given(self):
+        with mock.patch.object(terminal, "run_safe",
+                               return_value="0, 0, 1512, 945"):
+            self.assertEqual(terminal.desktop_bounds(), (0, 0, 1512, 945))
+
+    def test_the_profile_list_is_asked_for_once(self):
+        """It changes only when you edit Terminal's preferences, and asking
+        again is an Apple Event on the main thread per redraw."""
+        with mock.patch.object(terminal, "_profiles_cache", None), \
+             mock.patch.object(terminal, "_osascript",
+                               return_value="Basic\nOcean\n") as asked:
+            terminal.list_profiles()
+            terminal.list_profiles()
+            self.assertEqual(asked.call_count, 1)
+
+    def test_asking_again_on_purpose_still_works(self):
+        with mock.patch.object(terminal, "_profiles_cache", None), \
+             mock.patch.object(terminal, "_osascript",
+                               return_value="Basic\n") as asked:
+            terminal.list_profiles()
+            terminal.list_profiles(refresh=True)
+            self.assertEqual(asked.call_count, 2)
+
+    def test_a_terminal_that_will_not_answer_still_leaves_you_colours(self):
+        """`c` has to offer something. An empty list is a picker with
+        nothing in it."""
+        with mock.patch.object(terminal, "_profiles_cache", None), \
+             mock.patch.object(terminal, "_osascript", return_value=""):
+            names = [p["name"] for p in terminal.list_profiles()]
+        self.assertTrue(names)
+        self.assertIn("Basic", names)
+
+    def test_running_inside_terminal_is_not_reported_as_the_wrong_host(self):
+        for value in ("Apple_Terminal", " Apple_Terminal ", ""):
+            with self.subTest(term_program=repr(value)):
+                with mock.patch.dict("os.environ",
+                                     {"TERM_PROGRAM": value}):
+                    self.assertEqual(terminal.unsupported_host(), "")
+
+    def test_running_somewhere_else_says_so_and_names_it(self):
+        with mock.patch.dict("os.environ", {"TERM_PROGRAM": "iTerm.app"}):
+            said = terminal.unsupported_host()
+        self.assertIn("iTerm.app", said)
+        self.assertIn("Terminal.app", said)
 
 
 class WhoTheEmulatorsOwnProcessesAre(unittest.TestCase):
