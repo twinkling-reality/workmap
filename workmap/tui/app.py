@@ -195,6 +195,13 @@ class Desk:
             + panel(frame, title_p, proj, columns=cols_n, short=True)
         )
 
+    # Both keys that answer, named. `_handle_list` takes Return for yes and
+    # Esc for cancel as well as the letters, and the screen used to offer
+    # only the letters: a keystroke that sends SIGTERM was on no screen
+    # anywhere. Setup has had the rule that a prompt names what Enter does
+    # since its first version; this is the prompt where it matters most.
+    CONFIRM_KEYS = (("y", "yes or Enter"), ("n", "cancel or Esc"))
+
     def _confirm_block(self, cols: int) -> list[str]:
         frame = frame_width(cols)
         inner = frame - 4
@@ -203,7 +210,7 @@ class Desk:
             return (
                 [f" {AMBER}{BOLD}Confirm{RESET}"]
                 + [f" {ln}" for ln in wrap_plain(self.message, w - 1)]
-                + [" " + fit_strip([("y", "yes"), ("n", "cancel")], w - 1)]
+                + [" " + fit_strip(self.CONFIRM_KEYS, w - 1)]
             )
         lines = [box_top(inner, title=f"{AMBER}{BOLD}Confirm{RESET}")]
         for line in wrap_plain(self.message, inner):
@@ -211,7 +218,8 @@ class Desk:
         for line in self._armed_preview(inner):
             lines.append(box_row(inner, line))
         lines.append(box_row(inner, ""))
-        keys = cmd_cell("y", "yes", CHIP_W + 8) + cmd_cell("n", "cancel", CHIP_W + 8)
+        keys = "".join(cmd_cell(k, label, CHIP_W + 13)
+                       for k, label in self.CONFIRM_KEYS)
         lines.append(box_row(inner, keys))
         lines.append(box_bot(inner))
         return lines
@@ -247,7 +255,7 @@ class Desk:
         """Short terminals: one command strip so the list keeps the screen."""
         p = self.current()
         if self.pending:
-            bits = [("y", "yes"), ("n", "cancel")]
+            bits = list(self.CONFIRM_KEYS)
         elif p is None:
             bits = [("k", "quit all orphans"), ("t", "rename tabs"),
                     ("r", "refresh"), ("q", "quit")]
@@ -772,7 +780,7 @@ class Desk:
                                 f"{self.label_of(p)}. {note}")
             return
         if kind == "close_wins" and p:
-            asked = len(p.window_ids)
+            asked = list(p.window_ids)
             n = actions.close_project_windows(p.name, projects=self.projects)
             # Before the refresh, which runs its own queries over the same
             # status global. close_windows() answers 0 both for "none of them
@@ -784,14 +792,22 @@ class Desk:
                 self.message = (f"Couldn't ask Terminal to close those "
                                 f"windows: {asked_ok['reason']}.")
                 return
-            if n < asked:
-                # Terminal is holding a sheet open on the rest, asking whether
-                # to terminate what is running in them. Saying so beats a
-                # number that does not match what is on screen.
+            # Which of them are still there, asked fresh, rather than
+            # `asked - n`. A window id comes off the last scan, so one of
+            # them can have been closed by hand between that scan and this
+            # keypress: it is a window that had already gone, not a window
+            # Terminal is holding a sheet over, and saying otherwise points
+            # the reader at a dialog that is not on their screen.
+            after = next((q for q in self.projects if q.name == p.name), None)
+            waiting = len(set(asked) & set(after.window_ids)) if after else 0
+            if waiting:
+                # Terminal is holding a sheet open on these, asking whether to
+                # terminate what is running in them. Saying so beats a number
+                # that does not match what is on screen.
                 self.message = (
-                    f"Closed {n} of {plural(asked, 'window')} for "
+                    f"Closed {n} of {plural(len(asked), 'window')} for "
                     f"{self.label_of(p)}. Terminal is asking about what's "
-                    f"still running in the other {asked - n}."
+                    f"still running in the other {waiting}."
                 )
             else:
                 self.message = (

@@ -8,6 +8,7 @@ state the screen can be in.
 from __future__ import annotations
 
 import io
+import subprocess
 import unicodedata
 import unittest
 from unittest import mock
@@ -97,7 +98,7 @@ class RowGeometry(unittest.TestCase):
             p = W.project_row("proj", "Ocean", "1.2G", inner,
                               rail="|", selected=True)
             s = W.session_row("|", " └─ 監査 a really long agent title",
-                              "leftover", "99M", inner)
+                              "orphaned", "99M", inner)
             self.assertEqual(T.visible_len(p), inner, f"project@{inner}")
             self.assertEqual(T.visible_len(s), inner, f"session@{inner}")
 
@@ -293,7 +294,7 @@ class FrameAssembly(unittest.TestCase):
         if state == "none":
             d.cursor = -1
         elif state == "confirm":
-            d.pending, d.message = "kill_bg", "Quit 6 leftovers on other, holding about 1.2G? " * 3
+            d.pending, d.message = "kill_bg", "Quit 6 orphans on other, holding about 1.2G? " * 3
         elif state == "color":
             d.mode = "color"
         elif state == "empty":
@@ -522,53 +523,76 @@ class WhyTheServersAreStillUp(unittest.TestCase):
         d._armed_sessions = []
         return d
 
-    def message_for(self, reason):
+    # How the server manager can end, as the shell reports it. The reasons
+    # themselves are not written here: `stop_project_stack` derives them, and
+    # a list of reasons copied into a test is a list that stops matching the
+    # code the first time somebody adds one. A hand-written list did exactly
+    # that here, and left out `actions.py`'s own fallback string, which was
+    # the one that reached the screen naming the tool.
+    ENDINGS = {
+        "not installed": FileNotFoundError(),
+        "took too long": subprocess.TimeoutExpired("devstack", 60),
+        "failed with a message": subprocess.CompletedProcess(
+            [], 1, stdout="", stderr="cannot connect to the daemon"),
+        "failed silently": subprocess.CompletedProcess([], 1, stdout="",
+                                                       stderr=""),
+    }
+
+    def message_for(self, ending):
+        """Through the real `stop_project_stack`, not around it."""
         d = self.desk()
         d.pending = "stop"
-        with mock.patch.object(
-                actions, "stop_project_stack",
-                return_value={"project": "seorak", "servers_stopped": False,
-                              "reason": reason,
-                              "background": {"sessions": 3}}), \
+        outcome = self.ENDINGS[ending] if isinstance(ending, str) else ending
+        kw = ({"side_effect": outcome} if isinstance(outcome, BaseException)
+              else {"return_value": outcome})
+        with mock.patch.object(actions.subprocess, "run", **kw), \
+             mock.patch.object(actions, "kill_sessions",
+                               return_value={"sessions": 3, "pids": 3, "mb": 90}), \
              mock.patch.object(d, "refresh_data"):
             d._confirm_pending()
         return d.message
 
-    REASONS = ["", "devstack not installed", "devstack timed out",
-               "connection refused"]
-
     def test_each_way_it_can_fail_reads_differently(self):
-        said = {r: self.message_for(r) for r in self.REASONS}
-        self.assertEqual(len(set(said.values())), len(self.REASONS),
+        said = {k: self.message_for(k) for k in self.ENDINGS}
+        self.assertEqual(len(set(said.values())), len(self.ENDINGS),
                          f"two failures read alike: {said}")
 
     def test_none_of_them_name_a_tool_the_reader_never_installed(self):
         """workmap does not ship `devstack` and the README calls it a
-        separate tool. A message naming it sends the reader looking for
-        something in workmap that is not there."""
-        for reason in self.REASONS:
-            with self.subTest(reason=reason):
-                self.assertNotIn("devstack", self.message_for(reason).lower())
+        separate tool. Naming it sends the reader looking for something in
+        workmap that is not there.
+
+        The one ending exempt from this is a message the tool itself wrote:
+        its own diagnostic is the useful thing and workmap passes it through
+        as it stands. Everything workmap composes has to be its own words.
+        """
+        for ending in self.ENDINGS:
+            if ending == "failed with a message":
+                continue
+            with self.subTest(ending=ending):
+                self.assertNotIn("devstack", self.message_for(ending).lower())
+
+    def test_a_message_from_the_tool_is_passed_through_as_it_stands(self):
+        said = self.message_for("failed with a message")
+        self.assertIn("cannot connect to the daemon", said)
 
     def test_the_orphans_that_were_quit_are_still_counted(self):
         """The servers failing is not a reason to stop reporting the half
         that worked."""
-        for reason in self.REASONS:
-            with self.subTest(reason=reason):
-                self.assertIn("3", self.message_for(reason))
+        for ending in self.ENDINGS:
+            with self.subTest(ending=ending):
+                self.assertIn("3 orphans", self.message_for(ending))
 
     def test_success_says_both_halves_happened(self):
-        d = self.desk()
-        d.pending = "stop"
-        with mock.patch.object(
-                actions, "stop_project_stack",
-                return_value={"project": "seorak", "servers_stopped": True,
-                              "reason": "",
-                              "background": {"sessions": 2}}), \
-             mock.patch.object(d, "refresh_data"):
-            d._confirm_pending()
-        self.assertIn("server", d.message.lower())
-        self.assertIn("2", d.message)
+        """Not just that the word "server" is in it: "no servers to stop" has
+        that too, and so does every failure above. What has to be there is
+        the claim that they were stopped."""
+        said = self.message_for(
+            subprocess.CompletedProcess([], 0, stdout="", stderr=""))
+        self.assertIn("Stopped the servers", said)
+        self.assertIn("3 orphans", said)
+        for ending in self.ENDINGS:
+            self.assertNotEqual(said, self.message_for(ending))
 
 
 class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
@@ -842,31 +866,40 @@ class TheWidthModelInDetail(unittest.TestCase):
     def test_the_emoji_everyone_recognises_takes_two(self):
         """Named characters, so a reader can check the answer by looking.
 
-        These do not reach the emoji range in `_char_w`: every one of them is
-        already W or F in the East Asian Width table on both interpreters
-        this is tested against, so they are answered by the branch above it.
-        The two tests below are the ones that reach the range, and they have
-        to find their characters rather than name them.
+        It pins the answer and not the route: each of these is both W or F
+        in the East Asian Width table and inside the emoji range below it,
+        so either branch on its own would get them right. The two tests
+        after it are the ones that reach the range, and they have to find
+        their characters rather than name them.
         """
         for ch in ("\U0001F680", "\U0001F300", "\U0001F004", "\U0001FA79"):
             with self.subTest(char=hex(ord(ch))):
                 self.assertEqual(T.disp_width(ch), 2)
 
     def emoji_the_table_calls_narrow(self, lo, hi):
-        """Codepoints in a range that only the emoji fallback makes wide.
+        """Symbols in a range that only the emoji fallback makes wide.
 
         Which ones they are depends on the interpreter's Unicode version, so
         they are found rather than written down. A character hardcoded here
         was W on 3.9 and on 3.14, and the test that named the fallback never
         reached it: deleting the whole range left the suite green.
+
+        Unassigned codepoints are excluded, and that is the point of the
+        filter rather than tidiness. The last Neutral codepoint in each range
+        is U+1FAFF, which has no character at all. Picking it would pin the
+        numeric end of the range, so tightening the fallback to stop claiming
+        two columns for codepoints that do not exist yet, which is a better
+        rule than the one shipped, would turn the suite red.
         """
         found = [o for o in range(lo, hi + 1)
-                 if unicodedata.east_asian_width(chr(o)) not in ("W", "F")]
+                 if unicodedata.east_asian_width(chr(o)) not in ("W", "F")
+                 and unicodedata.category(chr(o)) == "So"]
         self.assertTrue(
             found,
-            f"nothing in {hex(lo)}..{hex(hi)} is Neutral under Unicode "
-            f"{unicodedata.unidata_version}, so the emoji range in _char_w "
-            f"is now dead and should be deleted rather than left to rot")
+            f"no assigned symbol in {hex(lo)}..{hex(hi)} is Neutral under "
+            f"Unicode {unicodedata.unidata_version}, so the emoji range in "
+            f"_char_w is now dead and should be deleted rather than left to "
+            f"rot")
         return found
 
     def test_an_emoji_the_width_table_calls_narrow_still_takes_two(self):
@@ -875,7 +908,7 @@ class TheWidthModelInDetail(unittest.TestCase):
         skews every column to its right."""
         found = self.emoji_the_table_calls_narrow(0x1F300, 0x1FAFF)
         for o in (found[0], found[len(found) // 2], found[-1]):
-            with self.subTest(char=hex(o)):
+            with self.subTest(char=hex(o), name=unicodedata.name(chr(o))):
                 self.assertEqual(T.disp_width(chr(o)), 2)
 
     def test_a_recent_emoji_past_the_older_block_still_takes_two(self):
@@ -883,7 +916,7 @@ class TheWidthModelInDetail(unittest.TestCase):
         short of them measures a modern emoji as one column."""
         found = self.emoji_the_table_calls_narrow(0x1FA00, 0x1FAFF)
         for o in (found[0], found[-1]):
-            with self.subTest(char=hex(o)):
+            with self.subTest(char=hex(o), name=unicodedata.name(chr(o))):
                 self.assertEqual(T.disp_width(chr(o)), 2)
 
     def test_an_ordinary_letter_takes_one(self):
@@ -1226,27 +1259,57 @@ class ClosingWindowsReportsWhatIsLeft(unittest.TestCase):
         d.message = "Close 2 windows?"
         return d
 
-    def confirm(self, closed, *, status_ok=True):
+    def confirm(self, closed, *, left=(), status_ok=True):
+        """`left` is which of the two windows the refresh still finds.
+
+        It is a separate answer from `closed` on purpose, because those are
+        the two facts the message has to tell apart. Deriving what is left
+        from `asked - closed`, which is what the desk used to do, makes a
+        window that had already gone indistinguishable from one Terminal is
+        holding a sheet over.
+        """
         d = self.desk()
+
+        def refreshed():
+            if not left:
+                d.projects = []
+                d.cursor = -1
+                return
+            d.projects = [proj("api", "Ocean",
+                               [sess("window", "a", 10, wid=w) for w in left])]
+
         with mock.patch.object(actions, "close_project_windows",
                                return_value=closed), \
              mock.patch.object(tui.terminal, "terminal_status",
                                return_value={"ok": status_ok, "reason": "",
                                              "detail": ""}), \
-             mock.patch.object(d, "refresh_data"):
+             mock.patch.object(d, "refresh_data", side_effect=refreshed):
             d._confirm_pending()
         return T.strip_ansi(d.message)
 
     def test_a_fully_closed_project_does_not_report_a_sheet(self):
-        """`n <= asked` fires the sheet wording when every window closed."""
-        msg = self.confirm(2)
+        msg = self.confirm(2, left=())
         self.assertNotIn("asking about", msg)
         self.assertNotIn("still running", msg)
 
     def test_a_partial_close_names_how_many_are_waiting(self):
-        msg = self.confirm(1)
+        """One closed, one still on screen wearing a sheet."""
+        msg = self.confirm(1, left=(2,))
         self.assertIn("Closed 1 of 2 windows", msg)
         self.assertIn("asking about", msg)
+        self.assertIn("other 1", msg)
+
+    def test_a_window_that_had_already_gone_is_not_called_a_sheet(self):
+        """The case the old wording could not see. One of the two ids came
+        off a scan that is now out of date, because the reader closed that
+        window by hand; the other closed here. Nothing is on screen waiting
+        for an answer, and pointing at a dialog that is not there sends
+        somebody looking through their windows for it.
+        """
+        msg = self.confirm(1, left=())
+        self.assertNotIn("asking about", msg)
+        self.assertNotIn("still running", msg)
+        self.assertIn("Closed 1 Terminal window", msg)
 
     def test_terminal_status_is_read_before_the_refresh_overwrites_it(self):
         """Every driver call writes the same status global. Reading it after

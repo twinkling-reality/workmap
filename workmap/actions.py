@@ -239,7 +239,14 @@ def stop_project_stack(name: str, *, projects: list[Project] | None = None,
         )
         stopped = proc.returncode == 0
         if not stopped:
-            reason = (proc.stderr or proc.stdout or "devstack failed").strip()
+            # The other two reasons here are codes the desk translates before
+            # anybody sees them. This one is shown as written, because when
+            # there is output it is the tool's own diagnostic and that is the
+            # useful thing. So the fallback has to read as English and must
+            # not name a program the reader never installed: "devstack failed"
+            # went on screen, in a sentence that had just avoided saying it.
+            reason = (proc.stderr or proc.stdout
+                      or "it exited without saying why").strip()
     except FileNotFoundError:
         reason = "devstack not installed"
     except subprocess.TimeoutExpired:

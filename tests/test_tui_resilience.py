@@ -168,7 +168,7 @@ class OnlyNamesWhatItShips(unittest.TestCase):
                 for pending in (None, "kill_bg_all"):
                     d = desk()
                     d.cursor, d.mode, d.pending = cursor, mode, pending
-                    d.message = "Quit 1 leftover on other, holding about 90M?" if pending else ""
+                    d.message = "Quit 1 orphan on other, holding about 90M?" if pending else ""
                     seen.append(T.strip_ansi(painted(d)))
                     d.projects, d.cursor = [], -1
                     seen.append(T.strip_ansi(painted(d)))
