@@ -259,11 +259,22 @@ class SpeaksToTheUser(unittest.TestCase):
         only the promise was ever read. `(Enter = skip)` with a default of
         yes edits somebody's shell startup file after telling them it would
         not, which is the one thing this screen must never do.
+
+        What was still open: the label and the value were each checked and
+        never checked against each other, so `enter_does="add it"` with a
+        default of "n" passed every test while naming the opposite of what
+        Enter did.
         """
         from workmap import setup
         wrote = []
-        with mock.patch.object(setup.ui, "ask",
-                               lambda q, *, enter_does, default="": default), \
+        seen = {}
+
+        def record(q, *, enter_does, default=""):
+            seen["enter_does"] = enter_does
+            seen["default"] = default
+            return default
+
+        with mock.patch.object(setup.ui, "ask", record), \
              mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
              mock.patch.object(setup, "already_wired", return_value=False), \
              mock.patch.object(setup, "append_init",
@@ -271,6 +282,9 @@ class SpeaksToTheUser(unittest.TestCase):
              mock.patch.object(ui.sys, "stdout", io.StringIO()), \
              mock.patch("builtins.print"):
             state, _ = setup._setup_shell(interactive=True)
+        self.assertEqual(seen["enter_does"], "skip")
+        self.assertFalse(seen["default"].lower().startswith("y"),
+                         "Enter = skip cannot default to yes")
         self.assertEqual(state, "skipped")
         self.assertEqual(wrote, [], "Enter edited the shell startup file")
 
@@ -294,33 +308,55 @@ class SpeaksToTheUser(unittest.TestCase):
     def test_enter_keeps_the_agent_already_chosen(self):
         """It used to take the first agent on PATH, so re-running setup and
         pressing Enter, which the screen invites, replaced a choice that had
-        already been made."""
+        already been made.
+
+        The label beside Enter has to name that choice. Naming "none" while
+        returning the real default is the same lie as the shell prompt above.
+        """
         from workmap import setup
+        seen = {}
+
+        def record(q, *, enter_does, default=""):
+            seen["enter_does"] = enter_does
+            seen["default"] = default
+            return default
+
         with mock.patch.object(setup.config, "default_agent",
                                return_value="codex"), \
              mock.patch.object(setup, "detect_agents",
                                return_value={"claude": "claude",
                                              "codex": "codex"}), \
-             mock.patch.object(setup.ui, "ask",
-                               lambda q, *, enter_does, default="": default), \
+             mock.patch.object(setup.ui, "ask", record), \
              mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
              mock.patch.object(ui.sys, "stdout", io.StringIO()), \
              mock.patch("builtins.print"):
             _, default = setup._setup_agents(interactive=True)
+        self.assertEqual(seen["enter_does"], seen["default"])
         self.assertEqual(default, "codex")
 
     def test_enter_keeps_the_roots_already_configured(self):
         """"Use these? (Enter = yes)" has to mean yes. Answering nothing used
-        to be read as an empty list, which wiped them."""
+        to be read as an empty list, which wiped them.
+
+        And the label has to say yes, not no: behaviour alone was pinned, so
+        `enter_does="no"` with a default that kept the roots still passed.
+        """
         from workmap import setup
+        seen = {}
+
+        def record(q, *, enter_does, default=""):
+            seen["enter_does"] = enter_does
+            seen["default"] = default
+            return default
+
         with mock.patch.object(setup.config, "configured_roots",
                                return_value=[Path("/x/dev")]), \
-             mock.patch.object(setup.ui, "ask",
-                               lambda q, *, enter_does, default="": default), \
+             mock.patch.object(setup.ui, "ask", record), \
              mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
              mock.patch.object(ui.sys, "stdout", io.StringIO()), \
              mock.patch("builtins.print"):
             roots = setup._setup_roots(interactive=True)
+        self.assertEqual(seen["enter_does"], "yes")
         self.assertEqual(roots, ["/x/dev"])
 
     def test_nothing_else_in_the_package_reads_a_line_from_the_person(self):
@@ -703,10 +739,195 @@ class FindingTheAgentsYouHave(unittest.TestCase):
 
     def test_the_table_here_is_the_table_the_rest_of_the_tool_uses(self):
         """Two lists of agent names in one program is one list that goes
-        stale. Setup would offer one it cannot then save."""
+        stale. Setup would offer one it cannot then save.
+
+        Comparing keys alone left a command that changed on one side and not
+        the other green: `cursor-agent` becoming `cursor` is exactly that.
+        """
         from workmap import config, setup
-        self.assertEqual(sorted(setup.AGENT_CANDIDATES),
-                         sorted(config.AGENT_DEFAULTS))
+        self.assertEqual(setup.AGENT_CANDIDATES, config.AGENT_DEFAULTS)
+
+
+class TheAgentAnswerSetupTakes(unittest.TestCase):
+    """What you type at the agent question, against what setup records.
+
+    `detect_agents` and `workmap agent none` are pinned. The copy of each
+    rule inside `_setup_agents` was not, so a typed-in command with
+    arguments was filed under the whole line, and "none" could fall off the
+    Enter default while the screen still offered it.
+    """
+
+    def answered(self, typed, *, found=None, previous="none"):
+        from workmap import setup
+        with mock.patch.object(setup, "detect_agents",
+                               return_value=found or {"codex": "codex"}), \
+             mock.patch.object(setup.config, "default_agent",
+                               return_value=previous), \
+             mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": typed), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup.shutil, "which",
+                               side_effect=lambda w: "/bin/" + w
+                               if w in ("aider", "codex") else None), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            return setup._setup_agents(interactive=True)
+
+    def test_typing_none_turns_the_agent_off(self):
+        agents, default = self.answered("none")
+        self.assertEqual(agents, {})
+        self.assertEqual(default, "none")
+
+    def test_enter_keeps_none_when_the_agent_is_already_off(self):
+        """Removing "none" from the key list still accepts the typed word,
+        but drops it as an Enter default the moment the previous choice was
+        none. The screen offers the word; Enter has to keep it."""
+        from workmap import setup
+        seen = {}
+
+        def record(q, *, enter_does, default=""):
+            seen["default"] = default
+            return default
+
+        with mock.patch.object(setup, "detect_agents",
+                               return_value={"claude": "claude"}), \
+             mock.patch.object(setup.config, "default_agent",
+                               return_value="none"), \
+             mock.patch.object(setup.ui, "ask", record), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            _, default = setup._setup_agents(interactive=True)
+        self.assertEqual(seen["default"], "none")
+        self.assertEqual(default, "none")
+
+    def test_picking_a_known_agent_by_name_is_not_a_literal_command(self):
+        """`answer not in keys or answer != "none"` treats every real name
+        as a fresh command, and would rewrite the configured launch line."""
+        agents, default = self.answered(
+            "codex", found={"codex": "codex --x"})
+        self.assertEqual(agents, {})
+        self.assertEqual(default, "codex")
+
+    def test_a_typed_command_is_filed_under_its_program_name(self):
+        agents, default = self.answered("aider --model sonnet", found={})
+        self.assertEqual(agents, {"aider": "aider --model sonnet"})
+        self.assertEqual(default, "aider")
+
+    def test_the_installed_check_looks_up_the_program_token(self):
+        """Same shape as detect_agents: which of the whole line is never on
+        PATH, so a typed-in agent with arguments always warned as missing."""
+        from workmap import setup
+        said = []
+        with mock.patch.object(setup, "detect_agents", return_value={}), \
+             mock.patch.object(setup.config, "default_agent",
+                               return_value="none"), \
+             mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="":
+                               "aider --model sonnet"), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup.shutil, "which",
+                               side_effect=lambda w: "/bin/aider"
+                               if w == "aider" else None), \
+             mock.patch.object(setup.ui, "say",
+                               side_effect=lambda m: said.append(T.strip_ansi(m))), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            agents, default = setup._setup_agents(interactive=True)
+        self.assertEqual(agents, {"aider": "aider --model sonnet"})
+        self.assertEqual(default, "aider")
+        self.assertFalse(any("isn't installed" in m for m in said),
+                         f"warned about a program that is on PATH: {said}")
+
+
+class TheClosingExample(unittest.TestCase):
+    """The name on `work <project>` at the end of setup.
+
+    It has to be a project the reader can reach: a directory directly under
+    the roots they just chose, addressable, and not a dot entry. Offering a
+    plain file, a `.git`, or a name from the roots they just replaced is the
+    screen contradicting the rule it explained a page ago.
+    """
+
+    def under(self, root_layout, *, roots=None, config_roots=None):
+        """root_layout maps names to 'dir' / 'file' / 'dotdir'."""
+        import tempfile
+        from workmap import config, setup
+        tmp = tempfile.mkdtemp(prefix="workmap-setup-ex-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, True))
+        root = Path(tmp) / "dev"
+        root.mkdir()
+        for name, kind in root_layout.items():
+            path = root / name
+            if kind == "file":
+                path.write_text("x")
+            else:
+                path.mkdir()
+        chosen = roots if roots is not None else [str(root)]
+        with mock.patch.object(config, "ROOTS",
+                               [Path(p) for p in (config_roots or [])]):
+            return setup._a_project_under(chosen)
+
+    def test_a_plain_file_is_not_offered(self):
+        self.assertEqual(self.under({"README.md": "file", "acme": "dir"}),
+                         "acme")
+
+    def test_a_dot_directory_is_not_offered(self):
+        self.assertEqual(self.under({".git": "dotdir", "acme": "dir"}),
+                         "acme")
+
+    def test_a_name_a_shell_cannot_take_is_not_offered(self):
+        """A zero-width space makes addressable() false. It has to be the
+        only entry: with a real project beside it, sort order can hide the
+        bug by returning the good name first."""
+        self.assertEqual(self.under({"\u200bhidden": "dir"}), "")
+
+    def test_the_example_comes_from_the_roots_just_chosen(self):
+        import tempfile
+        from workmap import config, setup
+        tmp = tempfile.mkdtemp(prefix="workmap-setup-ex-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, True))
+        stale = Path(tmp) / "old"
+        fresh = Path(tmp) / "new"
+        stale.mkdir()
+        (stale / "stale-app").mkdir()
+        fresh.mkdir()
+        (fresh / "fresh-app").mkdir()
+        with mock.patch.object(config, "ROOTS", [stale]):
+            self.assertEqual(setup._a_project_under([str(fresh)]),
+                             "fresh-app")
+
+
+class SetupWarningsAndPreviews(unittest.TestCase):
+    def test_a_tilde_path_is_expanded_before_the_missing_warning(self):
+        """`Path("~/dev").is_dir()` is always false. The warning is for a
+        path that really is not there, not for the tilde spelling."""
+        from workmap import setup
+        said = []
+        with mock.patch.object(setup.config, "configured_roots",
+                               return_value=[]), \
+             mock.patch.object(setup.config, "detect_roots",
+                               return_value=[]), \
+             mock.patch.object(setup.ui, "ask",
+                               lambda q, *, enter_does, default="": "~"), \
+             mock.patch.object(setup.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(setup.ui, "say",
+                               side_effect=lambda m: said.append(T.strip_ansi(m))), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            roots = setup._setup_roots(interactive=True)
+        self.assertEqual(roots, ["~"])
+        self.assertFalse(any("doesn't exist" in m for m in said),
+                         f"warned about a home directory that exists: {said}")
+
+    def test_a_piped_preview_does_not_claim_it_wired_the_shell(self):
+        from workmap import setup
+        with mock.patch.object(setup.sys.stdin, "isatty", return_value=False), \
+             mock.patch.object(setup, "already_wired", return_value=False), \
+             mock.patch.object(ui.sys, "stdout", io.StringIO()), \
+             mock.patch("builtins.print"):
+            state, _ = setup._setup_shell(interactive=False)
+        self.assertEqual(state, "skipped")
 
 
 if __name__ == "__main__":
