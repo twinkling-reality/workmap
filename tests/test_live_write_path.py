@@ -45,12 +45,19 @@ LIVE = os.environ.get("WORKMAP_LIVE_WRITE") and sys.platform == "darwin"
 # A window Terminal will not answer for is skipped rather than guessed at.
 # Two on the machine this was written against raise on every property they
 # have, including `id`, so enumeration cannot assume a window has one.
+#
+# Having a tab is the test for open, the same one the driver uses, and the
+# reason is measured: a closed window stays in `windows` answering `exists`
+# true, `visible` false and no tabs, until Terminal gets round to reaping it.
+# Counting those as open put each test's own closed window into the next
+# test's untouchable set, and the reaping that followed then read as the
+# driver closing a window it was never given.
 _IDS = '''
 tell application "Terminal"
   set out to ""
   repeat with w in windows
     try
-      set out to out & (id of w) & linefeed
+      if (count of tabs of w) > 0 then set out to out & (id of w) & linefeed
     end try
   end repeat
   return out
@@ -141,8 +148,6 @@ class TheWritePathAgainstRealTerminal(unittest.TestCase):
 
     def setUp(self):
         self.foreign = window_ids()
-        self.assertTrue(self.foreign or True)  # an empty desk is a fine start
-        self.before = {wid: bounds_of(wid) for wid in self.foreign}
 
         after = self._open_one()
         new = after - self.foreign
@@ -153,6 +158,13 @@ class TheWritePathAgainstRealTerminal(unittest.TestCase):
             "and the test can no longer tell which one is its own." % (new,))
         self.mine = new.pop()
         self.addCleanup(self._close_mine)
+        # After the window exists, not before. Opening one brings Terminal to
+        # the front and puts the menu bar back, and a zoomed window then
+        # moves down by its height: measured, a window that read
+        # `0, 0, 3440, 1440` read `0, 36, 3440, 1440` a moment later without
+        # the driver being called at all. This file is about what the driver
+        # does, so the baseline is the desk as the driver finds it.
+        self.before = {wid: bounds_of(wid) for wid in self.foreign}
 
     def _open_one(self) -> set[int]:
         osa('tell application "Terminal" to do script ""')
