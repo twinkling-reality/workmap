@@ -236,9 +236,16 @@ def print_list() -> None:
             # Only one of the driver's failures is a permission problem, and
             # the Automation instructions were printed for all of them.
             print(f"  Can't read Terminal: {status['reason']}.")
+            # "Then" only when there is something for it to follow. Half the
+            # driver's failures have no instruction that would help, and this
+            # printed "Terminal automation failed." then "Then run this
+            # again." with nothing between them: a reader assumes they have
+            # missed a line and goes looking for it.
             if status.get("fix"):
                 print(f"  {status['fix']}")
-            print("  Then run this again.")
+                print("  Then run this again.")
+            else:
+                print("  Run this again once it is.")
         else:
             print("  Nothing open right now.")
             print("  Open a Terminal window in a project directory and run")
@@ -332,8 +339,9 @@ OUTCOME_W = 21
 # time record…", which is the one place a reader goes to find out what
 # happened to a process, cut off mid-word.
 OUTCOME_WORDS = {
-    "sent": "{signal} sent",
-    "dry-run": "would send {signal}",
+    # `sent` and `dry-run` are not here: what they read as depends on which
+    # signal it was, and SIGNAL_WORDS below has both. They were the last two
+    # stored tokens this table was still printing raw.
     "already-gone": "already gone",
     "not-permitted": "not ours to signal",
     "skipped-recycled": "something else had it",
@@ -343,9 +351,24 @@ OUTCOME_WORDS = {
 }
 
 
+# Asking and forcing are not the same thing to anybody, which is why the log
+# records which one it was. Saying "quit" for both would fit the column and
+# lose the distinction the record exists to keep: a process that shut itself
+# down tidily and one that was killed where it stood read alike.
+SIGNAL_WORDS = {
+    "SIGTERM": ("asked to quit", "would ask to quit"),
+    "SIGKILL": ("forced to quit", "would force to quit"),
+}
+
+
 def outcome_words(outcome: dict) -> str:
-    words = OUTCOME_WORDS.get(outcome["result"], outcome["result"])
-    return words.format(signal=outcome.get("signal") or "")
+    """What a recorded outcome meant, in words, inside OUTCOME_W columns."""
+    result = outcome["result"]
+    if result in ("sent", "dry-run"):
+        asked, would = SIGNAL_WORDS.get(outcome.get("signal") or "",
+                                        ("quit", "would quit"))
+        return would if result == "dry-run" else asked
+    return OUTCOME_WORDS.get(result, result)
 
 
 def reason_words(reason: str) -> str:
@@ -357,7 +380,11 @@ def reason_words(reason: str) -> str:
     audit trail.
     """
     kind, _, where = reason.partition(":")
-    if kind != "orphans":
+    # `leftovers` is what the token was called before the tool settled on one
+    # word, and records written then are still in the file: eleven of the
+    # twelve on the machine this was found on. They printed raw, so the word
+    # the tool stopped using was on screen anyway, spelled as data.
+    if kind not in ("orphans", "leftovers"):
         return reason
     return "orphans everywhere" if where in ("", "all") else f"orphans on {where}"
 

@@ -823,8 +823,13 @@ class AnEmptyTextListSaysWhichKindOfEmpty(unittest.TestCase):
                             "fix": ""}
         code, out, _ = self.show(snap)
         self.assertIn("Terminal automation failed", out)
-        self.assertIn("Then run this again", out)
         self.assertNotIn("Privacy", out)
+        self.assertIn("again", out, "never said to come back")
+        # "Then" is a word that needs something before it. With no fix to
+        # print, this said "Terminal automation failed." and then "Then run
+        # this again.", and a reader assumes they have missed a line.
+        self.assertNotIn("Then", out,
+                         "followed on from an instruction it never gave")
 
     def test_a_machine_with_no_orphans_is_told_there_is_nothing_to_do(self):
         """The other end of the same page: projects, but nothing loose. It
@@ -969,7 +974,7 @@ class TheLogCommand(unittest.TestCase):
         self.write(20)
         body = self.shown(5)
         self.assertNotIn("did not get as far", body)
-        self.assertIn("SIGTERM sent", body)
+        self.assertIn("asked to quit", body)
 
     def test_a_kill_with_no_outcome_recorded_still_says_so(self):
         """The reason intent is written first. Losing this guard turns the
@@ -1231,12 +1236,12 @@ class TheLogSaysWhatHappened(unittest.TestCase):
                 self.assertNotIn("…", T.cell(words, cli.OUTCOME_W))
 
     def test_a_dry_run_and_a_kill_do_not_read_the_same(self):
-        self.assertEqual(cli.outcome_words({"result": "dry-run",
-                                            "signal": "SIGTERM"}),
-                         "would send SIGTERM")
-        self.assertEqual(cli.outcome_words({"result": "sent",
-                                            "signal": "SIGTERM"}),
-                         "SIGTERM sent")
+        would = cli.outcome_words({"result": "dry-run", "signal": "SIGTERM"})
+        did = cli.outcome_words({"result": "sent", "signal": "SIGTERM"})
+        self.assertNotEqual(would, did)
+        self.assertTrue(would.startswith("would"),
+                        f"a dry run reads as something that happened: {would!r}")
+        self.assertFalse(did.startswith("would"))
 
     def test_every_reason_a_pid_was_spared_has_words_of_its_own(self):
         """The stored tokens are a data format. This is the only place a
@@ -1251,9 +1256,17 @@ class TheLogSaysWhatHappened(unittest.TestCase):
                 self.assertNotEqual(words, token, "printed the raw token")
                 self.assertNotIn("-", words.replace("SIGTERM", ""))
 
-    def test_which_signal_was_sent_is_part_of_the_record(self):
-        self.assertIn("SIGKILL", cli.outcome_words({"result": "sent",
-                                                    "signal": "SIGKILL"}))
+    def test_asking_and_forcing_do_not_read_the_same(self):
+        """The log records which signal it was because they mean different
+        things: a process that shut itself down tidily and one that was
+        killed where it stood are not the same event. The words may be plain
+        without being the same words."""
+        asked = cli.outcome_words({"result": "sent", "signal": "SIGTERM"})
+        forced = cli.outcome_words({"result": "sent", "signal": "SIGKILL"})
+        self.assertNotEqual(asked, forced)
+        self.assertNotIn("SIG", asked + forced,
+                         "a reader who knows what SIGKILL is does not need "
+                         "the log; one who does not is who reads it")
 
     def test_the_scope_of_a_kill_is_not_reversed(self):
         self.assertEqual(cli.reason_words("orphans:alpha"), "orphans on alpha")
@@ -1276,7 +1289,7 @@ class TheLogSaysWhatHappened(unittest.TestCase):
         body = out.getvalue()
         self.assertIn("dry run", body)
         self.assertIn("orphans on alpha", body)
-        self.assertIn("would send SIGTERM", body)
+        self.assertIn("would ask to quit", body)
 
     def test_a_real_kill_is_not_labelled_a_dry_run(self):
         from workmap import audit

@@ -288,12 +288,36 @@ class NoBannedWordAnywhereInThePackage(unittest.TestCase):
     reading the code, same as the em dash rule above.
     """
 
+    # The one literal that is the old word and is not copy: `reason_words`
+    # matches it to translate records written before the tool settled on one
+    # word, so that a log full of them reads as English. Named here rather
+    # than exempting the file, the same way the em dash separators are, so a
+    # second one has to be looked at instead of inheriting this.
+    OLD_WORD_AS_DATA = frozenset({"leftovers"})
+
     def test_no_string_a_user_can_see_says_leftover(self):
         offenders = []
         for path, node in package_literals():
+            if node.value in self.OLD_WORD_AS_DATA:
+                continue
             if "leftover" in node.value.lower():
                 offenders.append(f"{path.name}:{node.lineno}: {node.value[:60]}")
         self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_the_exemption_is_one_literal_and_it_is_still_a_token(self):
+        """An exemption nobody checks is a hole. This one is only safe while
+        the string is compared against and never printed, so it has to be
+        exactly the token and nothing a sentence could contain."""
+        from workmap import cli
+        for word in self.OLD_WORD_AS_DATA:
+            self.assertNotIn(" ", word, "an exempt literal that is prose")
+            self.assertEqual(cli.reason_words(f"{word}:alpha"),
+                             "orphans on alpha",
+                             "exempt but not actually translating anything")
+        found = {n.value for _, n in package_literals()
+                 if "leftover" in n.value.lower()}
+        self.assertEqual(found, set(self.OLD_WORD_AS_DATA),
+                         "the package gained another one")
 
     def test_no_string_a_user_can_see_makes_them_pick_an_ending(self):
         """model.plural() exists so nobody writes "3 window(s)"."""
