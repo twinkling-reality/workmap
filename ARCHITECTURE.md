@@ -21,8 +21,8 @@ Each imports only from the ones above it:
 | `actions.py` | everything that changes the world |
 | `tui/` | `text` (width model) → `widgets` (panels) → `app` (state) |
 
-`cli.py`, `setup.py`, `demo.py` and `shell.py` are entry points that sit
-outside the stack. Nothing in the stack may import one, which is checked:
+`cli.py`, `setup.py`, `demo.py`, `shell.py` and `__main__.py` are entry points
+that sit outside the stack. Nothing in the stack may import one, which is checked:
 `tui/app.py` used to reach back into `cli.py` for the text fallback, and the
 layering test could not see it because `cli` was not one of the layers.
 
@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-901 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+904 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested

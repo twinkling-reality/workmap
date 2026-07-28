@@ -276,8 +276,9 @@ class Layering(unittest.TestCase):
               "multiplexer", "drivers", "terminal", "scan", "layout", "actions", "tui"]
 
     # Entry points and leaves that sit outside the stack, by design. Nothing
-    # in the stack may import one, or they are not leaves.
-    OUTSIDE = ("cli", "setup", "demo", "shell")
+    # in the stack may import one, or they are not leaves. `__main__` is the
+    # `python3 -m workmap` door and imports `cli` like any other entry point.
+    OUTSIDE = ("cli", "setup", "demo", "shell", "__main__")
 
     @staticmethod
     def local_imports(path: Path) -> set:
@@ -362,9 +363,10 @@ class Layering(unittest.TestCase):
         on_disk = {p.stem for p in REPO.joinpath("workmap").glob("*.py")
                    if p.stem != "__init__"}
         on_disk.update(("tui", "drivers"))
-        # Entry points and leaves that sit outside the stack, by design.
-        outside = {"cli", "setup", "demo", "shell"}
-        self.assertEqual(sorted(on_disk - outside), sorted(self.LAYERS),
+        # One list, not a second copy of it: the two drifted apart the moment
+        # a new entry point was added, and the copy that was not updated is
+        # the one that decides whether this test passes.
+        self.assertEqual(sorted(on_disk - set(self.OUTSIDE)), sorted(self.LAYERS),
                          "a module appeared or moved without the layer list "
                          "or the README being updated")
 

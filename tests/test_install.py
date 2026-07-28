@@ -11,7 +11,10 @@ installation at ~/.local/bin/workmap.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,6 +132,52 @@ class InstallScript(unittest.TestCase):
     def test_it_always_says_what_to_run_next(self):
         out = self.install()
         self.assertIn("workmap setup", out)
+
+
+class TheOtherWayIn(unittest.TestCase):
+    """`python3 -m workmap`, for the reader who has not exported PATH yet.
+
+    `install.sh` prints the export line when the bin directory is not on
+    PATH, which is the moment somebody reaches for the module instead. A
+    package with no `__main__.py` answers that with "'workmap' is a package
+    and cannot be directly executed", which reads as a broken install.
+    """
+
+    def run_module(self, *args):
+        return subprocess.run(
+            [sys.executable, "-m", "workmap", *args],
+            cwd=REPO, capture_output=True, text=True, timeout=60)
+
+    def test_the_module_runs_the_same_cli(self):
+        got = self.run_module("--version")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn("workmap", got.stdout)
+
+    def test_it_hands_back_the_exit_code_the_cli_chose(self):
+        """Piped into a script, the status is the whole answer."""
+        self.assertNotEqual(self.run_module("nosuchcommand").returncode, 0)
+
+    def test_it_offers_the_same_commands_as_the_installed_script(self):
+        """Not the same bytes: `--help` puts the reader's own config path
+        and project names in its examples, and the suite runs against a
+        redirected config that a child process does not inherit. What has
+        to match is the inventory."""
+        from workmap import cli
+        direct = io.StringIO()
+        with contextlib.redirect_stdout(direct):
+            try:
+                cli.main(["--help"])
+            except SystemExit:
+                pass
+
+        def commands(text):
+            return {ln.split()[1] for ln in text.splitlines()
+                    if ln.strip().startswith("workmap ")
+                    and len(ln.split()) > 1}
+
+        through_module = commands(self.run_module("--help").stdout)
+        self.assertTrue(through_module, "the module printed no commands")
+        self.assertEqual(through_module, commands(direct.getvalue()))
 
 
 if __name__ == "__main__":

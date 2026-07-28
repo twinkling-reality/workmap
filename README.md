@@ -61,9 +61,19 @@ installed, and offers to add one line to your shell. Nothing is written
 without asking, and it's safe to re-run. `workmap demo` runs that same first
 run against a fake machine in a temp directory if you'd rather look first.
 
+If `~/.local/bin` isn't on your PATH yet, `python3 -m workmap` runs the same
+thing until you've added it.
+
 The first launch asks for Automation permission, because reading your windows
 means talking to Terminal. Decline it and workmap says so rather than showing
 you an empty desk.
+
+The first time it names a window, it also turns "custom title" on for each of
+Terminal's built-in profiles, and turns off the two bits Terminal adds around
+it, "window size" and "shell path". Otherwise the name workmap gives a window
+is either not shown at all or lost between the shell path and `80x24`. It's
+the one thing workmap changes outside its own files, it happens once per run,
+and any of it goes back in Terminal > Settings > Profiles > Window.
 
 ## Use
 
