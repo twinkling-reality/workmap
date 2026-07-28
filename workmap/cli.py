@@ -457,7 +457,13 @@ def main(argv: list[str] | None = None) -> int:
 
     cmd = args[0]
 
-    if cmd in ("-h", "--help", "help"):
+    # Anywhere, not just first. Asking a subcommand what it does is the most
+    # ordinary thing a reader can do, and every one of them took the word as
+    # an argument instead: `workmap setup --help` ran the real setup,
+    # `workmap demo --help` ran the demo, and `workmap kill --help` scanned
+    # the whole desk to report that there is no project called "--help".
+    if cmd in ("-h", "--help", "help") or any(
+            a in ("-h", "--help") for a in args[1:]):
         print(help_text())
         return 0
 

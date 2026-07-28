@@ -368,6 +368,30 @@ class HelpAndVersion(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(__version__, out)
 
+    def test_asking_a_subcommand_what_it_does_answers_instead_of_doing_it(self):
+        """`--help` used to be read only as the first word, so every
+        subcommand took it as an argument. `workmap setup --help` ran the
+        real setup on the reader's machine, `demo --help` ran the demo, and
+        `kill --help` scanned the whole desk to report that there is no
+        project called "--help". Asking what something does is the safest
+        thing anyone types.
+        """
+        for argv in (["setup", "--help"], ["demo", "--help"], ["kill", "--help"],
+                     ["agent", "-h"], ["shell-init", "--help"],
+                     ["kill", "anos", "--help"], ["titles", "--help"]):
+            with self.subTest(argv=argv):
+                with mock.patch.object(cli.setup_mod, "run",
+                                       side_effect=AssertionError("ran setup")), \
+                     mock.patch.object(cli.demo_mod, "run",
+                                       side_effect=AssertionError("ran demo")), \
+                     mock.patch.object(cli.actions, "retitle_all",
+                                       side_effect=AssertionError("renamed")), \
+                     mock.patch.object(cli.scan, "build_projects",
+                                       side_effect=AssertionError("scanned")):
+                    code, out, _ = run(*argv)
+                self.assertEqual(code, 0)
+                self.assertIn("Getting set up", out, "did not print the help")
+
 
 
 
