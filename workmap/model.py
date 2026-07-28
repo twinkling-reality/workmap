@@ -263,7 +263,7 @@ def _executable_names(cmd: str) -> tuple:
 def is_gui_app(cmd: str) -> bool:
     """Is this a piece of a running macOS application?
 
-    A GUI application's helper processes are never terminal leftovers. They
+    A GUI application's helper processes are never terminal orphans. They
     have a live parent that respawns them the instant they die, so "quitting"
     them is useless *and* harmful: it force-quits pieces of a running app.
 
@@ -661,9 +661,9 @@ def short_tool(label: str, kind: str) -> str:
 
 
 def plural(n: int, noun: str) -> str:
-    """"1 leftover", "3 leftovers", "3 processes".
+    """"1 orphan", "3 orphans", "3 processes".
 
-    Cheaper than writing "leftover(s)", which asks the reader to do the
+    Cheaper than writing "orphan(s)", which asks the reader to do the
     agreement in their head on every line it appears on, and which appeared on
     every confirmation prompt in the tool.
     """

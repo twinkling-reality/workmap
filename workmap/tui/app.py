@@ -77,7 +77,7 @@ class Desk:
         self.profiles = [p["name"] for p in terminal.list_profiles()]
         # An empty desk and a wedged Terminal look identical otherwise. So do
         # an empty desk and a desk with no roots configured, where nothing can
-        # ever be a leftover.
+        # ever be an orphan.
         self.blocked = "" if status["ok"] else status["reason"]
         self.blocked_fix = "" if status["ok"] else status.get("fix", "")
         self.advice = terminal.unsupported_host() or roots_advice()
@@ -847,7 +847,7 @@ class Desk:
 
         if key in ("k", "K"):
             # One key, one meaning: selected project → that project only;
-            # nothing selected → all leftovers. (No overlapping k / K.)
+            # nothing selected → all orphans. (No overlapping k / K.)
             if p is not None:
                 sessions = [s for s in p.sessions if s.kind == "bg"]
                 if not sessions:

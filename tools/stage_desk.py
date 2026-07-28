@@ -40,18 +40,18 @@ PROJECTS = ("acme-api", "acme-web", "marketing-site", "docs-site", "sandbox")
 # Each entry becomes a real process under a project. `tool` decides how workmap
 # classifies it: the name of the script is what the classifier reads.
 #   window   -> opened in a Terminal window, so it is a live session
-#   leftover -> started detached, so nothing owns it and `k` offers to quit it
+#   orphan -> started detached, so nothing owns it and `k` offers to quit it
 DESK = [
     ("acme-api",       "vite",   "window"),
-    ("acme-api",       "esbuild", "leftover"),
+    ("acme-api",       "esbuild", "orphan"),
     ("acme-web",       "astro",  "window"),
-    ("marketing-site", "astro",  "leftover"),
-    ("marketing-site", "vite",   "leftover"),
-    ("docs-site",      "next",   "leftover"),
+    ("marketing-site", "astro",  "orphan"),
+    ("marketing-site", "vite",   "orphan"),
+    ("docs-site",      "next",   "orphan"),
 ]
 
 # A "dev server" that holds a plausible amount of memory and then waits. Real
-# work, just not useful work: the leftover floor is 4 MB and the point is to
+# work, just not useful work: the orphan floor is 4 MB and the point is to
 # sit above it the way a genuine idle server does.
 SERVER = """\
 import sys, time
@@ -93,7 +93,7 @@ def make_projects() -> None:
         script.chmod(0o755)
 
 
-def start_leftover(project: str, tool: str) -> int:
+def start_orphan(project: str, tool: str) -> int:
     """Detached, in its own session: nothing owns it, which is the definition."""
     script = ROOT / project / "node_modules" / ".bin" / tool
     proc = subprocess.Popen(
@@ -134,9 +134,9 @@ def up() -> int:
                 print(f"  window   {project:<16} {tool:<8} id={wid}")
             time.sleep(0.5)
         else:
-            pid = start_leftover(project, tool)
+            pid = start_orphan(project, tool)
             made["pids"].append(pid)
-            print(f"  leftover {project:<16} {tool:<8} pid={pid}")
+            print(f"  orphan {project:<16} {tool:<8} pid={pid}")
     LEDGER.write_text(json.dumps(made, indent=2))
 
     print()

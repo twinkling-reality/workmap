@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import multiplexer, procs, terminal
-from .config import (LEFTOVER_FLOOR_MB, build_project_index, load_config,
+from .config import (ORPHAN_FLOOR_MB, build_project_index, load_config,
                      profile_for, same_name)
 from .model import (REPORTABLE_HOLDS, SHELLS, Hold, Project, Session,
                     _program_name, classify_cmd, clean_label, held_note,
@@ -215,7 +215,7 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
     # unowned, which is the one situation where a kill list must not be built:
     # the tool would offer to quit the dev server of the tab you are sitting
     # in. An empty-but-successful answer is different: that is a desk with no
-    # windows left, which is exactly when leftovers matter most.
+    # windows left, which is exactly when orphans matter most.
     if not terminal.terminal_status()["ok"]:
         return _finish(projects)
 
@@ -352,8 +352,8 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
         # RSS: eleven orphaned astro servers holding 1.6 GB reported 1-2 MB
         # each. So when the sample did not arrive the floor is not applied at
         # all, because filtering on a number it does not describe is worse
-        # than not filtering. See config.LEFTOVER_FLOOR_MB.
-        if mem_sample and mb < LEFTOVER_FLOOR_MB:
+        # than not filtering. See config.ORPHAN_FLOOR_MB.
+        if mem_sample and mb < ORPHAN_FLOOR_MB:
             continue
         claimed_pids |= pids
         proj = ensure(name, proj_path)

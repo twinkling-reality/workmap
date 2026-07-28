@@ -24,10 +24,10 @@ CONFIG_DIR = Path.home() / ".config" / "workmap"
 CONFIG_PATH = CONFIG_DIR / "projects.json"
 SESSION_VISIBLE = 3
 
-# Below this, a leftover tree is not worth a line on screen.
+# Below this, an orphaned tree is not worth a line on screen.
 #
 # The number only means something alongside how memory is measured. It was 8,
-# chosen against `ps` RSS, where it sat *above* most real leftovers: eleven
+# chosen against `ps` RSS, where it sat *above* most real orphans: eleven
 # orphaned astro servers holding 1.6 GB reported 1-2 MB of RSS each and were
 # silently filtered out. The tool was blind to exactly the leak it exists to
 # find. Against phys_footprint the smallest genuine dev server on a real
@@ -35,9 +35,9 @@ SESSION_VISIBLE = 3
 # on purpose. It excludes processes that are already effectively gone and
 # nothing else.
 #
-# Erring low is the right direction: a leftover is worth quitting because it
+# Erring low is the right direction: an orphan is worth quitting because it
 # holds a port and a file watcher, not only because it holds memory.
-LEFTOVER_FLOOR_MB = 4
+ORPHAN_FLOOR_MB = 4
 # The smallest real dev-server footprint observed, which the floor must stay
 # under. Tested, so raising the floor past it fails loudly.
 SMALLEST_REAL_DEV_SERVER_MB = 10

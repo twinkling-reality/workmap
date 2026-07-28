@@ -630,7 +630,7 @@ What it found:
 - `close_windows` did **not** take the window down. Terminal is set to confirm
   before closing, so the test window stayed open wearing a sheet while the
   call once reported `1` closed and then `1` again on a second close of the
-  same id. Cascade failures on later cases came from leftover test windows
+  same id. Cascade failures on later cases came from test windows left over
   entering the "foreign" set, not from the driver touching the eight work
   windows.
 
