@@ -74,7 +74,11 @@ def width() -> int:
         cols = os.get_terminal_size().columns
     except OSError:
         cols = 80
-    return frame_width(max(46, min(cols, 100)))
+    # No cap of its own: `frame_width` already stops at FRAME_MAX. This used
+    # to read `min(cols, 100)`, which says a setup panel can be a hundred
+    # columns wide. It cannot, at any width, and a second ceiling written in
+    # a different number is a ceiling somebody will one day raise.
+    return frame_width(max(46, cols))
 
 
 def rail(step: int, total: int) -> str:
