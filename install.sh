@@ -20,18 +20,40 @@ WANT="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC/pyproject.toml" | head -1)"
 
 say() { printf '%s\n' "$*"; }
 
+# workmap needs nothing but Python to *run*. Building it is a separate
+# question: pip fetches the build backend named in pyproject.toml from
+# pypi.org first, in an isolated environment of its own. Offline, or behind a
+# proxy nobody has configured, that fails with "No matching distribution found
+# for hatchling", which names a package the reader has never asked for and
+# ends with "likely not a problem with pip". Say what it is in our own words.
+venv_install() {
+    mkdir -p "$(dirname "$VENV")" "$BIN"
+    python3 -m venv "$VENV"
+    "$VENV/bin/python" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
+    if ! "$VENV/bin/python" -m pip install --quiet "$SRC"; then
+        say ""
+        say "That failed while pip was fetching the tool it builds workmap with."
+        say "workmap has no dependencies of its own and needs nothing but Python"
+        say "to run, but installing it downloads one build package, so this step"
+        say "has to reach pypi.org."
+        say ""
+        say "If you are offline or behind a proxy, sort that out and run this"
+        say "again. No workmap was installed, and nothing that was already on"
+        say "your PATH has changed. The empty virtualenv at $VENV"
+        say "is all that was made, and re-running this will fill it in."
+        exit 1
+    fi
+    ln -sf "$VENV/bin/workmap" "$BIN/workmap"
+    say "linked $BIN/workmap"
+}
+
 # uv and pipx each install where they install and have no notion of a prefix,
 # so naming one has to mean the virtualenv. It used to mean uv ran anyway:
 # nothing arrived where it was asked for, and the report below then found the
 # copy that was already on PATH and called it the new one.
 if [ -n "${WORKMAP_PREFIX:-}${WORKMAP_VENV:-}" ]; then
     say "installing into $VENV, because you named where to put it"
-    mkdir -p "$(dirname "$VENV")" "$BIN"
-    python3 -m venv "$VENV"
-    "$VENV/bin/python" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-    "$VENV/bin/python" -m pip install --quiet "$SRC"
-    ln -sf "$VENV/bin/workmap" "$BIN/workmap"
-    say "linked $BIN/workmap"
+    venv_install
 elif command -v uv >/dev/null 2>&1; then
     say "installing with uv"
     uv tool install --force "$SRC"
@@ -40,12 +62,7 @@ elif command -v pipx >/dev/null 2>&1; then
     pipx install --force "$SRC"
 else
     say "no uv or pipx; installing into $VENV"
-    mkdir -p "$(dirname "$VENV")" "$BIN"
-    python3 -m venv "$VENV"
-    "$VENV/bin/python" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-    "$VENV/bin/python" -m pip install --quiet "$SRC"
-    ln -sf "$VENV/bin/workmap" "$BIN/workmap"
-    say "linked $BIN/workmap"
+    venv_install
 fi
 
 say ""

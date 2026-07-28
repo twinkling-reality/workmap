@@ -21,8 +21,11 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Utilities",
 ]
-# Deliberately empty: workmap is pure standard library, so `uv tool install`
-# and `pipx install` need nothing but Python itself.
+# Deliberately empty, and true at run time: workmap is pure standard library,
+# so nothing is fetched when you use it. Installing is a different question.
+# pip reads `requires` above and downloads hatchling from pypi.org to build
+# the wheel, so the install needs the network even though the tool does not.
+# `install.sh` says so in its own words when that step is what failed.
 dependencies = []
 
 [project.scripts]

@@ -69,12 +69,12 @@ class InstallScript(unittest.TestCase):
         path.write_text(body)
         path.chmod(0o755)
 
-    def install(self, **env):
+    def install(self, expect=0, **env):
         env = dict(HOME=str(self.home), PATH=f"{self.stubs}:/usr/bin:/bin",
                    **env)
         done = subprocess.run(["sh", str(REPO / "install.sh")], env=env,
                               capture_output=True, text=True, timeout=120)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, expect, done.stderr or done.stdout)
         return done.stdout
 
     def called(self, name: str) -> bool:
@@ -132,6 +132,51 @@ class InstallScript(unittest.TestCase):
     def test_it_always_says_what_to_run_next(self):
         out = self.install()
         self.assertIn("workmap setup", out)
+
+    # A python3 whose venv works and whose `pip install <src>` does not, which
+    # is what an offline machine or an unconfigured proxy looks like: making
+    # the virtualenv is local, and only the build backend comes off the
+    # network. Upgrading pip is allowed to succeed, because install.sh runs
+    # that first and ignores its result either way.
+    PIP_FAILS = r"""#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+    mkdir -p "$3/bin"
+    cat > "$3/bin/python" <<'INNER'
+#!/bin/sh
+for a in "$@"; do
+    [ "$a" = "--upgrade" ] && exit 0
+done
+echo "ERROR: No matching distribution found for hatchling" >&2
+exit 1
+INNER
+    chmod +x "$3/bin/python"
+fi
+exit 0
+"""
+
+    def test_a_failed_build_is_explained_in_workmaps_own_words(self):
+        """pip's own answer names `hatchling`, a package the reader never
+        asked for, and signs off with "likely not a problem with pip". It is
+        the likeliest way an install fails for somebody else: workmap needs
+        nothing to run, and pip still fetches the build backend, so an
+        offline machine or a proxy nobody configured stops here.
+        """
+        self.stub("python3", self.PIP_FAILS)
+        out = self.install(expect=1, WORKMAP_PREFIX=str(self.tmp / "prefix"))
+        self.assertIn("pypi.org", out, "never said what it could not reach")
+        self.assertNotIn("hatchling", out, "named the build tool at the reader")
+        self.assertIn("run this", out, "did not say what to do about it")
+
+    def test_a_failed_build_does_not_claim_it_installed_anything(self):
+        """The report at the end is the most misleading thing this script can
+        print, so a build that failed must not reach it."""
+        self.stub("python3", self.PIP_FAILS)
+        out = self.install(expect=1, WORKMAP_PREFIX=str(self.tmp / "prefix"))
+        self.assertNotIn("installed:", out)
+        self.assertNotIn("workmap setup", out,
+                         "told them to run something that is not there")
+        self.assertFalse((self.tmp / "prefix" / "bin" / "workmap").exists(),
+                         "linked a workmap that was never built")
 
 
 class TheOtherWayIn(unittest.TestCase):

@@ -2,7 +2,7 @@
 
 **Manage your coding agents across projects, in Terminal.**
 
-`macOS` · `Terminal.app` · `Python 3.9+, no dependencies`
+`macOS` · `Terminal.app` · `Python 3.9+, no dependencies to run`
 
 Two commands.
 
@@ -46,6 +46,13 @@ git clone https://github.com/athledev-labs/workmap.git
 cd workmap
 ./install.sh
 ```
+
+You need a Mac with the Xcode command line tools, which is what gives you
+`git` and `python3`, and a working connection to `pypi.org` for the length of
+the install. workmap itself downloads nothing and depends on nothing, but pip
+fetches the package it builds the wheel with, so an offline machine cannot
+install it. Nothing else is needed and no version of anything has to be
+matched.
 
 `install.sh` uses `uv` or `pipx` when either is on PATH, and otherwise a
 private virtualenv under `~/.local/share/workmap/venv`. To try a prefix
