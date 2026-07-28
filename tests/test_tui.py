@@ -566,5 +566,91 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
                 self.assertEqual(self.scroll_hint(frame), [])
 
 
+class WhatPressingYActuallyDoes(unittest.TestCase):
+    """Arming is checked above. This is the step after it.
+
+    Which sessions reach `kill_sessions`, under what reason, and whether a
+    signal is sent at all. Every mutation here leaves the prompt, the key and
+    the message the reader ends up looking at exactly as they were, so none
+    of them is visible from the screen.
+    """
+
+    @staticmethod
+    def bg(label, mb, cmds):
+        s = sess("bg", label, mb, pids=sorted(cmds))
+        s.cmds = dict(cmds)
+        return s
+
+    def desk(self):
+        d = bare_desk()
+        d.projects = [
+            proj("alpha", sessions=[sess("window", "a", 10, wid=11),
+                                    self.bg("npm dev", 90, {701: "npm run dev"})]),
+            proj("beta", sessions=[sess("window", "b", 10, wid=21),
+                                   self.bg("vite", 70, {801: "node vite"})]),
+        ]
+        d.mem, d.tracked, d.bg_all = {}, 170, 2
+        d.profiles, d.expanded = [], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        return d
+
+    def press(self, keys):
+        d = self.desk()
+        killed = mock.Mock(return_value={"sessions": 1, "pids": 1, "mb": 90})
+        with mock.patch.object(tui.actions, "kill_sessions", killed), \
+             mock.patch.object(d, "refresh_data"):
+            for key in keys:
+                d._handle_list(key)
+        return d, killed
+
+    def test_quitting_one_projects_orphans_signals_only_that_project(self):
+        d, killed = self.press(["k", "y"])
+        killed.assert_called_once()
+        signalled = killed.call_args.args[0]
+        self.assertEqual(sorted(p for s in signalled for p in s.pids), [701])
+
+    def test_and_files_it_against_the_project_it_was_for(self):
+        """The log is read after something has gone wrong, when the only
+        thing left is what was written down. A one-project kill recorded as
+        "everywhere" sends the reader to the wrong desk."""
+        d, killed = self.press(["k", "y"])
+        self.assertEqual(killed.call_args.kwargs["reason"], "orphans:alpha")
+
+    def test_quitting_everything_reaches_every_project(self):
+        d, killed = self.press(["esc", "k", "y"])
+        signalled = killed.call_args.args[0]
+        self.assertEqual(sorted(p for s in signalled for p in s.pids),
+                         [701, 801])
+        self.assertEqual(killed.call_args.kwargs["reason"], "orphans:all")
+
+    def test_pressing_y_signals_rather_than_rehearsing(self):
+        """Both messages say "Quit". A dry run underneath leaves the desk
+        reporting memory it never freed, and the processes still running."""
+        for keys, scope in ((["k", "y"], "one project"),
+                            (["esc", "k", "y"], "everything")):
+            with self.subTest(scope=scope):
+                d, killed = self.press(keys)
+                self.assertNotEqual(killed.call_args.kwargs.get("dry_run"),
+                                    True)
+
+    def test_saying_no_signals_nothing(self):
+        d, killed = self.press(["k", "n"])
+        killed.assert_not_called()
+        self.assertEqual(d._armed_sessions, [])
+
+    def test_the_badge_counts_orphans_and_not_open_windows(self):
+        """It is the number beside `k`, so it is the number a reader uses to
+        decide whether to press it."""
+        d = self.desk()
+        # Through strip_ansi: the dim escape around the badge is "\x1b[2m",
+        # so a raw search for a digit finds the escape and not the count.
+        label = T.strip_ansi(dict((k, long) for k, long, _ in
+                                  d.project_items(d.projects[0]))["k"])
+        self.assertTrue(label.endswith("·1"), label)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
