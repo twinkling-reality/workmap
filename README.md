@@ -31,10 +31,23 @@ terminal. It reads the windows you already have.
 
 ## Install
 
+Clone the repo and install from the checkout. The GitHub repository is
+private, so `uv tool install git+https://…` and the pipx equivalent only
+work if you already have access:
+
 ```sh
-uv tool install git+https://github.com/athledev-labs/workmap
-# or: pipx install git+https://github.com/athledev-labs/workmap
-# or, with neither: ./install.sh
+git clone https://github.com/athledev-labs/workmap.git
+cd workmap
+./install.sh
+```
+
+`install.sh` uses `uv` or `pipx` when either is on PATH, and otherwise a
+private virtualenv under `~/.local/share/workmap/venv`. To try a prefix
+without touching the real install:
+
+```sh
+WORKMAP_PREFIX=/tmp/workmap-prefix ./install.sh
+/tmp/workmap-prefix/bin/workmap --version
 ```
 
 Then:
