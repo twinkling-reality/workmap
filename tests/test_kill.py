@@ -101,5 +101,110 @@ class KillTargeting(unittest.TestCase):
         self.assertEqual(scan.background_sessions(projects=desk), [])
 
 
+class TheLastNetBeforeASignal(unittest.TestCase):
+    """`still_the_same` and the filtering around it.
+
+    This is the only thing between a scan that has been on screen for hours
+    and a signal sent to whatever now holds those pid numbers, so each of
+    these is about the guard failing open rather than the tool failing to do
+    its job.
+    """
+
+    def test_a_pid_with_no_recorded_start_is_spared(self):
+        """The scanner records a start time only for pids `ps` listed, so a
+        pid it could not read arrives with nothing to compare against. Keeping
+        it let the one case the guard exists for walk straight through it."""
+        kept = procs.still_the_same([5], {9: "Sun Jul 26 09:00:00 2026"},
+                                    {5: "Sun Jul 26 11:00:00 2026"})
+        self.assertEqual(kept, [], "signalled a pid it never identified")
+
+    def test_a_pid_whose_start_matches_is_still_signalled(self):
+        """The other half: this must not become a guard that spares
+        everything, which would be a tool that quietly does nothing."""
+        when = "Sun Jul 26 09:00:00 2026"
+        self.assertEqual(procs.still_the_same([5], {5: when}, {5: when}), [5])
+
+    def test_a_pid_that_has_since_restarted_is_spared(self):
+        self.assertEqual(
+            procs.still_the_same([5], {5: "Sun Jul 26 09:00:00 2026"},
+                                 {5: "Sun Jul 26 11:00:00 2026"}), [])
+
+    def test_asking_for_no_identity_check_still_signals(self):
+        """`expected` empty means the caller never recorded identities, which
+        is a different thing from recording none for a particular pid."""
+        self.assertEqual(procs.still_the_same([5, 6], {}), [5, 6])
+
+    def test_the_log_says_it_was_never_recorded_not_that_it_was_reused(self):
+        """"pid was reused" is a fact about the machine. Reporting it for a
+        pid workmap simply never wrote down is the audit log inventing one."""
+        outcomes: list = []
+        with mock.patch.object(procs, "current_starts",
+                               return_value={5: "now", 9: "then"}), \
+             mock.patch.object(procs.os, "kill"), \
+             mock.patch.object(procs.time, "sleep"):
+            procs.kill_pids([5], {9: "then"}, dry_run=True, outcomes=outcomes)
+        self.assertEqual([o["result"] for o in outcomes],
+                         ["skipped-unrecorded"])
+
+    def test_pid_zero_is_never_asked_about(self):
+        """os.kill(0, sig) signals every process in the caller's own process
+        group, so a zero reaching this list is not a harmless no-op.
+        killable_pids drops it, but it should never travel that far: it would
+        be written to the audit log as a process workmap considered and
+        protected, and there was no such process."""
+        def fake_kill(pid, sig):
+            if sig == 0:
+                raise ProcessLookupError
+
+        outcomes: list = []
+        with mock.patch.object(procs.os, "kill", side_effect=fake_kill), \
+             mock.patch.object(procs.time, "sleep"):
+            procs.kill_pids([0, 4242], outcomes=outcomes)
+        self.assertNotIn(0, [o["pid"] for o in outcomes],
+                         "pid 0 reached the kill list")
+        self.assertIn(4242, [o["pid"] for o in outcomes])
+
+    def test_a_process_we_may_not_signal_is_not_treated_as_gone(self):
+        """EPERM means it is there and belongs to somebody else. Reading it
+        as gone ends the grace period early and skips the SIGKILL that the
+        whole wait exists to set up."""
+        with mock.patch.object(procs.os, "kill", side_effect=PermissionError):
+            self.assertTrue(procs.pid_alive(4242))
+
+    def test_a_process_that_has_exited_is_treated_as_gone(self):
+        with mock.patch.object(procs.os, "kill",
+                               side_effect=ProcessLookupError):
+            self.assertFalse(procs.pid_alive(4242))
+
+
+class WhatTheMemoryFiguresMean(unittest.TestCase):
+    def test_free_memory_is_reported_in_megabytes(self):
+        """vm_stat counts pages. Two divisions turn them into megabytes and
+        dropping one reports a machine with a thousand times the memory it
+        has, in the figure the desk puts at the top of the screen."""
+        def fake_run(argv, **kw):
+            if argv[0] == "vm_stat":
+                return ("Mach Virtual Memory Statistics: "
+                        "(page size of 4096 bytes)\n"
+                        "Pages free:                          262144.\n")
+            return "total = 2048.00M  used = 512.00M  free = 1536.00M\n"
+
+        with mock.patch.object(procs, "run", side_effect=fake_run):
+            summary = procs.mem_summary()
+        self.assertEqual(summary["free_mb"], 1024)
+        self.assertEqual(summary["swap_mb"], "512.00")
+
+    def test_a_page_size_that_is_not_four_kilobytes_is_honoured(self):
+        def fake_run(argv, **kw):
+            if argv[0] == "vm_stat":
+                return ("Mach Virtual Memory Statistics: "
+                        "(page size of 16384 bytes)\n"
+                        "Pages free:                          65536.\n")
+            return "used = 0.00M"
+
+        with mock.patch.object(procs, "run", side_effect=fake_run):
+            self.assertEqual(procs.mem_summary()["free_mb"], 1024)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -413,7 +413,17 @@ def still_the_same(pids: list[int], expected: dict[int, str],
     for pid in pids:
         want = expected.get(pid)
         now = live.get(pid)
-        if want is None or now is None or now == want:
+        if want is None:
+            # No identity was recorded for this pid, so there is nothing to
+            # compare against and this guard cannot vouch for it. It used to
+            # be kept, which let exactly the pid the guard exists for through
+            # the one check meant to catch it. The scanner only records a
+            # start time for pids `ps` listed, so a pid it could not read is
+            # spared instead. Same reasoning as the empty-`live` case above:
+            # if it really has gone there is nothing to lose by not
+            # signalling it, and if it has been reused there is everything.
+            continue
+        if now is None or now == want:
             out.append(pid)
     return out
 
@@ -445,9 +455,16 @@ def kill_pids(pids: list[int], expected: dict[int, str] | None = None, *,
     uniq = killable_pids(survivors)
     for pid in asked:
         if pid not in survivors:
-            log.append({"pid": pid, "signal": None,
-                        "result": "skipped-unchecked" if unchecked
-                        else "skipped-recycled"})
+            if unchecked:
+                why = "skipped-unchecked"
+            elif expected and pid not in expected:
+                # Spared because nothing was recorded about it, which is a
+                # different fact from "the pid was reused" and used to be
+                # reported as one.
+                why = "skipped-unrecorded"
+            else:
+                why = "skipped-recycled"
+            log.append({"pid": pid, "signal": None, "result": why})
         elif pid not in uniq:
             log.append({"pid": pid, "signal": None, "result": "skipped-protected"})
 

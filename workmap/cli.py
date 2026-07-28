@@ -328,6 +328,7 @@ OUTCOME_WORDS = {
     "not-permitted": "not ours to signal",
     "skipped-recycled": "pid was reused",
     "skipped-unchecked": "couldn't check it was still the same",
+    "skipped-unrecorded": "no start time recorded",
     "skipped-protected": "protected",
 }
 
