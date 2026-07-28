@@ -456,6 +456,121 @@ class ContextSensitiveK(unittest.TestCase):
         self.assertIsNone(d.pending)
 
 
+class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
+    """Every key that can decline to act, and what it says when it does.
+
+    A key that quietly does nothing is the worst answer the desk can give:
+    the user cannot tell it from a key that worked, or from a desk that has
+    stopped responding, and the next thing they do is press it again.
+    """
+
+    def desk(self):
+        """A project with an orphan and no window: `window_ids` is derived
+        from the sessions, so this is what one really looks like once the
+        window that started it has been closed."""
+        d = bare_desk()
+        d.projects = [proj("seorak", "Ocean",
+                           [sess("bg", "vite", 90, pids=[7])])]
+        self.assertEqual(d.projects[0].window_ids, [])
+        d.mem, d.tracked, d.bg_all = {}, 90, 1
+        d.profiles, d.expanded = ["Ocean"], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        return d
+
+    def test_a_project_with_no_windows_is_told_so_by_every_key_that_needs_one(self):
+        for key in ("f", "o", "w", "F"):
+            with self.subTest(key=key):
+                d = self.desk()
+                d._handle_list(key)
+                self.assertTrue(d.message,
+                                f"{key!r} did nothing and said nothing")
+                self.assertIn("seorak", d.message,
+                              f"{key!r} did not say which project")
+
+    def test_nothing_anywhere_to_quit_is_said_rather_than_armed(self):
+        """`k` with no selection means every project. With nothing running
+        loose it must not arm a confirmation over an empty list, which
+        would ask the reader to approve quitting nothing."""
+        d = self.desk()
+        d.projects[0].sessions = []
+        d.cursor = -1
+        d._handle_list("k")
+        self.assertIsNone(d.pending, "armed a kill with nothing to kill")
+        self.assertTrue(d.message)
+        self.assertIn("nothing", d.message.lower())
+
+
+class WhyTheServersAreStillUp(unittest.TestCase):
+    """`s` asks a separate tool to bring a project's servers down, then
+    quits what is left. The tool is optional, so the half that ran and the
+    half that did not have to be told apart on screen: "Quit 3 orphans" on
+    its own reads as success for both.
+    """
+
+    def desk(self):
+        d = bare_desk()
+        d.projects = [proj("seorak", "Ocean",
+                           [sess("bg", "vite", 90, pids=[7])])]
+        d.mem, d.tracked, d.bg_all = {}, 90, 1
+        d.profiles, d.expanded = ["Ocean"], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        return d
+
+    def message_for(self, reason):
+        d = self.desk()
+        d.pending = "stop"
+        with mock.patch.object(
+                actions, "stop_project_stack",
+                return_value={"project": "seorak", "servers_stopped": False,
+                              "reason": reason,
+                              "background": {"sessions": 3}}), \
+             mock.patch.object(d, "refresh_data"):
+            d._confirm_pending()
+        return d.message
+
+    REASONS = ["", "devstack not installed", "devstack timed out",
+               "connection refused"]
+
+    def test_each_way_it_can_fail_reads_differently(self):
+        said = {r: self.message_for(r) for r in self.REASONS}
+        self.assertEqual(len(set(said.values())), len(self.REASONS),
+                         f"two failures read alike: {said}")
+
+    def test_none_of_them_name_a_tool_the_reader_never_installed(self):
+        """workmap does not ship `devstack` and the README calls it a
+        separate tool. A message naming it sends the reader looking for
+        something in workmap that is not there."""
+        for reason in self.REASONS:
+            with self.subTest(reason=reason):
+                self.assertNotIn("devstack", self.message_for(reason).lower())
+
+    def test_the_orphans_that_were_quit_are_still_counted(self):
+        """The servers failing is not a reason to stop reporting the half
+        that worked."""
+        for reason in self.REASONS:
+            with self.subTest(reason=reason):
+                self.assertIn("3", self.message_for(reason))
+
+    def test_success_says_both_halves_happened(self):
+        d = self.desk()
+        d.pending = "stop"
+        with mock.patch.object(
+                actions, "stop_project_stack",
+                return_value={"project": "seorak", "servers_stopped": True,
+                              "reason": "",
+                              "background": {"sessions": 2}}), \
+             mock.patch.object(d, "refresh_data"):
+            d._confirm_pending()
+        self.assertIn("server", d.message.lower())
+        self.assertIn("2", d.message)
+
+
 class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
     """The last thing between a person and SIGKILL is what this panel says.
 
