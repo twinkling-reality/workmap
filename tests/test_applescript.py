@@ -338,6 +338,117 @@ class ClosingWindows(unittest.TestCase):
             terminal.close_windows([42])
         self.assertIn("count of tabs of window id 42", seen["s"])
 
+    def test_it_asks_about_every_window_not_just_the_first(self):
+        """The count is built from the answer, so a window the script never
+        asked about is silently counted as closed."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.close_windows([7, 8, 9])
+        for wid in (7, 8, 9):
+            self.assertIn(f"count of tabs of window id {wid}", seen["s"])
+
+    def test_a_survivor_is_matched_by_its_whole_id(self):
+        """Window ids are not unique as substrings of each other. Asking
+        whether "1" appears anywhere in an answer of "11" says window 1
+        survived when it closed, and the reverse case reports a window closed
+        that is still on screen holding a sheet."""
+        self.assertEqual(self.close_with([1, 11], [11]), 1)
+        self.assertEqual(self.close_with([1, 11], [1]), 1)
+        self.assertEqual(self.close_with([2, 21, 212], [212]), 2)
+
+    def test_it_waits_before_asking_what_is_left(self):
+        """Terminal keeps answering for a window for a moment after it takes
+        it down, so the survivor check races the close it just asked for."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.close_windows([42])
+        self.assertIn("delay", seen["s"])
+
+
+class EveryQueryIsBounded(unittest.TestCase):
+    """Terminal is a GUI application on one main thread, and workmap is often
+    run from a tab inside it. A query with no deadline is a tool that hangs
+    with no output and no way to tell what it is waiting for."""
+
+    def sent(self, call, **kw):
+        seen = {}
+
+        def fake(cmd, **kwargs):
+            seen.update(kwargs)
+            return ""
+
+        with mock.patch.object(terminal.subprocess, "check_output",
+                               side_effect=fake):
+            call(**kw)
+        return seen
+
+    def test_the_timeout_asked_for_is_the_timeout_used(self):
+        for want in (3.0, 8.0, 12.5):
+            with self.subTest(timeout=want):
+                seen = self.sent(terminal._osascript, script="return 1",
+                                 timeout=want)
+                self.assertEqual(seen.get("timeout"), want)
+
+    def test_the_default_is_a_number_a_person_would_wait(self):
+        seen = self.sent(terminal._osascript, script="return 1")
+        self.assertIsNotNone(seen.get("timeout"), "no deadline at all")
+        self.assertGreater(seen["timeout"], 0)
+        self.assertLessEqual(seen["timeout"], 30,
+                             "long enough that it reads as a hang")
+
+
+class WhoTheEmulatorsOwnProcessesAre(unittest.TestCase):
+    """`owner_pids` is what makes a live session somebody's. Widening it is
+    safe and narrowing it is not, so it is the one worth pinning in both
+    directions."""
+
+    @staticmethod
+    def rows(*cmds):
+        return [{"pid": 100 + i, "cmd": c} for i, c in enumerate(cmds)]
+
+    def test_the_real_terminal_is_an_owner(self):
+        rows = self.rows("/System/Applications/Utilities/Terminal.app"
+                         "/Contents/MacOS/Terminal")
+        self.assertEqual(terminal.owner_pids(rows), {100})
+
+    def test_something_merely_called_terminal_is_not(self):
+        """Matching the last path component alone makes any program named
+        Terminal protect everything under it, which on a developer's machine
+        is a plausible name for something they wrote."""
+        rows = self.rows("/usr/local/bin/Terminal",
+                         "/opt/homebrew/bin/Terminal")
+        self.assertEqual(terminal.owner_pids(rows), set())
+
+    def test_a_process_that_merely_mentions_the_path_is_not(self):
+        rows = self.rows("grep Terminal.app/Contents/MacOS/Terminal /tmp/x")
+        self.assertEqual(terminal.owner_pids(rows), set())
+
+
+class RewritingTerminalsPreferences(unittest.TestCase):
+    """`simplify_title_settings` writes into the user's Terminal profiles.
+    It is the one call here that changes something outside a window, so how
+    often it happens is part of what it does."""
+
+    def setUp(self):
+        patch = mock.patch.object(terminal, "_titles_simplified", False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_it_writes_once_however_often_it_is_asked(self):
+        with mock.patch.object(terminal, "simplify_title_settings") as write:
+            terminal.ensure_title_settings()
+            terminal.ensure_title_settings()
+            terminal.ensure_title_settings()
+        self.assertEqual(write.call_count, 1,
+                         "rewrote Terminal's preferences on every call")
+
+    def test_it_does_write_the_first_time(self):
+        with mock.patch.object(terminal, "simplify_title_settings") as write:
+            terminal.ensure_title_settings()
+        write.assert_called_once()
+
 
 @unittest.skipUnless(
     os.environ.get("WORKMAP_LIVE_APPLESCRIPT") and sys.platform == "darwin",
