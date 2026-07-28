@@ -178,6 +178,42 @@ class DemoSandbox(unittest.TestCase):
         self.addCleanup(shutil.rmtree, kept, True)
         self.assertTrue(kept.exists())
 
+    def test_the_header_lands_before_the_screens_it_introduces(self):
+        """Two writers, one file, and only one of them is buffered.
+
+        The header goes through `print`, which writes into Python's buffer.
+        The child inherits the descriptor and writes straight to it. Piped,
+        the buffer is not handed over until the parent gets round to it, so
+        the three lines saying this is a practice run arrive after the
+        practice run and read as a verdict on it.
+
+        The child is stood in for by a write to the same descriptor, which
+        is all inheriting one amounts to. `_run_demo` above replaces
+        `print` outright and could not see this either way, and a StringIO
+        has no descriptor for the second writer to share.
+        """
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryFile("w+") as fh:
+            piped = open(fh.fileno(), "w", buffering=8192, closefd=False)
+
+            def child(*args, **kwargs):
+                os.write(fh.fileno(), b"[the first setup screen]\n")
+                return subprocess.CompletedProcess(args[0] if args else [], 0)
+
+            with mock.patch.object(demo.sys, "stdout", piped), \
+                 mock.patch.object(demo.subprocess, "run", side_effect=child):
+                demo.run([])
+            piped.flush()
+            fh.seek(0)
+            out = fh.read()
+
+        self.assertIn("practice run", out)
+        self.assertIn("[the first setup screen]", out)
+        self.assertLess(out.index("practice run"),
+                        out.index("[the first setup screen]"),
+                        "the header arrived after the screens it introduces")
+
 
 
 
