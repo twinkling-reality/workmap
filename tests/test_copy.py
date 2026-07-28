@@ -986,11 +986,19 @@ class WhatTheDocsTellYouToType(unittest.TestCase):
         third-party import cannot pass by being added to both."""
         import ast
         import importlib.util
+        import os
+        import sys
         import sysconfig
         self.assertIn("no dependencies", REPO.joinpath("README.md").read_text())
         self.assertRegex(REPO.joinpath("pyproject.toml").read_text(),
                          r"dependencies\s*=\s*\[\s*\]")
-        stdlib = sysconfig.get_paths()["stdlib"]
+        # 3.10 and later can just be asked. On 3.9, the CI floor, fall back to
+        # where the module's file lives, through realpath at both ends:
+        # Homebrew reports its stdlib under `opt/python@X` and resolves module
+        # origins under `Cellar/python@X/X.Y.Z`, so comparing the two as
+        # written makes every stdlib module look like a dependency.
+        known = getattr(sys, "stdlib_module_names", None)
+        stdlib = os.path.realpath(sysconfig.get_paths()["stdlib"])
         roots = set()
         for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
             tree = ast.parse(path.read_text())
@@ -1002,10 +1010,17 @@ class WhatTheDocsTellYouToType(unittest.TestCase):
         self.assertIn("subprocess", roots, "nothing was read")
         for root in sorted(roots - {""}):
             with self.subTest(module=root):
-                origin = (importlib.util.find_spec(root) or None) and \
-                    importlib.util.find_spec(root).origin or ""
+                if known is not None:
+                    self.assertIn(
+                        root, known,
+                        f"workmap imports {root}, which is not in the "
+                        f"standard library")
+                    continue
+                spec = importlib.util.find_spec(root)
+                origin = (spec.origin if spec else "") or ""
                 self.assertTrue(
-                    origin in ("built-in", "frozen") or origin.startswith(stdlib),
+                    origin in ("built-in", "frozen")
+                    or os.path.realpath(origin).startswith(stdlib),
                     f"workmap imports {root}, which is not in the standard "
                     f"library ({origin})")
 
