@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-833 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+835 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -366,12 +366,22 @@ every figure in the tool and the stubbed tests stayed green. It checks the one
 row it can verify from the inside, our own, against `os.getpid()` and
 `os.getppid()`.
 
-Two tests are skipped by default. They put a real AppleScript injection payload
-through `osascript` to check both that it no longer executes and that it still
-would have against the escaping it replaced:
+Six tests are skipped by default, behind two switches.
+
+Two put a real AppleScript injection payload through `osascript`, to check
+both that it no longer executes and that it still would have against the
+escaping it replaced:
 
 ```sh
 WORKMAP_LIVE_APPLESCRIPT=1 python3 -m unittest discover -s tests -t tests
+```
+
+Four run the driver's write path against a real Terminal. They open a window,
+write to it and close it, so they are off unless you ask, and the guard that
+keeps them off every other window is itself tested on every run:
+
+```sh
+cd tests && WORKMAP_LIVE_WRITE=1 python3 -m unittest test_live_write_path -v
 ```
 
 CI runs the suite and the install on a clean macOS runner with none of these

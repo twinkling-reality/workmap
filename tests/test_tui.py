@@ -818,10 +818,15 @@ class WhatPressingYActuallyDoes(unittest.TestCase):
 
     def desk(self):
         d = bare_desk()
+        # The window sessions carry pids on purpose. With empty ones, arming
+        # the orphans and arming every session on the desk produce the same
+        # list of pids, and every assertion below passes against either.
         d.projects = [
-            proj("alpha", sessions=[sess("window", "a", 10, wid=11),
+            proj("alpha", sessions=[sess("window", "a", 10, wid=11,
+                                         pids=[601, 602]),
                                     self.bg("npm dev", 90, {701: "npm run dev"})]),
-            proj("beta", sessions=[sess("window", "b", 10, wid=21),
+            proj("beta", sessions=[sess("window", "b", 10, wid=21,
+                                        pids=[651]),
                                    self.bg("vite", 70, {801: "node vite"})]),
         ]
         d.mem, d.tracked, d.bg_all = {}, 170, 2
@@ -875,6 +880,32 @@ class WhatPressingYActuallyDoes(unittest.TestCase):
         d, killed = self.press(["k", "n"])
         killed.assert_not_called()
         self.assertEqual(d._armed_sessions, [])
+
+    def test_a_live_window_is_never_signalled_by_quitting_everything(self):
+        """`k` with nothing selected quits the orphans on every project. Not
+        every session on every project: those include the windows somebody is
+        sitting in."""
+        d, killed = self.press(["esc", "k", "y"])
+        signalled = sorted(p for s in killed.call_args.args[0] for p in s.pids)
+        self.assertEqual(signalled, [701, 801])
+        for live in (601, 602, 651):
+            self.assertNotIn(live, signalled)
+
+    def test_the_desk_wide_badge_counts_orphans_and_not_every_session(self):
+        """The count beside `k` in the Always panel, which is what a reader
+        uses to decide whether to quit everything."""
+        d = self.desk()
+        with mock.patch.object(tui.scan, "build_projects",
+                               return_value=d.projects), \
+             mock.patch.object(tui.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": "",
+                                             "fix": ""}), \
+             mock.patch.object(tui.procs, "mem_summary", return_value={}), \
+             mock.patch.object(tui.terminal, "list_profiles", return_value=[]), \
+             mock.patch.object(tui.terminal, "unsupported_host",
+                               return_value=""):
+            d.refresh_data()
+        self.assertEqual(d.bg_all, 2, "counted the live windows too")
 
     def test_the_badge_counts_orphans_and_not_open_windows(self):
         """It is the number beside `k`, so it is the number a reader uses to
