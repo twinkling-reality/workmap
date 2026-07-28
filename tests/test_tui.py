@@ -7,6 +7,7 @@ state the screen can be in.
 """
 from __future__ import annotations
 
+import io
 import unittest
 from unittest import mock
 
@@ -564,6 +565,147 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
                 frame = [T.strip_ansi(l)
                          for l in self.desk(expanded=False)._compose(cols, 40)]
                 self.assertEqual(self.scroll_hint(frame), [])
+
+
+class ReadingAKey(unittest.TestCase):
+    """The escape sequences, which are the only keys that arrive as more
+    than one byte and the only ones that can be told apart wrongly."""
+
+    def key_for(self, seq, more=True):
+        d = bare_desk()
+        d._fd = 0
+        reads = [seq[:1], seq[1:]]
+        with mock.patch.object(tui.os, "read", side_effect=reads), \
+             mock.patch.object(tui.select, "select",
+                               return_value=(([0], [], []) if more
+                                             else ([], [], []))):
+            return d._read_key()
+
+    def test_the_arrows_are_not_swapped(self):
+        """Up reported as down walks the selection the other way, and the
+        selection is what `k` acts on."""
+        self.assertEqual(self.key_for(b"\x1b[A"), "up")
+        self.assertEqual(self.key_for(b"\x1b[B"), "down")
+        self.assertEqual(self.key_for(b"\x1b[C"), "right")
+        self.assertEqual(self.key_for(b"\x1b[D"), "left")
+
+    def test_escape_on_its_own_is_escape(self):
+        self.assertEqual(self.key_for(b"\x1b", more=False), "esc")
+
+    def test_an_ordinary_key_arrives_as_itself(self):
+        self.assertEqual(self.key_for(b"k"), "k")
+        self.assertEqual(self.key_for(b"q"), "q")
+
+
+class TheLoopThatDispatchesEveryKeypress(unittest.TestCase):
+    """Which handler a key reaches, and what makes the loop stop.
+
+    Routing by mode matters more than it looks: in the colour picker the
+    ordinary list keys are not meant to be live, and `k` is one of them.
+    """
+
+    def drive(self, keys, mode="list"):
+        d = bare_desk()
+        d.projects, d.mode = [], mode
+        d.message, d.pending, d.blocked, d.advice, d.held = "", None, "", "", ""
+        d._armed_sessions = []
+        d._fd = 0
+        d._old = None
+        seen = {"list": [], "color": []}
+
+        def to_list(key):
+            seen["list"].append(key)
+            return key != "q"
+
+        def to_color(key):
+            seen["color"].append(key)
+            return key != "q"
+
+        pressed = list(keys)
+
+        def next_key():
+            if not pressed:
+                raise KeyboardInterrupt
+            return pressed.pop(0)
+
+        with mock.patch.object(d, "_handle_list", side_effect=to_list), \
+             mock.patch.object(d, "_handle_color", side_effect=to_color), \
+             mock.patch.object(d, "_read_key", side_effect=next_key), \
+             mock.patch.object(d, "draw", return_value=[]), \
+             mock.patch.object(d, "refresh_data"), \
+             mock.patch.object(tui.termios, "tcgetattr", return_value=None), \
+             mock.patch.object(tui.termios, "tcsetattr"), \
+             mock.patch.object(tui.tty, "setcbreak"), \
+             mock.patch.object(tui.sys, "stdout", io.StringIO()):
+            d.run()
+        return seen
+
+    def test_list_keys_go_to_the_list_handler(self):
+        seen = self.drive(["r", "t"])
+        self.assertEqual(seen["list"], ["r", "t"])
+        self.assertEqual(seen["color"], [])
+
+    def test_colour_picker_keys_do_not_reach_the_list_handler(self):
+        """`k` in the colour picker would arm a kill from a screen that is
+        asking which colour you want."""
+        seen = self.drive(["k", "j"], mode="color")
+        self.assertEqual(seen["color"], ["k", "j"])
+        self.assertEqual(seen["list"], [])
+
+    def test_a_handler_saying_stop_stops_the_loop(self):
+        """Otherwise `q` redraws and asks again, and the only way out of a
+        full-screen program is to close the window it is running in."""
+        seen = self.drive(["q", "r"])
+        self.assertEqual(seen["list"], ["q"])
+
+
+class TheCursorAfterARefresh(unittest.TestCase):
+    def desk_of(self, *names):
+        d = bare_desk()
+        d.projects = [proj(n, sessions=[sess("bg", "x", 1, pids=[i + 1])])
+                      for i, n in enumerate(names)]
+        d.mem, d.tracked, d.bg_all = {}, 0, 0
+        d.profiles, d.expanded = [], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice, d.held = "", ""
+        d._armed_sessions = []
+        return d
+
+    def refreshed(self, before, after, cursor):
+        d = self.desk_of(*before)
+        d.cursor = cursor
+        new = [proj(n, sessions=[sess("bg", "x", 1, pids=[9])]) for n in after]
+        with mock.patch.object(tui.scan, "build_projects", return_value=new), \
+             mock.patch.object(tui.terminal, "terminal_status",
+                               return_value={"ok": True, "reason": "",
+                                             "fix": ""}), \
+             mock.patch.object(tui.procs, "mem_summary", return_value={}), \
+             mock.patch.object(tui.terminal, "list_profiles", return_value=[]), \
+             mock.patch.object(tui.terminal, "unsupported_host",
+                               return_value=""):
+            d.refresh_data()
+        return d
+
+    def test_it_stays_on_the_project_you_had_selected(self):
+        """`r` is pressed with a project picked and `k` about to be pressed.
+        Landing on a neighbour aims the next keystroke at another project."""
+        d = self.refreshed(["a", "b", "c"], ["a", "b", "c"], cursor=2)
+        self.assertEqual(d.current().name, "c")
+
+    def test_it_follows_the_project_when_the_desk_reorders(self):
+        d = self.refreshed(["a", "b", "c"], ["c", "a", "b"], cursor=2)
+        self.assertEqual(d.current().name, "c")
+
+    def test_a_project_that_has_gone_does_not_leave_the_cursor_past_the_end(self):
+        d = self.refreshed(["a", "b", "c"], ["a"], cursor=2)
+        self.assertTrue(d.cursor < len(d.projects))
+        self.assertEqual(d.current().name, "a")
+
+    def test_no_selection_stays_no_selection(self):
+        d = self.refreshed(["a", "b"], ["a", "b"], cursor=-1)
+        self.assertEqual(d.cursor, -1)
+        self.assertIsNone(d.current())
 
 
 class TheColourTable(unittest.TestCase):
