@@ -115,14 +115,56 @@ class Tiling(unittest.TestCase):
             layout.tile_windows_in_rect([1, 2], self.RECT, front=False)
             self.assertFalse(place.call_args.kwargs["front_first"])
 
+    DISPLAY = (0, 0, 1512, 945)
+
     def test_the_usable_desktop_leaves_room_for_the_menu_bar_and_dock(self):
         with mock.patch.object(layout.terminal, "desktop_bounds",
-                               return_value=(0, 0, 1512, 945)):
+                               return_value=self.DISPLAY):
             left, top, right, bottom = layout._usable_desktop()
         self.assertGreater(top, 0, "the menu bar would be covered")
         self.assertLess(bottom, 945, "the dock would be covered")
         self.assertGreater(right, left)
         self.assertGreater(bottom, top)
+
+    def test_the_usable_desktop_is_inside_the_display(self):
+        """How wide the margins should be is taste. Being on the screen is
+        not, and only the top and bottom margins had anything holding them:
+        the sides could go either way and still leave a rectangle with room
+        for a menu bar, a dock, and positive width.
+        """
+        x1, y1, x2, y2 = self.DISPLAY
+        with mock.patch.object(layout.terminal, "desktop_bounds",
+                               return_value=self.DISPLAY):
+            left, top, right, bottom = layout._usable_desktop()
+        self.assertGreaterEqual(left, x1, "starts left of the display")
+        self.assertGreaterEqual(top, y1, "starts above the display")
+        self.assertLessEqual(right, x2, "ends right of the display")
+        self.assertLessEqual(bottom, y2, "ends below the display")
+
+    def test_gathering_leaves_every_window_on_the_display(self):
+        """`gather_windows` is the one place the rectangle is worked out
+        rather than handed in, so it is the one place the four numbers can
+        be passed in the wrong order, and every test above supplies its own
+        rectangle and would not notice.
+
+        Swapped, the result is still a rectangle and windows are still
+        tiled inside it: on a display wider than it is tall they go off the
+        bottom, where the title bar is not there to drag them back by.
+        """
+        x1, y1, x2, y2 = self.DISPLAY
+        seen = {}
+        with mock.patch.object(layout.terminal, "desktop_bounds",
+                               return_value=self.DISPLAY), \
+             mock.patch.object(layout.terminal, "place_windows",
+                               side_effect=lambda p, **k: seen.update(dict(p))):
+            layout.gather_windows([1, 2, 3, 4, 5])
+        self.assertEqual(sorted(seen), [1, 2, 3, 4, 5])
+        for wid, (left, top, right, bottom) in sorted(seen.items()):
+            with self.subTest(window=wid):
+                self.assertGreaterEqual(left, x1, f"window {wid} off the left")
+                self.assertGreaterEqual(top, y1, f"window {wid} above the top")
+                self.assertLessEqual(right, x2, f"window {wid} off the right")
+                self.assertLessEqual(bottom, y2, f"window {wid} below the desk")
 
 
 class WhatTheDriverIsAskedToDo(unittest.TestCase):
