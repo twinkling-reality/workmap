@@ -992,6 +992,29 @@ class ClosingWindowsReportsWhatIsLeft(unittest.TestCase):
         self.assertIn("Closed 1 of 2 windows", msg)
         self.assertIn("asking about", msg)
 
+    def test_terminal_status_is_read_before_the_refresh_overwrites_it(self):
+        """Every driver call writes the same status global. Reading it after
+        refresh_data reports the profile query's success in place of the
+        close's failure."""
+        d = self.desk()
+        calls = []
+
+        def status():
+            calls.append("status")
+            return {"ok": False, "reason": "not responding", "detail": ""}
+
+        def refresh():
+            calls.append("refresh")
+
+        with mock.patch.object(actions, "close_project_windows",
+                               return_value=0), \
+             mock.patch.object(tui.terminal, "terminal_status",
+                               side_effect=status), \
+             mock.patch.object(d, "refresh_data", side_effect=refresh):
+            d._confirm_pending()
+        self.assertEqual(calls, ["status", "refresh"])
+        self.assertIn("not responding", T.strip_ansi(d.message))
+
 
 class CompactConfirm(unittest.TestCase):
     """The short-terminal confirm strip, which is what most people see.
@@ -1014,6 +1037,30 @@ class CompactConfirm(unittest.TestCase):
         self.assertIn("Quit 2 orphans on api", text)
         self.assertIn("yes", text)
         self.assertIn("cancel", text)
+
+    def test_a_default_terminal_keeps_the_full_confirm_panel(self):
+        """At Terminal's own 80x24 the confirm used to lose its budget
+        exemption and fall back to the compact strip, which is a count and
+        a size asking for a SIGKILL. The armed preview is what prevents that.
+
+        Two orphans still fit the ordinary footer path, so the exemption is
+        invisible there. This picks a chrome/body budget where only the
+        pending branch keeps the full panel: one row of body left, not three.
+        """
+        d = self.armed()
+        d._armed_sessions = [
+            sess("bg", f"worker-{i}", 10, pids=[1000 + i]) for i in range(8)
+        ]
+        full = d._footer(80)
+        compact = d._compact_block(80)
+        self.assertGreater(len(full), len(compact))
+        chrome = 5
+        body_n = 10
+        # Exactly the exemption threshold: chrome + len(full) + 1.
+        rows = chrome + len(full) + 1
+        got = d._fit_footer(80, rows, chrome, body_n)
+        self.assertEqual(got, full, "fell back to the compact strip")
+        self.assertIn("1000", "\n".join(T.strip_ansi(x) for x in got))
 
     def test_ordinary_keys_are_not_offered_while_a_kill_is_armed(self):
         """The question itself says "orphans", so look for the list-mode

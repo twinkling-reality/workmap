@@ -274,6 +274,17 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(by_profile["Homebrew"], [11, 12])
         self.assertEqual(by_profile["Ocean"], [21])
 
+    def test_organizing_everything_leaves_the_first_project_in_front(self):
+        """`front=(i != 0)` raises every project but the first. Costs a
+        focus change and no more, and the rectangles do not catch it."""
+        actions.organize_all(projects=self.desk)
+        by_ids = {}
+        for call in self.driver.place_windows.call_args_list:
+            ids = sorted(dict(call.args[0]))
+            by_ids[tuple(ids)] = call.kwargs["front_first"]
+        self.assertTrue(by_ids[(11, 12)], "seorak was not left in front")
+        self.assertFalse(by_ids[(21,)], "api was raised over seorak")
+
     # -- whose windows get recoloured ------------------------------------
     #
     # `apply_profile` is how every colour reaches the screen and no test

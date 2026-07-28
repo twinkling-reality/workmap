@@ -602,6 +602,13 @@ class TheDemoRunsThisCopyInItsOwnHome(unittest.TestCase):
         self.assertEqual(seen["cmd"][:3],
                          [seen["python"], "-m", "workmap.cli"])
 
+    def test_the_demo_keeps_the_shell_the_reader_is_in(self):
+        """Forcing SHELL to zsh shows a bash or fish user a ~/.zshrc line.
+        current_shell is pinned; the demo's own copy of the choice was not."""
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/bash"}):
+            env = demo.child_env(Path("/tmp/workmap-demo-home"))
+        self.assertEqual(env["SHELL"], "/bin/bash")
+
     def test_it_walks_through_setup_and_not_another_command(self):
         self.assertEqual(self.invoked()["cmd"][-1], "setup")
 

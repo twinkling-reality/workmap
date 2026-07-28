@@ -154,6 +154,22 @@ class UnknownWords(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("acme-api", err, "should suggest the real project")
 
+    def test_a_real_project_that_resembles_a_command_is_still_a_project(self):
+        """`logs` is close to `log`. Dropping the project_path guard refuses
+        it as a mistyped command, so a project that happens to sit near a
+        command word becomes unreachable from a bare word."""
+        from _helpers import proj, sess
+        (Path(self.tmp.name) / "logs").mkdir()
+        desk = [proj("logs", "Ocean",
+                     [sess("window", "shell", 10, wid=7)])]
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.layout, "gather_windows") as gather:
+            code, out, err = run("logs")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Did you mean", err)
+        gather.assert_called_once_with([7])
+        self.assertIn("logs", out)
+
 
 class ACommandWithItsArgumentLeftOff(unittest.TestCase):
     """`workmap paint` used to answer "Did you mean `workmap paint`?".
