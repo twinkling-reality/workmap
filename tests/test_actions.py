@@ -208,6 +208,67 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.driver.paint_front_window.assert_called_once()
         self.driver.set_window_titles.assert_not_called()
 
+    # -- whose windows get recoloured ------------------------------------
+    #
+    # `apply_profile` is how every colour reaches the screen and no test
+    # named it, so the three callers could each hand it another project's
+    # windows, or the whole desk, and stay green. The desk above has two
+    # projects with windows precisely so that "this project" and "every
+    # project" are different answers.
+
+    def test_painting_a_whole_project_asks_for_its_own_windows(self):
+        with mock.patch.object(actions, "load_config", return_value={}), \
+             mock.patch.object(actions, "save_config"):
+            actions.paint_project("api", all_windows=True, projects=self.desk)
+        self.assertEqual(self.driver.apply_profile.call_args.args[0], [21])
+        self.driver.paint_front_window.assert_not_called()
+
+    def test_organizing_recolours_that_projects_windows_and_no_others(self):
+        actions.organize_project("seorak", projects=self.desk)
+        self.assertEqual(self.driver.apply_profile.call_args.args[0], [11, 12])
+
+    def test_choosing_a_colour_paints_only_that_project(self):
+        actions.set_project_profile("api", "Ocean", projects=self.desk)
+        self.assertEqual(self.driver.apply_profile.call_args.args[0], [21])
+        self.assertEqual(self.driver.apply_profile.call_args.args[1], "Ocean")
+
+    def test_choosing_a_colour_without_applying_it_paints_nothing(self):
+        actions.set_project_profile("api", "Ocean", apply=False,
+                                    projects=self.desk)
+        self.driver.apply_profile.assert_not_called()
+
+    def test_choosing_a_colour_remembers_it_under_the_project_name(self):
+        """Written the other way round, the settings file collects colour
+        names as if they were projects, and the project never keeps a colour.
+        `_helpers` points the config at a temp directory, so this reads the
+        real writer against a file that is not the user's."""
+        from workmap import config
+        actions.set_project_profile("api", "Ocean", apply=False,
+                                    projects=self.desk)
+        profiles = config.load_config().get("profiles", {})
+        self.assertEqual(profiles.get("api"), "Ocean")
+        self.assertNotIn("Ocean", profiles, "wrote the colour as the project")
+
+    def test_stopping_a_stack_signals_the_orphans_rather_than_pretending(self):
+        """`s` reports that it quit them. Handing the kill a dry run leaves a
+        message saying processes were signalled and a machine where none
+        were, which is the failure this whole module is written against."""
+        seen = {}
+
+        def spy(pids, expected=None, *, dry_run=False, outcomes=None):
+            seen["dry_run"] = dry_run
+            seen["pids"] = list(pids)
+            return len(pids)
+
+        with mock.patch.object(actions.subprocess, "run",
+                               side_effect=FileNotFoundError), \
+             mock.patch.object(actions, "kill_pids", side_effect=spy):
+            result = actions.stop_project_stack("api", projects=self.desk)
+        self.assertFalse(seen.get("dry_run"), "reported a kill, ran a dry run")
+        self.assertEqual(seen["pids"], [902, 903])
+        self.assertEqual(result["background"]["pids"], 2)
+        self.assertFalse(result["servers_stopped"])
+
     def test_bringing_a_project_to_the_front_uses_its_first_window(self):
         actions.focus_project(self.desk[0])
         self.driver.focus_window.assert_called_once_with(11)
