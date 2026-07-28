@@ -494,6 +494,30 @@ class WhyTheDeskIsEmpty(unittest.TestCase):
         self.assertIn("responding", got["reason"])
         self.assertNotEqual(got["fix"], terminal.AUTOMATION_FIX)
 
+    def test_osascript_missing_altogether_is_still_a_reason(self):
+        """The one failure that is not Terminal's fault at all.
+
+        Every case above is osascript running and reporting something. If
+        the binary is not there, or is not executable, `subprocess` raises
+        before any of that, and an unhandled OSError here would take the
+        desk down on the first refresh. Reported, it is the difference
+        between a desk that explains itself and a machine that looks quiet.
+        """
+        for boom in (FileNotFoundError(2, "No such file or directory"),
+                     PermissionError(13, "Permission denied")):
+            with self.subTest(error=type(boom).__name__):
+                terminal._note_terminal(True)
+                with mock.patch.object(terminal.subprocess, "check_output",
+                                       side_effect=boom):
+                    self.assertEqual(terminal._osascript("return 1"), "")
+                got = terminal.terminal_status()
+                self.assertFalse(got["ok"])
+                self.assertIn("osascript", got["reason"])
+                self.assertNotEqual(got["fix"], terminal.AUTOMATION_FIX,
+                                    "a missing binary is not a permission "
+                                    "problem and the Privacy pane will not "
+                                    "fix it")
+
 
 class WhichWindowEachCallTouches(unittest.TestCase):
     """The write path builds a script per window id. These pin which id."""
@@ -644,6 +668,44 @@ class RewritingTerminalsPreferences(unittest.TestCase):
         with mock.patch.object(terminal, "simplify_title_settings") as write:
             terminal.ensure_title_settings()
         write.assert_called_once()
+
+    def test_every_profile_it_names_survives_the_trip_as_a_name(self):
+        """The one script here never run by anything.
+
+        The tests above replace `simplify_title_settings` outright to count
+        how often it is called, so its body, and the only script in this
+        module that writes preferences rather than touching a window, was
+        assembled by nothing. Every other script is decoded back and checked
+        that a name stayed data; this is the same check, on the call with
+        the widest blast radius if a name ever becomes code.
+        """
+        script = captured(terminal.simplify_title_settings)
+        got = literals(script)
+        for name in ("Basic", "Ocean", "Man Page", "Silver Aerogel"):
+            with self.subTest(profile=name):
+                self.assertIn(name, got,
+                              f"{name} did not come back out of the script")
+
+    def test_it_switches_on_the_thing_the_other_call_relies_on(self):
+        """Two functions, one decision, and only one of them is obviously
+        about titles.
+
+        `set_window_titles` gives a window a *custom title*, and Terminal
+        draws one only where the profile is set to display it. That setting
+        is written here. Turned off, workmap goes on naming every window
+        correctly and Terminal goes on showing `zsh`, with nothing failing
+        anywhere: the desk still reads the names back out of Terminal's
+        properties, so even workmap's own view of it agrees.
+        """
+        titles = captured(terminal.set_window_titles, {7: "acme-api"})
+        self.assertIn("custom title", titles,
+                      "the titles call stopped setting a custom title")
+        prefs = captured(terminal.simplify_title_settings)
+        knobs = [ln.strip() for ln in prefs.splitlines()
+                 if "custom title" in ln]
+        self.assertTrue(knobs, "the preference write never mentions it")
+        self.assertTrue(all(ln.endswith("true") for ln in knobs),
+                        f"titles are set and then not displayed: {knobs}")
 
 
 @unittest.skipUnless(
