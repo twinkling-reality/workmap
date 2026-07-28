@@ -989,5 +989,123 @@ class WindowsAreNotSkippedForHavingOurNameInThem(unittest.TestCase):
         self.assertTrue(is_self_process("/Users/someone/.local/bin/workmap"))
 
 
+class ThePsColumnsAreReadInTheOrderTheyAreAsked(unittest.TestCase):
+    """The format string and the parser are two halves of one agreement.
+
+    A canned `ps` line cannot check that agreement: a test that hands the
+    parser a string in the column order the parser expects passes whatever
+    the format string has since been changed to ask for. Reordering
+    `_PS_FORMAT` breaks every figure in the tool and no stubbed test notices.
+
+    So this reads the real table, which it is allowed to do because reading
+    it changes nothing, and checks the one row it can verify from the inside.
+    """
+
+    def test_our_own_row_is_the_row_we_know_we_are(self):
+        rows, _ = procs.process_snapshot()
+        self.assertTrue(rows, "ps answered nothing at all")
+        mine = next((r for r in rows if r["pid"] == os.getpid()), None)
+        self.assertIsNotNone(mine, "our own process is not in the table")
+        self.assertEqual(mine["ppid"], os.getppid(),
+                         "the parent column is not the parent")
+        self.assertIn("python", mine["cmd"].lower())
+        self.assertGreater(mine["rss_kb"], 0)
+        self.assertRegex(mine["started"], r"^[A-Z][a-z]{2} [A-Z][a-z]{2} \d")
+
+    def test_it_sees_processes_with_no_controlling_terminal(self):
+        """Without `-x`, `ps` shows only what is attached to this terminal.
+        Everything the tool exists to find outlived its tab and has none."""
+        rows, _ = procs.process_snapshot()
+        self.assertTrue([r for r in rows if not r["tty"]],
+                        "nothing without a controlling terminal was seen")
+        self.assertGreater(len(rows), 20, "the table is implausibly short")
+
+    def test_the_parent_map_agrees_with_the_rows(self):
+        rows, kids = procs.process_snapshot()
+        mine = next(r for r in rows if r["pid"] == os.getpid())
+        self.assertIn(os.getpid(), kids.get(mine["ppid"], []))
+
+
+class ReadingTheNumbersOffTheMachine(unittest.TestCase):
+    """`top`, `lsof` and the kill-time `ps`, on the shapes they really emit."""
+
+    def test_a_falling_memory_figure_is_still_a_number(self):
+        """top marks a process whose footprint is moving with a trailing + or
+        -. Keeping the marker makes float() raise and the whole row is
+        dropped, so a busy process reports no memory at all."""
+        self.assertEqual(procs._parse_size_kb("26M"), 26 * 1024)
+        self.assertEqual(procs._parse_size_kb("26M-"), 26 * 1024)
+        self.assertEqual(procs._parse_size_kb("26M+"), 26 * 1024)
+
+    def test_a_top_row_that_is_not_a_process_is_skipped(self):
+        raw = ("Processes: 700 total, 3 running\n"
+               "PID    MEM\n"
+               "totals 999M\n"
+               "4242   26M\n")
+        with mock.patch.object(procs, "run_partial", return_value=raw):
+            self.assertEqual(procs.footprint_by_pid(), {4242: 26 * 1024})
+
+    def test_the_kill_time_ps_survives_a_line_that_is_not_a_row(self):
+        raw = ("ps: some warning about a pid\n"
+               " 4242 Sun Jul 26 09:00:00 2026\n")
+        with mock.patch.object(procs, "run_partial", return_value=raw):
+            self.assertEqual(procs.current_starts([4242]),
+                             {4242: "Sun Jul 26 09:00:00 2026"})
+
+    def sent_to_lsof(self, call, pids):
+        seen = {}
+
+        def fake(cmd, **kw):
+            seen["cmd"] = cmd
+            return ""
+
+        with mock.patch.object(procs, "run_partial", side_effect=fake):
+            call(pids)
+        return seen.get("cmd", [])
+
+    def test_the_working_directory_query_asks_for_both_conditions(self):
+        """Without `-a`, lsof ORs its selections: every open file of those
+        pids, plus every process holding a cwd. The first `n` line then
+        answers for something that is not the working directory."""
+        cmd = self.sent_to_lsof(procs.cwd_for_pids, [11, 22])
+        self.assertIn("-a", cmd)
+        self.assertIn("-d", cmd)
+        self.assertIn("cwd", cmd)
+
+    def test_neither_query_ever_asks_about_pid_zero(self):
+        """`lsof -p 0` is not a question about a process."""
+        for call in (procs.cwd_for_pids, procs.unix_socket_paths):
+            with self.subTest(call=call.__name__):
+                cmd = self.sent_to_lsof(call, [0, 22])
+                self.assertIn("22", cmd)
+                self.assertNotIn("0,22", cmd)
+                self.assertNotIn("0", [c for c in cmd if c == "0"])
+
+    def test_one_socket_on_several_descriptors_is_reported_once(self):
+        """lsof prints a line per descriptor, so a server listening on one
+        path comes back several times and would be asked several times."""
+        raw = "p900\nn/tmp/tmux-501/default\nn/tmp/tmux-501/default\n"
+        with mock.patch.object(procs, "run_partial", return_value=raw):
+            self.assertEqual(procs.unix_socket_paths([900]),
+                             {900: ["/tmp/tmux-501/default"]})
+
+    def test_a_socket_that_is_not_a_path_is_not_offered_as_one(self):
+        raw = "p900\nn->0xcfedb109393bb6a6\nn/tmp/tmux-501/default\n"
+        with mock.patch.object(procs, "run_partial", return_value=raw):
+            self.assertEqual(procs.unix_socket_paths([900]),
+                             {900: ["/tmp/tmux-501/default"]})
+
+    def test_run_safe_absorbs_a_command_that_failed(self):
+        """It is what keeps a missing or unhappy tool from ending the scan
+        with a traceback where the desk should be."""
+        for boom in (procs.subprocess.CalledProcessError(1, "x"),
+                     procs.subprocess.TimeoutExpired("x", 1),
+                     OSError("no such tool")):
+            with self.subTest(error=type(boom).__name__):
+                with mock.patch.object(procs, "run", side_effect=boom):
+                    self.assertEqual(procs.run_safe(["x"], default="fell back"),
+                                     "fell back")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

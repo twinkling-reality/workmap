@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-710 tests, about eight seconds, no Terminal and no real processes and no tmux:
+721 tests, about eight seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -346,13 +346,25 @@ it back out of this file and fails if it has drifted. It said 449 while the
 suite ran 456, which is the one number in the repository that is easiest to
 check and was the only one nothing checked.
 
-`test_kill_integration.py` is the exception: it spawns its own children and
-signals those, because every other test stubs `os.kill` and none of them prove
-workmap can end a process. Two rules keep it safe to run anywhere: every
-target is a child that module started, and the registry is asserted against
-before any signal is sent. It broke both once, handing `os.getppid()` to the
-real signalling path with only the function under test standing between that
-and your shell.
+Two things are exceptions to "every OS call is stubbed", and both are
+deliberate.
+
+`test_kill_integration.py` spawns its own children and signals those, because
+every other test stubs `os.kill` and none of them prove workmap can end a
+process. Two rules keep it safe to run anywhere: every target is a child that
+module started, and the registry is asserted against before any signal is
+sent. It broke both once, handing `os.getppid()` to the real signalling path
+with only the function under test standing between that and your shell.
+
+`test_live_bugs.ThePsColumnsAreReadInTheOrderTheyAreAsked` reads the real
+process table, which is safe because reading it changes nothing. It is there
+because `_PS_FORMAT` and the parser that splits its output are two halves of
+one agreement, and a canned `ps` line cannot check that agreement: a test that
+feeds the parser a string in the order the parser expects passes whatever the
+format string has since been changed to ask for. Reordering the columns breaks
+every figure in the tool and the stubbed tests stayed green. It checks the one
+row it can verify from the inside, our own, against `os.getpid()` and
+`os.getppid()`.
 
 Two tests are skipped by default. They put a real AppleScript injection payload
 through `osascript` to check both that it no longer executes and that it still
