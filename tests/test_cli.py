@@ -736,6 +736,95 @@ class TheTextListSaysOnlyWhatItKnows(unittest.TestCase):
         self.assertIn("+1 more", out, "never said there were more")
 
 
+class AnEmptyTextListSaysWhichKindOfEmpty(unittest.TestCase):
+    """Nothing on screen has two completely different causes, and the desk
+    already tells them apart. `workmap list` is the same answer for people
+    who piped it, and this is the half of `print_list` nothing reached: the
+    tests above all hand it a project, so the branch taken when there are
+    none was written and never run.
+    """
+
+    def show(self, snap):
+        with mock.patch.object(cli.scan, "snapshot", return_value=snap), \
+             mock.patch.object(cli.terminal, "unsupported_host",
+                               return_value=""), \
+             mock.patch.object(cli, "roots_advice", return_value=""):
+            return run("list")
+
+    def test_a_quiet_machine_says_how_to_start_something(self):
+        code, out, _ = self.show(fake_snapshot(ok=True, projects=[]))
+        self.assertIn("Nothing open right now", out)
+        self.assertIn("work", out, "did not say how to open one")
+        self.assertNotIn("Can't read Terminal", out)
+
+    def test_a_terminal_it_could_not_read_says_so_instead(self):
+        """The dangerous confusion, in the direction that matters: a machine
+        workmap cannot see reported as a machine with nothing on it."""
+        code, out, _ = self.show(fake_snapshot(ok=False, projects=[]))
+        self.assertIn("Can't read Terminal", out)
+        self.assertIn("Terminal isn't running", out)
+        self.assertNotIn("Nothing open right now", out)
+
+    def test_only_a_failure_with_a_fix_offers_one(self):
+        """Two of the driver's failures have an instruction that helps and
+        the rest do not. Printing one anyway sends the reader to the Privacy
+        pane for a Terminal that simply is not running."""
+        snap = fake_snapshot(ok=False, projects=[])
+        snap["terminal"] = {"ok": False, "reason": "Terminal automation failed",
+                            "fix": ""}
+        code, out, _ = self.show(snap)
+        self.assertIn("Terminal automation failed", out)
+        self.assertIn("Then run this again", out)
+        self.assertNotIn("Privacy", out)
+
+    def test_a_machine_with_no_orphans_is_told_there_is_nothing_to_do(self):
+        """The other end of the same page: projects, but nothing loose. It
+        has to say so, or an absent cleanup line reads as a truncated
+        report rather than a clean machine."""
+        quiet = [{"name": "alpha", "mb": 80, "profile": "Ocean",
+                  "sessions": [{"kind": "window", "label": "editing", "mb": 80}],
+                  "hidden_sessions": [], "hidden_count": 0}]
+        code, out, _ = self.show(fake_snapshot(projects=quiet))
+        self.assertIn("nothing to clean up", out)
+        self.assertNotIn("workmap kill", out,
+                         "offered a cleanup command with nothing to clean")
+
+
+class PipingTheMapStillGivesYouTheMap(unittest.TestCase):
+    """`workmap` with no argument draws the interactive desk, which needs a
+    terminal it can take over. Piped, redirected, or in a shell that will not
+    go raw, it prints the same snapshot as text instead of failing with a
+    line about terminals and nothing else. The message and the fallback are
+    two halves of one answer, and only the message was checked.
+    """
+
+    def piped(self):
+        from workmap.tui.app import NoTerminalToDrawOn
+        with mock.patch.object(cli.scan, "snapshot",
+                               return_value=fake_snapshot()), \
+             mock.patch.object(cli.terminal, "unsupported_host",
+                               return_value=""), \
+             mock.patch.object(cli, "roots_advice", return_value=""), \
+             mock.patch("workmap.tui.app.run",
+                        side_effect=NoTerminalToDrawOn("being piped")):
+            return run()
+
+    def test_the_snapshot_is_printed_anyway(self):
+        code, out, err = self.piped()
+        self.assertIn("alpha", out, "printed the complaint and no map")
+        self.assertIn("being piped", err)
+
+    def test_the_complaint_goes_to_stderr_so_the_map_can_be_piped_on(self):
+        code, out, err = self.piped()
+        self.assertNotIn("being piped", out)
+
+    def test_it_is_still_an_error(self):
+        """A script that asked for the interactive map and got text did not
+        get what it asked for, whatever else it got."""
+        code, _, _ = self.piped()
+        self.assertNotEqual(code, 0)
+
+
 class LayingOutAProjectByName(unittest.TestCase):
     """`workmap <project>` with no verb. It moves windows, so the only
     question that matters is whose."""
