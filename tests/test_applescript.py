@@ -363,18 +363,51 @@ class ClosingWindows(unittest.TestCase):
         self.assertEqual(self.close_with([1, 2], [], open_first=[1]), 1)
         self.assertEqual(self.close_with([1], [], open_first=[]), 0)
 
-    def test_it_asks_what_was_open_before_it_closes_anything(self):
-        """Without the first question there is nothing to take a difference
-        from, and the count goes back to being a headcount of what is absent
-        at the end."""
+    def test_it_asks_twice_with_the_close_between_the_questions(self):
+        """The count is a difference, so the shape of the script is the
+        method: measure, act, measure again.
+
+        Every assertion here is one of the three, because each was a way to
+        break it that the canned answers above cannot see. Ask once before
+        and never after, and the script returns a variable it never set, so
+        osascript errors and `w` reports nothing closed on every machine.
+        Ask twice but both before the close, and the two answers are equal
+        by construction, so the count is nought for ever. Both are still
+        valid AppleScript and both leave a stubbed `_osascript` answering
+        exactly as it did.
+        """
         seen = {}
         with mock.patch.object(terminal, "_osascript",
                                side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
             terminal.close_windows([42])
         script = seen["s"]
-        first_probe = script.index("count of tabs of window id 42")
-        self.assertLess(first_probe, script.index("close (first window"),
+        probe = "count of tabs of window id 42"
+        closing = script.index("close (first window")
+        self.assertEqual(script.count(probe), 2,
+                         "asked once; a difference needs two answers")
+        self.assertLess(script.index(probe), closing,
                         "never asked what was open before closing it")
+        self.assertGreater(script.rindex(probe), closing,
+                           "asked twice, both times before the close")
+
+    def test_every_variable_it_returns_is_one_it_set(self):
+        """AppleScript does not declare, so a probe that stops being built
+        leaves the return line naming something that does not exist. That is
+        a runtime error for the whole script, not a wrong number, and the
+        driver reads a failed script as nothing closed."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.close_windows([7, 8])
+        script = seen["s"]
+        returned = script[script.rindex("return "):].split("\n")[0]
+        names = [w for w in returned.replace("return", "").split()
+                 if w.isidentifier()]
+        self.assertTrue(names, "the script returns nothing named")
+        for name in names:
+            with self.subTest(variable=name):
+                self.assertIn(f"set {name} to ", script,
+                              f"returns {name} without ever setting it")
 
     def test_nothing_asked_for(self):
         self.assertEqual(terminal.close_windows([]), 0)
@@ -703,22 +736,32 @@ class RewritingTerminalsPreferences(unittest.TestCase):
             terminal.ensure_title_settings()
         write.assert_called_once()
 
-    def test_every_profile_it_names_survives_the_trip_as_a_name(self):
-        """The one script here never run by anything.
+    def test_it_writes_to_every_profile_it_knows_about(self):
+        """The one script here that nothing ever assembled.
 
         The tests above replace `simplify_title_settings` outright to count
         how often it is called, so its body, and the only script in this
         module that writes preferences rather than touching a window, was
-        assembled by nothing. Every other script is decoded back and checked
-        that a name stayed data; this is the same check, on the call with
-        the widest blast radius if a name ever becomes code.
+        built by nothing at all.
+
+        What this measures is drift between the list and the script: a
+        profile dropped from either goes on showing Terminal's own title
+        for its windows while every other profile shows workmap's. It is
+        not an escaping test, and cannot be. The twelve names are literals
+        a few lines above the loop and none of them contains a quote or a
+        backslash, so replacing `as_string(n)` with `n` changes nothing
+        here. `as_string` earns its place on the calls whose input is a
+        project name or a window title, and those are checked against
+        `HOSTILE` elsewhere in this file.
         """
         script = captured(terminal.simplify_title_settings)
         got = literals(script)
-        for name in ("Basic", "Ocean", "Man Page", "Silver Aerogel"):
+        for name in ("Basic", "Ocean", "Man Page", "Silver Aerogel",
+                     "Clear Dark", "Clear Light", "Solid Colors", "Novel",
+                     "Grass", "Homebrew", "Red Sands", "Pro"):
             with self.subTest(profile=name):
                 self.assertIn(name, got,
-                              f"{name} did not come back out of the script")
+                              f"{name} is in Terminal and not in the script")
 
     def test_it_switches_on_the_thing_the_other_call_relies_on(self):
         """Two functions, one decision, and only one of them is obviously

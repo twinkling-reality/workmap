@@ -149,19 +149,34 @@ class TheOtherWayIn(unittest.TestCase):
             cwd=REPO, capture_output=True, text=True, timeout=60)
 
     def test_the_module_runs_the_same_cli(self):
+        """Byte for byte against the in-process call, because "says workmap
+        somewhere" is satisfied by a `print` that reaches nothing."""
+        from workmap import cli
+        direct = io.StringIO()
+        with contextlib.redirect_stdout(direct):
+            cli.main(["--version"])
         got = self.run_module("--version")
         self.assertEqual(got.returncode, 0, got.stderr)
-        self.assertIn("workmap", got.stdout)
+        self.assertEqual(got.stdout, direct.getvalue())
 
     def test_it_hands_back_the_exit_code_the_cli_chose(self):
         """Piped into a script, the status is the whole answer."""
         self.assertNotEqual(self.run_module("nosuchcommand").returncode, 0)
 
     def test_it_offers_the_same_commands_as_the_installed_script(self):
-        """Not the same bytes: `--help` puts the reader's own config path
-        and project names in its examples, and the suite runs against a
-        redirected config that a child process does not inherit. What has
-        to match is the inventory."""
+        """Not the same bytes, and not every word after "workmap" either.
+
+        `--help` puts the reader's own project names in its examples, off
+        their own disk, and the child process does not inherit the suite's
+        redirected config. So both sides carried a real directory name, and
+        matched only because the same roots happened to be exported into
+        both. Point the child somewhere else and it fails for a reason that
+        has nothing to do with the entry point.
+
+        The inventory is what has to match, so the comparison is narrowed to
+        words `main` actually dispatches on. That also drops "the", which
+        the old parse picked up out of "workmap    the interactive map".
+        """
         from workmap import cli
         direct = io.StringIO()
         with contextlib.redirect_stdout(direct):
@@ -170,13 +185,16 @@ class TheOtherWayIn(unittest.TestCase):
             except SystemExit:
                 pass
 
+        known = set(cli.COMMANDS)
+
         def commands(text):
             return {ln.split()[1] for ln in text.splitlines()
                     if ln.strip().startswith("workmap ")
-                    and len(ln.split()) > 1}
+                    and len(ln.split()) > 1} & known
 
         through_module = commands(self.run_module("--help").stdout)
-        self.assertTrue(through_module, "the module printed no commands")
+        self.assertGreater(len(through_module), 5,
+                           "the module printed almost no commands")
         self.assertEqual(through_module, commands(direct.getvalue()))
 
 
