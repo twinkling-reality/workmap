@@ -316,23 +316,30 @@ def print_log(limit: int = 20) -> None:
         by_pid = {t["pid"]: t for t in intent.get("targets", [])}
         for o in done.get("outcomes", []):
             cmd = by_pid.get(o["pid"], {}).get("cmd", "")
-            print(f"      {o['pid']:>7}  {cell(outcome_words(o), 21)}"
-                  f"{cell(cmd, 46)}".rstrip())
+            print(f"      {o['pid']:>7}  {cell(outcome_words(o), OUTCOME_W)}"
+                  f"{cell(cmd, 43)}".rstrip())
         print()
 
 
 # What each recorded outcome meant, in words. The stored values are terse
 # because they are a data format; this is the only place they are read by a
 # person, and "skipped-recycled" is not a sentence.
+OUTCOME_W = 21
+
+# Each of these is rendered into OUTCOME_W columns, so each has to fit in
+# them. Two did not: "couldn't check it was still the same" and "no start
+# time recorded" arrived on screen as "couldn't check it wa…" and "no start
+# time record…", which is the one place a reader goes to find out what
+# happened to a process, cut off mid-word.
 OUTCOME_WORDS = {
     "sent": "{signal} sent",
     "dry-run": "would send {signal}",
     "already-gone": "already gone",
     "not-permitted": "not ours to signal",
-    "skipped-recycled": "pid was reused",
-    "skipped-unchecked": "couldn't check it was still the same",
-    "skipped-unrecorded": "no start time recorded",
+    "skipped-recycled": "something else had it",
+    "skipped-unchecked": "couldn't be sure",
     "skipped-protected": "protected",
+    "skipped-unrecorded": "no start time known",
 }
 
 

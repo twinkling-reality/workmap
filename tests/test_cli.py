@@ -19,6 +19,7 @@ from unittest import mock
 import _helpers  # noqa: F401  (path setup, state redirect)
 
 from workmap import cli, config
+from workmap.tui import text as T
 
 
 def run(*argv) -> tuple[int, str, str]:
@@ -1213,6 +1214,21 @@ class TheLogSaysWhatHappened(unittest.TestCase):
     """The README sells this as the audit trail, so it is the one surface
     where a wrong word is worse than no word. Each of these was a mutation
     that inverted a meaning while leaving the shape of the output intact."""
+
+    def test_every_outcome_fits_the_column_it_is_printed_in(self):
+        """These exist to turn a stored token into a sentence, and two of
+        them were longer than the column that prints them, so they reached
+        the reader as "couldn't check it wa…" and "no start time record…".
+        A word cut in half is worse than the token it replaced: the token at
+        least looked like data.
+        """
+        for key in cli.OUTCOME_WORDS:
+            words = cli.outcome_words({"result": key, "signal": "SIGKILL"})
+            with self.subTest(outcome=key):
+                self.assertLessEqual(
+                    T.disp_width(words), cli.OUTCOME_W,
+                    f"{key} reads as {T.cell(words, cli.OUTCOME_W)!r}")
+                self.assertNotIn("…", T.cell(words, cli.OUTCOME_W))
 
     def test_a_dry_run_and_a_kill_do_not_read_the_same(self):
         self.assertEqual(cli.outcome_words({"result": "dry-run",
