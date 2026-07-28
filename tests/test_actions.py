@@ -249,6 +249,59 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(profiles.get("api"), "Ocean")
         self.assertNotIn("Ocean", profiles, "wrote the colour as the project")
 
+    # -- what `s` says when the server manager does not cooperate ---------
+    #
+    # `devstack` is a separate tool workmap does not ship. Each of these is a
+    # different reason it did not run, and the desk turns each into a
+    # different sentence, so collapsing two of them tells the reader
+    # something untrue about their machine.
+
+    def stopping(self, **run_kwargs):
+        with mock.patch.object(actions.subprocess, "run", **run_kwargs), \
+             mock.patch.object(actions, "kill_pids", return_value=0):
+            return actions.stop_project_stack("api", projects=self.desk)
+
+    def test_a_server_manager_that_failed_is_reported_not_raised(self):
+        """`s` still has orphans to quit after it. Letting the failure out
+        ends the keypress in a traceback with the orphans still running."""
+        done = mock.Mock(returncode=1, stderr="could not reach the daemon",
+                         stdout="")
+        result = self.stopping(return_value=done)
+        self.assertFalse(result["servers_stopped"])
+        self.assertEqual(result["reason"], "could not reach the daemon")
+
+    def test_the_error_is_preferred_to_whatever_it_printed_first(self):
+        """A tool that logs progress on stdout and the reason on stderr
+        otherwise reports its chatter as the explanation."""
+        done = mock.Mock(returncode=1, stdout="bringing services down...\n",
+                         stderr="no such project\n")
+        self.assertEqual(self.stopping(return_value=done)["reason"],
+                         "no such project")
+
+    def test_a_server_manager_that_is_not_there_says_so(self):
+        result = self.stopping(side_effect=FileNotFoundError)
+        self.assertEqual(result["reason"], "devstack not installed")
+
+    def test_one_that_hung_is_not_reported_as_missing(self):
+        """They lead to different sentences and different next steps: one is
+        "install it", the other is "it is still running somewhere"."""
+        result = self.stopping(
+            side_effect=actions.subprocess.TimeoutExpired("devstack", 60))
+        self.assertEqual(result["reason"], "devstack timed out")
+
+    def test_an_os_error_is_still_a_reason(self):
+        """An empty reason is the code for "there were no servers to stop",
+        which is an all clear, and this is not one."""
+        result = self.stopping(side_effect=OSError("permission denied"))
+        self.assertTrue(result["reason"])
+        self.assertIn("permission denied", result["reason"])
+
+    def test_nothing_wrong_leaves_the_reason_empty(self):
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+        result = self.stopping(return_value=done)
+        self.assertTrue(result["servers_stopped"])
+        self.assertEqual(result["reason"], "")
+
     def test_stopping_a_stack_signals_the_orphans_rather_than_pretending(self):
         """`s` reports that it quit them. Handing the kill a dry run leaves a
         message saying processes were signalled and a machine where none
