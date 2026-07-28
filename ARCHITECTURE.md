@@ -616,80 +616,178 @@ One near miss: a row-major placement test that assumed a 2x3 grid for five
 windows killed a layout preference that was meant to stay open. The expected
 shape now comes from `_grid_shape` itself, so only the indexing is pinned.
 
-### `WORKMAP_LIVE_WRITE=1` was run
+### `WORKMAP_LIVE_WRITE=1`, run twice
 
-It ran on this machine with the audit guard off `PATH`, against a real
-Terminal that already had eight windows of live work. The test opened its own
-window, and the original eight ids were still present afterwards with their
-titles unchanged. Config and the kill log did not move.
+First against a Terminal set to confirm before closing, then against one that
+is not. Both runs were on this machine with the audit guard off `PATH` and
+eight windows of live work open. Both times the original eight were still
+there afterwards with their ids, bounds and titles unchanged, and neither
+`~/.config/workmap/projects.json` nor the kill log moved.
 
-What it found:
+The first run proved `set_window_titles` and `place_windows` against a window
+the test created, and could not finish the close. The confirmation sheet left
+that window on screen while `close_windows` reported it closed, and reported
+it closed again on a second close of the same id.
 
-- `set_window_titles` named the window it was given.
-- `place_windows` moved the window it was given.
-- `close_windows` did **not** take the window down. Terminal is set to confirm
-  before closing, so the test window stayed open wearing a sheet while the
-  call once reported `1` closed and then `1` again on a second close of the
-  same id. Cascade failures on later cases came from test windows left over
-  entering the "foreign" set, not from the driver touching the eight work
-  windows.
+The second run, with "Prompt before closing" set to Never, is green on all
+nine cases. Getting there cost three fixes, and the sheet was not any of
+them.
 
-So the live half of title-setting and placement is now exercised. The
-survivor-count honesty of `close_windows` under a confirmation sheet is not,
-and those two script mutations stay open for that reason. Run it again on a
-machine whose Terminal does not prompt before closing, still without the
-audit guard on `PATH`.
+- **`close_windows` was counting the wrong thing.** It asked which of the ids
+  were still open afterwards and called the rest closed. An id that was
+  already gone is one of the rest. Ids come off the last refresh, so a window
+  the reader closed by hand between the refresh and pressing `w` was reported
+  as one workmap closed. It now asks what was open *before* as well and
+  counts the difference. Making the count a subtraction also made it
+  checkable without a Terminal for the first time: the already-gone case is a
+  canned pair of answers, where before there was nothing to compare against.
+- **The test took its baseline before opening its own window.** Opening one
+  brings Terminal to the front, which puts the menu bar back, and a zoomed
+  window then moves down by its height. Measured: a window reading
+  `0, 0, 3440, 1440` read `0, 36, 3440, 1440` a moment later with the driver
+  never called. This file exists to catch the driver touching a window it was
+  not given, so its baseline is now the desk as the driver finds it.
+- **The test counted a closed window as open.** A closed window stays in
+  Terminal's `windows` collection until it is reaped, answering `exists` true,
+  `visible` false and no tabs. So each test's own closed window joined the
+  next test's untouchable set, and the reaping that followed read as the
+  driver closing something it was never given. Having a tab is the test for
+  open. That is what the driver uses and what puts a window on the desk map,
+  and now it is what the live file uses too: one definition, three places.
 
-Coverage after this round: `drivers/apple_terminal.py` at 87.8% and
-`tui/app.py` at 87.9%. What is uncovered in the driver is still mostly
-error-path wording and `simplify_title_settings`. In the desk it is the run
-loop, scroll arithmetic, and status-bar branches. `actions.py` is at 100%,
-`setup.py` at 97.1%, `cli.py` at 90.1%, `procs.py` at 93.5%. Measured with
-`trace` against executable lines taken from each module's AST, so a line
-under a false guard still counts as uncovered.
+The two `close_windows` script mutations stay open, for a narrower reason
+than before. The property they break is now proved end to end by this file,
+and this file only runs when you ask for it, so nothing in the default run
+can see them.
+
+### The fifth round, measured against the fourth
+
+Re-running the open 39 against HEAD before writing anything new: **39
+SURVIVED, 0 KILLED, 0 BAD_SPEC**. This round closed **21**: nineteen killed by
+a test proven against a copy, and two whose code is gone. **18 remain** of
+the 39 this round started from, enumerated below. Each of the eighteen was
+re-run against this HEAD: all eighteen still survive and none is a bad spec,
+so the list below is measured rather than inherited.
+
+What closed, and the rule that closed it. Most of these are one rule taking
+several mutations with it, which is the point: a rule that only kills the
+mutation you had in mind is a restatement of it.
+
+- **A panel measured for its longest label shows every label.** `longest_label`
+  returning the shortest, and a two-column panel forgetting the gap between
+  its columns, both leave a panel of exactly the right width whose rows are
+  exactly the right length. The only thing that says otherwise is the text a
+  reader was supposed to be able to read.
+- **A box edge holds its measure against a title that does not fit.** The
+  rule already existed and only ever saw a title of one character, so all
+  three branches that trim an oversized title or tail were unreached. One of
+  them overran a 14-column edge to 55.
+- **The emoji fallback is reached by a character found at run time.** Every
+  character the old tests named is already W or F in the East Asian Width
+  table of the interpreter the mutation runs under, so the branch they were
+  named for answered none of them and deleting it left the suite green. Which
+  codepoints actually need the fallback depends on the Unicode version, so
+  they are searched for rather than written down: 933 of them under Unicode
+  13, 1150 under Unicode 16. One of the four, U+1FAFF, is F on 3.9 and
+  Neutral on 3.14, which is the same rot arriving on its own.
+- **A strip sheds from the back, and one that fits is shown whole.** Keeping
+  the width and keeping the way out are both satisfied by shedding from the
+  front, which takes the command the reader came for.
+- **A borderless panel fits the width it was given.** The narrow layout has
+  no frame to overrun, so nothing else was catching a row a column too wide.
+- **`wrap_plain` does not break before a word that fits.** "Never exceeds the
+  measure" is satisfied by wrapping after every word.
+- **A cell never begins with a mark that lands on its neighbour.** A
+  combining mark at the front of a cell has nothing inside it to attach to,
+  so the terminal draws it over the column to the left, which belongs to
+  another cell. Stripping it at the same point control characters are
+  stripped fixes it at every width; the `width == 1` shortcut that had been
+  hiding it at one width is now dead code and gone.
+- **Every window `organize` places lands on the display.** `gather_windows`
+  is the one place the rectangle is worked out rather than handed in, and
+  every tiling test supplies its own. Swapped, x and y still make a
+  rectangle, and on a display wider than it is tall the windows go off the
+  bottom.
+- **The demo header is flushed before the child writes.** Two writers on one
+  descriptor and only one of them buffered. The existing test replaced
+  `print` outright and could not have seen it.
+- **Setup marks what it found apart from what it did not, and says what it
+  did when nobody is watching.** One flag decides both rows on the agent
+  screen; flipped either way, the screen lists the right agents and stops
+  distinguishing them. Separately, the spinner's condition decides whether it
+  runs when the output is a pipe, and inverted it wrote a carriage return and
+  a clear-line escape into the log instead of the line saying what it did.
+- **The preference write is a decision the title call depends on.**
+  `simplify_title_settings` writes Terminal's own profiles and its body was
+  assembled by nothing: the tests around it replaced the function to count
+  calls. Turning off "display custom title" leaves workmap naming every
+  window correctly and Terminal showing `zsh`, with nothing failing anywhere.
+
+Two are gone rather than tested, because the code was. The `width == 1`
+shortcut in `cell` is equivalent once a leading combining mark is stripped,
+compared over 87,380 cases across sixteen characters and both alignments. The
+`min(cols, 100)` in the setup screen's `width()` is equivalent at every
+width, because `frame_width` already stops at 66: it said a setup panel could
+be a hundred columns wide, which it never could be.
+
+Alongside them, three things the live write run turned up, written up above,
+and four gaps coverage named rather than mutation: the shell line that could
+not be written reported as wired, `workmap list` on an empty desk not saying
+which kind of empty, the interactive map not falling back to text when it is
+piped, and `s` not saying which half of it ran.
+
+Coverage after this round, measured with `trace` against executable lines
+taken from each module's AST, so a line under a false guard still counts as
+uncovered:
+
+| module | before | after |
+| --- | --- | --- |
+| `drivers/apple_terminal.py` | 87.8% | 95.1% |
+| `cli.py` | 89.8% | 94.6% |
+| `tui/app.py` | 88.0% | 90.0% |
+| `setup.py` | 97.1% | 99.4% |
+
+`tui/text.py`, `tui/widgets.py` and `layout.py` were already at 100% and
+still are: the mutations closed in them were survivors on lines the suite
+executed and never checked the result of, which is what a coverage figure
+cannot see.
+
+The floor is now `tui/app.py` at 90.0% and `scan.py` at 92.1%. What is left
+uncovered in the desk is the run loop, scroll arithmetic, and the cursor
+clamping after a refresh; in `scan.py` it is `snapshot()` itself and two
+early returns for a machine that answers nothing. `__main__.py` reports 0%
+because the only way to run it is `python3 -m workmap`, which happens in a
+child process that `trace` is not watching; the test that covers it is in
+`test_install.py`.
 
 ### Every mutation still open, and why
 
-The whole list, not a summary of it. 39 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Five reasons recur; the rest carry their own.
+The whole list, not a summary of it. 18 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Three reasons recur; the rest carry their own.
 
-**geometry**: Screen geometry. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Tiling is already checked for non-overlap and for staying on screen; pinning the arithmetic itself would be a second copy of it, and would fail on the next display anybody plugs in.
+**geometry**: Margins on the desktop. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Every window `organize` places is now checked for landing on the display, and the tiling for non-overlap and for staying inside the rectangle it was given. What is left is how much room to leave around the edges and which way up to arrange five windows, and pinning either would be a second copy of the arithmetic that fails on the next display anybody plugs in.
 
-**columns**: Column arithmetic inside a panel. Whole screens are rendered at six terminal sizes and every line pinned to an exact width, so a panel that does not fit is caught. Which of two adjacent columns absorbs a rounding error is not, and a test for it would restate the sum rather than check it.
+**frame**: Where the frame stops, relative to the terminal. Every state of the desk is drawn at every width from 30 to 140 and no line is wider than the terminal it is drawn on, which is the property that matters and which these keep. What they change is how much of the last column or two is left over, and there is no rule to hold them to: measured across those widths, the desk already reaches the terminal's last column at every width from 46 up, so a margin is something the layout has at some sizes and not others.
 
 **width**: Display-width bookkeeping. The characters that decide it are checked one rule at a time in `TheWidthModelInDetail`; what is left here is where a boundary sits within a rule, which changes a column and can change nothing else.
 
-**wording**: Wording on a setup screen. Every prompt is checked for naming what Enter does and for doing it, and every screen for the register it is written in. This is which of two acceptable phrasings is used.
-
-**equivalent**: Equivalent. It cannot change behaviour, so no test can close it, and removing the redundancy to make it killable would trade a real protection for a better score.
-
-#### `workmap/demo.py` (1)
+#### `workmap/drivers/apple_terminal.py` (4)
 
 | the change | why it is open |
 | --- | --- |
-| D9 the header is not flushed before the child writes | Open. The three-line header can land after the screens it introduces. Ordering of two writes to one terminal, with nothing to assert against that is not the flush call itself. |
+| close_windows script: every window counts as open, before and after | Open in the hermetic suite, and proved outside it. The count is a difference between two answers from this script, and every unit test hands `_osascript` a canned pair, so nothing that runs by default can tell whether the script asks Terminal the right question. `WORKMAP_LIVE_WRITE=1` can and now does: run against a real Terminal with the close confirmation off, all four write-path cases pass, including closing an id that had already gone and getting nought back. That run is opt-in, so it moves nothing here. The alternative is a test that reads the script text, which would restate it. |
+| close_windows script: no settle time before the survivor check | Open, and the same shape as above: a `delay` inside the script, checked live and unreachable hermetically. What runs by default is that the delay is asked for at all, which is a fact about the string. How long it needs to be is a fact about Terminal. |
+| list_terminal_tabs script: stop normalising `missing value` | Open. Two windows on this machine answer `missing value` to every property, and the parser handles the normalised form. This is the script half of that pair, and closing it needs a real Terminal with a window in that state: no stub can be wrong about it, because the stub is what supplies the answer. |
+| list_terminal_tabs: 1s budget, so a big desk reads as 'not responding' | Open. A timeout figure. That every query carries one is pinned; which number is right depends on the machine and the size of the desk, so a test for it would pin this machine. Measured here: nine windows answer in well under a second. |
 
-#### `workmap/drivers/apple_terminal.py` (5)
-
-| the change | why it is open |
-| --- | --- |
-| close_windows script: every window counts as a survivor | Open, and the one here worth closing next. The count is built from the script's answer, while every unit test hands `_osascript` a canned answer. A `WORKMAP_LIVE_WRITE=1` run proved title-setting and placement on a test window, but Terminal's close confirmation sheet left that window open after `close_windows` reported it closed. It therefore did not establish survivor-count honesty end to end. |
-| close_windows script: no settle time before the survivor check | Open, same limitation as above. This is a `delay` in the script text, and the live write run cannot validate its survivor check while Terminal confirmation sheets leave a supposedly closed window present. |
-| list_terminal_tabs script: stop normalising `missing value` | Open. Two windows on this machine answer `missing value` to every property, and the parser handles the normalised form. This is the script half of that pair. |
-| list_terminal_tabs: 1s budget, so a big desk reads as 'not responding' | Open. A timeout figure, exercised by nothing that runs in the suite. Measured rather than tested: 9 windows answer in well under a second. |
-| simplify_title_settings: Terminal never shows the titles workmap sets | Open. It writes Terminal's own preferences, so the only honest test is against a real Terminal, and it is the one call here that changes something outside a window. Written down rather than tested, and the idempotence that decides how often it runs is pinned. |
-
-#### `workmap/layout.py` (9)
+#### `workmap/layout.py` (6)
 
 | the change | why it is open |
 | --- | --- |
 | L10 no room left for the dock | geometry |
-| L11 floor becomes a ceiling: every window crammed into a 320px strip | Screen geometry. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Tiling is already checked for non-overlap and for staying on screen; pinning the arithmetic itself would be a second copy of it, and would fail on the next display anybody plugs in. This one is the ugliest of them and still only ugly. |
+| L11 floor becomes a ceiling: every window crammed into a 320px strip | Margins on the desktop. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Every window `organize` places is now checked for landing on the display, and the tiling for non-overlap and for staying inside the rectangle it was given. What is left is how much room to leave around the edges and which way up to arrange five windows, and pinning either would be a second copy of the arithmetic that fails on the next display anybody plugs in. This one is the ugliest of them and still only ugly. |
 | L14 no gutter between tiled windows | geometry |
-| L17 gather_windows passes the rect with x and y swapped | geometry |
 | L4 5-6 windows laid out portrait instead of landscape | geometry |
 | L5 column count inverted past six windows | geometry |
-| L7 usable desktop starts 6px off the left edge of the display | geometry |
-| L8 usable desktop ends 6px past the right edge of the display | geometry |
 | L9 no room left for the menu bar | geometry |
 
 #### `workmap/procs.py` (1)
@@ -705,41 +803,20 @@ The whole list, not a summary of it. 39 textual changes that can be made to the 
 | T4 the 256-colour rail for Man Page moves | Open. One profile's rail colour. It is a number in a table of colours and there is nothing to check it against but itself. |
 | T6 one colour dropped from the assign order: every project's colour moves | Open. Every project without a chosen colour gets a different one, which is confusing for a day and costs nothing else. The stronger property, that every assignable name has a swatch, is pinned. |
 
-#### `workmap/tui/onboarding.py` (4)
-
-| the change | why it is open |
-| --- | --- |
-| agents you have are drawn as not found | wording |
-| panels stop being capped at 100 columns | columns |
-| the 'Not found' row gets a tick | wording |
-| the spinner thread runs exactly when nobody is watching | Open. The spinner is animation, and the condition decides whether it runs when the output is a pipe. It writes nothing a test reads, and `spin` returning the work's own value is pinned. |
-
-#### `workmap/tui/text.py` (5)
+#### `workmap/tui/text.py` (1)
 
 | the change | why it is open |
 | --- | --- |
 | cell truncation keeps one character less | width |
-| cell width==1 shortcut removed | width |
-| emoji fallback range removed entirely | width |
-| emoji fallback stops before U+1FA00 (post-13.0 emoji narrow) | width |
-| wrap_plain wraps one column early | width |
 
-#### `workmap/tui/widgets.py` (12)
+#### `workmap/tui/widgets.py` (4)
 
 | the change | why it is open |
 | --- | --- |
-| _edge keeps a tail that does not fit | columns |
-| _edge stops truncating a title that does not fit | columns |
-| _edge title fallback truncates two columns too wide | columns |
-| boxed() boundary moved: 46 columns loses the box | columns |
-| fit_strip sheds a command that fits exactly | columns |
-| fit_strip sheds from the front instead of the back | columns |
-| flat_panel row one column too wide | columns |
-| frame_width leaves no right margin | columns |
-| longest_label returns the shortest label | columns |
-| narrow inner width takes the whole terminal | columns |
-| panel forgets the gap between its columns | columns |
-| session label truncated one column early | columns |
+| boxed() boundary moved: 46 columns loses the box | frame |
+| frame_width leaves no right margin | frame |
+| narrow inner width takes the whole terminal | frame |
+| session label truncated one column early | width |
 
 ## Recording the screenshots
 
