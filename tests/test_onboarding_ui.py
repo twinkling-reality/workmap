@@ -75,6 +75,21 @@ class Layout(unittest.TestCase):
                 for line in ui.panel("t", [ui.note("x" * 300)], step=1, total=3):
                     self.assertLessEqual(T.visible_len(line), cols)
 
+    def test_what_you_have_is_not_marked_like_what_you_do_not(self):
+        """The agent screen exists to answer one question, and both rows on
+        it are drawn by the same pair of functions with a flag between them.
+        Flip either default and the screen still lists the right agents in
+        the right order, at the right width, with the right words: it just
+        stops distinguishing the ones you have from the ones you do not.
+        """
+        with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
+            have = ui.found("claude", "claude")
+            havent = ui.listing("Not found: aider, gemini")
+        self.assertNotEqual(have[0], havent[0],
+                            f"both rows start with {have[0]!r}")
+        self.assertIn("claude", have)
+        self.assertIn("aider", havent)
+
     def test_the_step_rail_shows_where_you_are(self):
         with mock.patch.object(ui.sys.stdout, "isatty", return_value=False):
             self.assertEqual(ui.rail(1, 3), "◆ ○ ○")
@@ -101,6 +116,21 @@ class Spinner(unittest.TestCase):
     def test_it_returns_the_same_without_animation(self):
         with mock.patch.object(ui, "animate", return_value=False):
             self.assertEqual(ui.spin("thinking", lambda: 42), 42)
+
+    def test_with_nobody_watching_it_still_says_what_it_did(self):
+        """The value comes back either way, so returning it says nothing
+        about which branch ran. Piped, the settled line is the only record
+        that the step happened at all, and the spinner's own writing is a
+        carriage return and a clear-line escape: motion in a file nobody is
+        watching move.
+        """
+        with mock.patch.object(ui, "animate", return_value=False), \
+             mock.patch.object(ui, "colour", return_value=False):
+            ui.spin("Looking for your projects", lambda: 42)
+        out = ui.sys.stdout.getvalue()
+        self.assertIn("Looking for your projects", out)
+        self.assertNotIn("\r", out, "wrote a carriage return into a pipe")
+        self.assertNotIn("\033", out, "wrote an escape sequence into a pipe")
 
     def test_an_error_in_the_work_is_not_swallowed_by_the_spinner(self):
         def boom():
