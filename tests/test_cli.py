@@ -588,6 +588,120 @@ class KillActsOnTheProjectYouNamed(unittest.TestCase):
         self.assertIn("protected", out)
 
 
+def fake_snapshot(ok=True, held="", projects=None):
+    """A snapshot dict in the shape scan.snapshot() returns one."""
+    if projects is None:
+        projects = [{
+            "name": "alpha", "mb": 200, "profile": "Ocean",
+            "sessions": [{"kind": "bg", "label": "npm dev", "mb": 120},
+                         {"kind": "window", "label": "editing", "mb": 80}],
+            "hidden_sessions": [], "hidden_count": 0,
+        }]
+    return {
+        "mem": {"free_mb": 1024, "swap_mb": "0.00"},
+        "terminal": {"ok": ok,
+                     "reason": "" if ok else "Terminal isn't running",
+                     "fix": "" if ok else "Open Terminal."},
+        "tracked_mb": 200,
+        "profiles": [],
+        "projects": projects,
+        "held": held,
+    }
+
+
+class TheTextListSaysOnlyWhatItKnows(unittest.TestCase):
+    """`workmap list` is the pipeable view, so a wrong number here is one a
+    script acts on. Each of these was a mutation that left the layout intact
+    and changed what the figures counted."""
+
+    def headline(self, out):
+        return next(l for l in out.splitlines()
+                    if l.strip().startswith("workmap "))
+
+    def show(self, snap):
+        with mock.patch.object(cli.scan, "snapshot", return_value=snap), \
+             mock.patch.object(cli.terminal, "unsupported_host",
+                               return_value=""):
+            return run("list")
+
+    def test_an_orphan_total_is_claimed_when_terminal_could_be_read(self):
+        code, out, _ = self.show(fake_snapshot(ok=True))
+        self.assertIn("orphaned", self.headline(out))
+
+    def test_and_is_not_claimed_when_it_could_not(self):
+        """"0M orphaned" is a claim about a machine nobody managed to look
+        at, and it printed directly above the line saying so."""
+        code, out, _ = self.show(fake_snapshot(ok=False))
+        self.assertNotIn("orphaned", self.headline(out))
+
+    def test_what_a_multiplexer_is_holding_is_mentioned(self):
+        """An empty orphan list on a machine with a tmux pane holding a dev
+        server is not the same news as an empty list on a quiet one."""
+        note = "1 process is open in a tmux pane, so it is not orphaned."
+        code, out, _ = self.show(fake_snapshot(held=note))
+        self.assertIn(note, out)
+
+    def test_a_quiet_machine_is_not_given_a_note_it_does_not_need(self):
+        code, out, _ = self.show(fake_snapshot(held=""))
+        self.assertNotIn("tmux", out)
+
+    def test_the_sessions_past_the_visible_ones_still_count(self):
+        """A project with more sessions than fit shows the first few and
+        summarises the rest. They are still running, so leaving them out of
+        the totals reports less memory held than the machine is holding."""
+        projects = [{
+            "name": "alpha", "mb": 200, "profile": "Ocean",
+            "sessions": [{"kind": "bg", "label": "npm dev", "mb": 120}],
+            "hidden_sessions": [{"kind": "bg", "label": "vite", "mb": 50}],
+            "hidden_count": 1,
+        }]
+        code, out, _ = self.show(fake_snapshot(projects=projects))
+        self.assertIn(cli.fmt_mb(170), self.headline(out),
+                      "the headline left out a session it is not showing")
+        self.assertIn("2 orphans", out, "the footer counted only the visible")
+        self.assertIn("+1 more", out, "never said there were more")
+
+
+class LayingOutAProjectByName(unittest.TestCase):
+    """`workmap <project>` with no verb. It moves windows, so the only
+    question that matters is whose."""
+
+    @staticmethod
+    def desk():
+        from workmap.model import Project, Session
+        return [
+            Project(name="alpha", path=None,
+                    sessions=[Session(kind="window", label="a", mb=10,
+                                      window_id=11)]),
+            Project(name="beta", path=None,
+                    sessions=[Session(kind="window", label="b", mb=10,
+                                      window_id=22)]),
+        ]
+
+    def test_it_lays_out_the_project_you_named(self):
+        with mock.patch.object(cli.scan, "build_projects",
+                               return_value=self.desk()), \
+             mock.patch.object(cli.layout, "gather_windows") as laid:
+            code, out, err = run("alpha")
+        self.assertEqual(code, 0, err)
+        laid.assert_called_once_with([11])
+        self.assertIn("alpha", out)
+
+    def test_a_project_with_no_windows_is_not_laid_out(self):
+        """There is nothing to move, and calling the layout with an empty
+        list still activates Terminal and pulls the screen around."""
+        from workmap.model import Project
+        desk = [Project(name="alpha", path=None, sessions=[])]
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.config, "project_path",
+                               return_value=Path("/tmp/alpha")), \
+             mock.patch.object(cli.layout, "gather_windows",
+                               side_effect=AssertionError("laid out nothing")):
+            code, out, err = run("alpha")
+        self.assertEqual(code, 1)
+        self.assertIn("no Terminal windows open", err)
+
+
 class TheLogSaysWhatHappened(unittest.TestCase):
     """The README sells this as the audit trail, so it is the one surface
     where a wrong word is worse than no word. Each of these was a mutation
