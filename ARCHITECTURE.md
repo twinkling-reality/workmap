@@ -445,6 +445,49 @@ re-applying the mutation:
   skip)" could edit a shell startup file, and Enter on "Use these? (Enter =
   yes)" could wipe the roots it was showing.
 
+### The second round, measured against the first
+
+The 398 mutations were kept rather than thrown away, so the next round could
+be measured instead of asserted. Re-running the 258 survivors against the
+suite as it stood after that first round of test-writing, **53 of them died**.
+That is what a round of writing tests against a list of known holes actually
+closes, and it is a smaller number than it feels like from the inside.
+
+This round took the 205 that were left, worst first, where worst means "being
+wrong here costs a process". **118 more died**, so 171 of the original 258 are
+now caught and 85 remain. Every one of the 85 is enumerated below with its
+reason, because a category with a count is not a list anybody can act on.
+
+Four things came out of it that were not on the list:
+
+- **The layer below was tested and the layer above was not.** `kill_background`
+  was pinned to the project it was given, and nothing drove `workmap kill
+  <project>` through `cli.main` to check the name reached it. Ten mutations of
+  the command's own kill and log handling survived, including one that ignored
+  the project name and signalled every project's orphans. The fixtures were
+  the same shape as the ones the first round had already found and fixed one
+  layer down: one project, so scoped and unscoped were the same list.
+- **A pid nothing had identified was signalled anyway.** The anti-recycling
+  guard compares a start time recorded at scan against one read immediately
+  before the signal. A pid with no recorded start had nothing to compare
+  against and was let through, which is the one case the guard exists for.
+  It is now spared, and the audit log says which of the three reasons applied.
+- **Two kills in the same millisecond shared one audit id.** The id was
+  `milliseconds-pid`, and `workmap log` pairs an intent to its outcome by it,
+  so colliding records overwrite each other. Twenty kills in a loop came back
+  as two. Found by a test that expected five and got two.
+- **The coverage report was wrong about every package.** `trace` caches its
+  keep-or-skip verdict under the module name, and every `__init__.py` in the
+  interpreter is called `__init__`, so the first one seen under `sys.prefix`
+  made every later one invisible. It had been labelled "not recorded by trace"
+  and left. It is a one-line fix and the files are at 100%.
+
+And one thing worth saying plainly: two of the survivors here were found by
+fixtures **this round** wrote that were too small, in exactly the way the
+first round documented. A desk whose live windows carry no pids cannot tell
+"quit the orphans" from "quit every session", and the test passed against
+both until the windows were given processes.
+
 ### Left open, on purpose
 
 These survived and are not worth a test, which is a different claim from "not
@@ -507,9 +550,178 @@ close one is a suite nobody will run. Run it on a machine you are not working
 on, without the audit guard on `PATH`, since `_osascript` resolves `osascript`
 through `PATH`.
 
-`cli.py` remains the least covered module at roughly seven lines in ten, and
-`drivers/apple_terminal.py` next. Both are mostly one-shot text output and
-`osascript` error branches. That is the honest place to look next.
+Coverage moved with the tests. `cli.py` went from 71.5% of its executable
+lines to 89.8%, and `drivers/apple_terminal.py` from 71.1% to 87.8%. Those
+were the two modules below eight lines in ten and there is no longer one:
+the lowest is `tui/app.py` at 81.4%, where what is uncovered is the run
+loop's error paths, the scroll arithmetic, and the branches choosing which of
+five notes the status bar shows. `actions.py` is at 99.3% and `audit.py` at
+100%. Measured with `trace` against executable lines taken from each module's
+AST, so a line under a false guard still counts as uncovered.
+
+### Every mutation still open, and why
+
+The whole list, not a summary of it. 85 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Five reasons recur; the rest carry their own.
+
+**geometry**: Screen geometry. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Tiling is already checked for non-overlap and for staying on screen; pinning the arithmetic itself would be a second copy of it, and would fail on the next display anybody plugs in.
+
+**columns**: Column arithmetic inside a panel. Whole screens are rendered at six terminal sizes and every line pinned to an exact width, so a panel that does not fit is caught. Which of two adjacent columns absorbs a rounding error is not, and a test for it would restate the sum rather than check it.
+
+**width**: Display-width bookkeeping. The characters that decide it are checked one rule at a time in `TheWidthModelInDetail`; what is left here is where a boundary sits within a rule, which changes a column and can change nothing else.
+
+**wording**: Wording on a setup screen. Every prompt is checked for naming what Enter does and for doing it, and every screen for the register it is written in. This is which of two acceptable phrasings is used.
+
+**equivalent**: Equivalent. It cannot change behaviour, so no test can close it, and removing the redundancy to make it killable would trade a real protection for a better score.
+
+#### `workmap/actions.py` (11)
+
+| the change | why it is open |
+| --- | --- |
+| organize one: titles the orphans, not the windows | Open. An orphan has no window, so its title goes to window `None` and is dropped by the driver. The count reported is wrong; nothing is retitled that should not be. |
+| organize-all: cell size divided by the wrong dimension | geometry |
+| organize-all: empty desk reports success | Open. `organize_project` is pinned for this and `organize_all` is not: it reports a layout of nothing as a layout that happened. |
+| organize-all: every project painted the first one's colour | Open, and the one in this module worth closing next. Every window on the desk ends up one colour, which is the opposite of what colours are for, and it is a write to somebody's screen. |
+| organize-all: projects with no windows get screen cells | geometry |
+| organize-all: row/col swapped, projects land off-screen | geometry |
+| organize-all: the wrong project is left in front | Open. Costs a focus change and no more. |
+| organize: a project with no windows reports ok | Open, same shape as above, on the single-project path's `ok` flag rather than its return. |
+| paint: front tab painted Basic, not the project's colour | Open. The remembered colour is looked up and then not used on the cheap path, so `workmap paint` paints the wrong colour. Worth closing: it is a write to a window. |
+| stop: a failing devstack raises instead of reporting | Closed for `check=False`; this variant raises from a different line and is caught by the same handler, so it is equivalent. |
+| titles: orphans counted and titled as window None | Open, same as above, on `retitle_all`. |
+
+#### `workmap/audit.py` (3)
+
+| the change | why it is open |
+| --- | --- |
+| a trim cuts the log to ~1KB instead of 2MB | Open, same as above. |
+| a trim keeps one single record | Open, same as above. |
+| trim cuts back to the ceiling, not half of it, so it never shrinks | Open, same as above: it changes how often the trim runs, not what it keeps. |
+
+#### `workmap/cli.py` (3)
+
+| the change | why it is open |
+| --- | --- |
+| bare word: a real project resembling a command is refused as a typo | Open. A project called `logs` or `paint` is refused as a mistyped command. Narrow, and it errs toward doing nothing. |
+| kill: multiplexer note dropped after a kill that found something | Open. The note is printed after a kill that found nothing, which is checked, and after one that found something, which is not. It is the line that stops an all clear being a lie, so it is worth closing. |
+| no-such-project: fragment match needs containment both ways | Open in one direction. A fragment of a real name is checked and a name containing the project is checked; what survives is the case where edit distance would have found it anyway. |
+
+#### `workmap/demo.py` (2)
+
+| the change | why it is open |
+| --- | --- |
+| D6 the demo shows zsh instructions to a bash or fish user | Open. `current_shell` is pinned; the demo's own copy of the choice is not. Costs a bash user being shown a `~/.zshrc` line. |
+| D9 the header is not flushed before the child writes | Open. The three-line header can land after the screens it introduces. Ordering of two writes to one terminal, with nothing to assert against that is not the flush call itself. |
+
+#### `workmap/drivers/apple_terminal.py` (7)
+
+| the change | why it is open |
+| --- | --- |
+| close_windows script: every window counts as a survivor | Open, and the one here worth closing next. The count is built from the script's answer, and every test of it hands `_osascript` a canned answer instead, so the script that produces it is checked by reading. `WORKMAP_LIVE_WRITE=1` covers this end to end. |
+| close_windows script: no settle time before the survivor check | Open, same as above: it is a `delay` in the script text. The live write-path test is what can see it. |
+| list_terminal_tabs script: stop normalising `missing value` | Open. Two windows on this machine answer `missing value` to every property, and the parser handles the normalised form. This is the script half of that pair. |
+| list_terminal_tabs: 1s budget, so a big desk reads as 'not responding' | Open. A timeout figure, exercised by nothing that runs in the suite. Measured rather than tested: 9 windows answer in well under a second. |
+| list_terminal_tabs: accept any line starting TAB, separator or not | Open. Costs a malformed line being parsed into a tab with empty fields, which the desk then shows as a session with no name. |
+| list_terminal_tabs: an unlabelled 4th field becomes the profile name | Open, same parser, same cost. |
+| simplify_title_settings: Terminal never shows the titles workmap sets | Open. It writes Terminal's own preferences, so the only honest test is against a real Terminal, and it is the one call here that changes something outside a window. Written down rather than tested, and the idempotence that decides how often it runs is pinned. |
+
+#### `workmap/layout.py` (10)
+
+| the change | why it is open |
+| --- | --- |
+| L10 no room left for the dock | geometry |
+| L11 floor becomes a ceiling: every window crammed into a 320px strip | Screen geometry. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Tiling is already checked for non-overlap and for staying on screen; pinning the arithmetic itself would be a second copy of it, and would fail on the next display anybody plugs in. This one is the ugliest of them and still only ugly. |
+| L14 no gutter between tiled windows | geometry |
+| L16 the wrong group of windows is raised to the front | Open, and the one in this module worth closing next. It is a targeting bug rather than a geometry one: the windows raised are not the windows asked for. It costs a focus change and no more, which is why it is below the ones that cost a process. |
+| L17 gather_windows passes the rect with x and y swapped | geometry |
+| L4 5-6 windows laid out portrait instead of landscape | geometry |
+| L5 column count inverted past six windows | geometry |
+| L7 usable desktop starts 6px off the left edge of the display | geometry |
+| L8 usable desktop ends 6px past the right edge of the display | geometry |
+| L9 no room left for the menu bar | geometry |
+
+#### `workmap/procs.py` (2)
+
+| the change | why it is open |
+| --- | --- |
+| cwd: an unparseable lsof pid line keeps the previous pid | Open. An `lsof` `p` line that is not a number would leave the following `n` lines filed under the previous pid. The parser sets the pid to None instead, and no real `lsof` emits one, so this is a guard against a shape nobody has seen. |
+| killable: init is not protected by the boundary | Equivalent. It cannot change behaviour, so no test can close it, and removing the redundancy to make it killable would trade a real protection for a better score. `pid > 1` relaxed to `pid >= 1` still refuses pid 1, because the same line checks `pid not in forbidden` and `forbidden` is built containing 1. |
+
+#### `workmap/setup.py` (14)
+
+| the change | why it is open |
+| --- | --- |
+| 'none' stops being an accepted answer to the agent question | Open. The screen offers “none” in as many words, so refusing it is a screen that lies. `workmap agent none` is pinned; the same answer typed at setup is not. |
+| a known agent key is treated as a literal command | Open. Typing `codex` would configure the literal command `codex` rather than selecting the entry named codex. Same result here, different reason, and it stops being the same the moment an entry's command is anything but its own name. |
+| a piped preview claims it wired your shell | Open. Nothing is written either way, which is checked, so the cost is a sentence on a preview screen saying something happened that did not. |
+| addressable() stops gating the example project name | Open. A name that cannot be typed at a shell reaches the example, which is the one line on the screen meant to be copied. |
+| agent key taken from the whole command line, not its first token | Open. The name a typed-in agent is filed under becomes the whole command line, so it cannot be picked again by name. |
+| agent prompt names an Enter that is not the default | Open. Same as the roots prompt above. |
+| closing example comes from the roots you just replaced | Open. The closing screen offers `work <project>` with a name from the previous roots, so the example names something the reader cannot reach. Worth closing. |
+| installed-check reads the whole command line, not the program token | Open. `shutil.which("aider --model sonnet")` is never on PATH, so an agent typed in with arguments is reported as not installed. `detect_agents` is pinned for this; the copy of the rule inside `_setup_agents` is not. |
+| roots prompt says Enter = no while Enter keeps them | Open, and the group worth closing next. What Enter does is checked, and the label beside it is checked for existing, but the two are not compared, so a label can name the opposite of what the key does. The owner's rule is that both halves hold. |
+| setup's agent table drifts from config.AGENT_DEFAULTS | Open. Two lists of agent names in one program is one list that goes stale, and the check that they match compares keys only, so a command changed on one side and not the other still passes. |
+| shell prompt says Enter = add it while Enter skips | Open. Same as the roots prompt above: label and behaviour are each checked and never checked against each other. |
+| the closing screen offers a dot directory as a project | Open. `<root>/.git` is not a project anywhere else in the tool, so offering it as the example contradicts the rule the screen above it just explained. |
+| the closing screen offers a plain file as a project | Open, same as the dot directory above. |
+| ~ is not expanded before the does-it-exist warning | Open. Costs a spurious “that does not exist yet” warning beside a path that does. It writes the roots either way. |
+
+#### `workmap/themes.py` (2)
+
+| the change | why it is open |
+| --- | --- |
+| T4 the 256-colour rail for Man Page moves | Open. One profile's rail colour. It is a number in a table of colours and there is nothing to check it against but itself. |
+| T6 one colour dropped from the assign order: every project's colour moves | Open. Every project without a chosen colour gets a different one, which is confusing for a day and costs nothing else. The stronger property, that every assignable name has a swatch, is pinned. |
+
+#### `workmap/tui/app.py` (8)
+
+| the change | why it is open |
+| --- | --- |
+| a fully closed project still reports a sheet | Open. `w` reports how many windows would not close; this makes it say one is waiting when none is. |
+| arming with no sessions keeps the previous armed set | Open. The path leaves `pending` unset, so nothing can confirm the stale list, but it leaves a list armed that the screen is not showing. Worth closing on principle: this is the variable the whole confirm design exists to keep honest. |
+| compact footer drops the question text above y/n | Open, and the one here worth closing next. On a short terminal the confirmation can lose the sentence naming what `y` will signal, leaving the two keys and no question. A count and a size are not consent, and neither is a bare y/n. |
+| compact footer offers ordinary keys while a kill is armed | Open, same panel. The modal guard in `_handle_list` still refuses the keys, so this is a footer offering something the handler will not do. |
+| confirm panel loses its budget exemption (compact strip at 80x24) | columns |
+| terminal status read after the refresh that overwrites it | Open. Every driver call writes the same status global, so reading it late reports the profile query's success in place of the desk query's failure. The ordering is commented and unpinned. |
+| theme choice is remembered but never applied | Open. `c` writes the colour to the config and does not paint the windows, so the desk shows the new colour and Terminal does not. |
+| window count asked for is one too many | Open, same message, off by one in the other direction. |
+
+#### `workmap/tui/onboarding.py` (4)
+
+| the change | why it is open |
+| --- | --- |
+| agents you have are drawn as not found | wording |
+| panels stop being capped at 100 columns | columns |
+| the 'Not found' row gets a tick | wording |
+| the spinner thread runs exactly when nobody is watching | Open. The spinner is animation, and the condition decides whether it runs when the output is a pipe. It writes nothing a test reads, and `spin` returning the work's own value is pinned. |
+
+#### `workmap/tui/text.py` (6)
+
+| the change | why it is open |
+| --- | --- |
+| cell truncation keeps one character less | width |
+| cell width==1 shortcut removed | width |
+| emoji fallback range removed entirely | width |
+| emoji fallback stops before U+1FA00 (post-13.0 emoji narrow) | width |
+| wrap_plain drops the 'always take the first word' guard | Open. A word longer than the panel is the case, and the guard is what stops the wrap loop making no progress on it. Worth closing: the failure is a hang rather than a wrong column. |
+| wrap_plain wraps one column early | width |
+
+#### `workmap/tui/widgets.py` (13)
+
+| the change | why it is open |
+| --- | --- |
+| _edge keeps a tail that does not fit | columns |
+| _edge stops truncating a title that does not fit | columns |
+| _edge title fallback truncates two columns too wide | columns |
+| a long label eats the '· orphaned' tag instead of being truncated | Open, and the one in this module worth closing next. “orphaned” is the word the whole tool turns on and the desk picture is checked for defining it, but a long enough session label can still push the tag off the end of its own row. |
+| boxed() boundary moved: 46 columns loses the box | columns |
+| fit_strip sheds a command that fits exactly | columns |
+| fit_strip sheds from the front instead of the back | columns |
+| flat_panel row one column too wide | columns |
+| frame_width leaves no right margin | columns |
+| longest_label returns the shortest label | columns |
+| narrow inner width takes the whole terminal | columns |
+| panel forgets the gap between its columns | columns |
+| session label truncated one column early | columns |
 
 ## Recording the screenshots
 
