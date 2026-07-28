@@ -609,6 +609,48 @@ def fake_snapshot(ok=True, held="", projects=None):
     }
 
 
+class TheAgentList(unittest.TestCase):
+    """`workmap agent` with no argument. The README tells you to switch one
+    off by setting it to `""`, so the list has to say that is what happened."""
+
+    def show(self, agents):
+        with mock.patch.object(cli.config, "configured_agents",
+                               return_value=agents), \
+             mock.patch.object(cli.config, "available_agents",
+                               return_value={k: v for k, v in agents.items()
+                                             if v == "installed"}), \
+             mock.patch.object(cli.config, "default_agent",
+                               return_value="none"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                cli.print_agents()
+            return out.getvalue()
+
+    def test_an_agent_you_turned_off_is_not_called_missing(self):
+        """It is on the machine or it is not, and that is a different fact
+        from whether you asked for it."""
+        body = self.show({"claude": "", "codex": "installed"})
+        line = next(l for l in body.splitlines() if "claude" in l)
+        self.assertIn("turned off", line)
+        self.assertNotIn("not installed", line)
+
+    def test_an_agent_that_is_really_missing_still_says_so(self):
+        body = self.show({"aider": "aider --x", "codex": "installed"})
+        line = next(l for l in body.splitlines() if "aider" in l)
+        self.assertIn("not installed", line)
+
+    def test_an_agent_you_have_is_marked_neither_way(self):
+        body = self.show({"codex": "installed"})
+        line = next(l for l in body.splitlines() if "codex" in l)
+        self.assertNotIn("not installed", line)
+        self.assertNotIn("turned off", line)
+
+    def test_whitespace_is_not_a_command_either(self):
+        body = self.show({"claude": "   ", "codex": "installed"})
+        self.assertIn("turned off",
+                      next(l for l in body.splitlines() if "claude" in l))
+
+
 class TheTextListSaysOnlyWhatItKnows(unittest.TestCase):
     """`workmap list` is the pipeable view, so a wrong number here is one a
     script acts on. Each of these was a mutation that left the layout intact

@@ -421,7 +421,16 @@ def print_agents() -> None:
     print()
     print(f"  default: {current}")
     for key, command in sorted(agents.items()):
-        state = "" if key in available else "   (not installed)"
+        if key in available:
+            state = ""
+        elif not (command or "").strip():
+            # Setting an agent to "" in the config is how you say no to one,
+            # so reporting it as missing blames the machine for a choice the
+            # reader made. They are the only two reasons a name is on this
+            # list without being offered, and they need different words.
+            state = "   (turned off)"
+        else:
+            state = "   (not installed)"
         mark = "*" if key == current else " "
         print(f"  {mark} {key:<10} {command}{state}")
     print()
