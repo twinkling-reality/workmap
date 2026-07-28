@@ -9,6 +9,7 @@ moved on from. These drive the real handlers and read the real strings.
 from __future__ import annotations
 
 import io
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -803,6 +804,210 @@ class EveryNumberInTheDocs(unittest.TestCase):
         self.assertEqual(
             int(claimed.group(1)), actual,
             f"ARCHITECTURE.md says {claimed.group(1)}, the suite has {actual}")
+
+
+def code_spans(text: str) -> list[str]:
+    """Fenced blocks and inline spans: everywhere the docs show you a command.
+
+    Prose is deliberately left out. "workmap says so rather than showing you
+    an empty desk" is a sentence about the tool, not an instruction to type,
+    and reading it as one is how a checker like this ends up with a list of
+    English words to look up in the dispatch table.
+    """
+    spans: list[str] = []
+    for block in re.finditer(r"```[^\n]*\n(.*?)```", text, re.S):
+        spans.extend(block.group(1).splitlines())
+    spans.extend(re.findall(r"`([^`\n]+)`", text))
+    return spans
+
+
+def commands_shown(spans) -> set:
+    """The word after `workmap` in each span, if there is one.
+
+    Two things have to be trimmed first or the help text answers with English.
+    A trailing `# comment` is not part of the command, and the help is laid
+    out in two columns, so the description of `workmap` with no arguments sits
+    on the same line as the command and begins "the interactive map". Cutting
+    at the first run of two spaces takes the command column and leaves the
+    prose column, which is what the eye does too.
+    """
+    words = set()
+    for span in spans:
+        first = re.split(r"\s{2,}", span.split("#", 1)[0].strip())[0]
+        words.update(re.findall(r"\bworkmap\s+(--?[\w-]+|[a-z][\w-]*)", first))
+    return words
+
+
+class WhatTheDocsTellYouToType(unittest.TestCase):
+    """Commands, paths, keys and flags, against the code that answers them.
+
+    The number checks above came from ARCHITECTURE.md being wrong about the
+    test count. The same drift is available to everything else a document
+    states as fact, and a command that no longer exists is worse than a stale
+    number: the reader types it and gets told they made a mistake.
+
+    Nothing here runs a command. What it checks is that the word the docs put
+    after `workmap` is a word `main` dispatches on, read out of `cli.py`
+    rather than listed here, so a command renamed in one place and not the
+    other cannot pass.
+    """
+
+    DOCS = ("README.md", "ARCHITECTURE.md", "tools/README.md")
+
+    @staticmethod
+    def dispatched() -> set:
+        """Every literal `main` compares `cmd` against."""
+        import ast
+        tree = ast.parse(REPO.joinpath("workmap", "cli.py").read_text())
+        found = set()
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Compare)
+                    and isinstance(node.left, ast.Name)
+                    and node.left.id == "cmd"):
+                continue
+            for comparator in node.comparators:
+                if isinstance(comparator, ast.Constant):
+                    found.add(comparator.value)
+                elif isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+                    found.update(e.value for e in comparator.elts
+                                 if isinstance(e, ast.Constant))
+        found.update(cli.WANTS_AN_ARGUMENT)
+        return found
+
+    def test_every_command_the_docs_show_is_one_the_cli_answers(self):
+        known = self.dispatched()
+        self.assertIn("kill", known, "the dispatch table was not read at all")
+        for name in self.DOCS:
+            with self.subTest(doc=name):
+                shown = commands_shown(code_spans(REPO.joinpath(name).read_text()))
+                self.assertTrue(shown, f"{name} stopped showing any command")
+                self.assertEqual(
+                    shown - known, set(),
+                    f"{name} tells you to type a command workmap does not have")
+
+    def test_every_command_the_help_shows_is_one_the_cli_answers(self):
+        """The help is generated, so it can drift from the dispatch below it
+        without anybody editing a document."""
+        known = self.dispatched() | {cli.sample_project()}
+        shown = commands_shown(cli.help_text().splitlines())
+        self.assertTrue(shown, "the help stopped showing any command")
+        self.assertEqual(shown - known, set(),
+                         "the help offers a command workmap does not have")
+
+    def test_the_help_shows_every_command_that_takes_an_argument(self):
+        """These are the ones with a failure mode: typed bare they print an
+        instruction, so a reader who never saw the form is being corrected by
+        the tool instead of told by the help."""
+        shown = commands_shown(cli.help_text().splitlines())
+        self.assertEqual(
+            set(cli.WANTS_AN_ARGUMENT) - shown - {"org", "organize", "title"},
+            set(), "a command that needs an argument is not in the help")
+
+    def test_the_files_the_docs_name_are_the_files_the_code_writes(self):
+        from workmap import audit, config
+        readme = REPO.joinpath("README.md").read_text()
+        self.assertIn("~/.local/state/workmap/kills.jsonl", readme)
+        self.assertIn("~/.config/workmap/projects.json", readme)
+        # Read the config path out of the source rather than the module.
+        # `_helpers` repoints CONFIG_DIR and CONFIG_PATH at a temp directory
+        # before any test can import them, which is what stops a run
+        # rewriting the real roots and colours, so the live value here is a
+        # temp path and says nothing about what ships. The log path is
+        # resolved per call and honours an env var, so that one can be asked
+        # directly with the override taken away.
+        source = REPO.joinpath("workmap", "config.py").read_text()
+        self.assertRegex(
+            source, r'CONFIG_DIR\s*=\s*Path\.home\(\)\s*/\s*"\.config"\s*/\s*"workmap"')
+        self.assertRegex(source, r'CONFIG_PATH\s*=\s*CONFIG_DIR\s*/\s*"projects\.json"')
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(audit.log_path().parts[-4:],
+                             (".local", "state", "workmap", "kills.jsonl"))
+        help_body = cli.help_text()
+        self.assertIn(str(config.CONFIG_PATH), help_body)
+
+    def test_the_config_keys_the_readme_shows_are_the_ones_it_reads(self):
+        """The sample block is the only documentation of the file format, so
+        a key renamed in config.py leaves the reader editing something
+        nothing loads, with no error to tell them."""
+        import json
+        readme = REPO.joinpath("README.md").read_text()
+        block = re.search(r"```json\n(.*?)```", readme, re.S)
+        self.assertIsNotNone(block, "the README stopped showing the file")
+        shown = set(json.loads(block.group(1)))
+        source = REPO.joinpath("workmap", "config.py").read_text()
+        for key in shown:
+            with self.subTest(key=key):
+                self.assertRegex(
+                    source, rf'(get|setdefault)\(\s*"{key}"',
+                    f'the README documents "{key}" and config.py never reads it')
+
+    def test_the_roots_override_is_the_variable_the_code_reads(self):
+        from workmap import config
+        readme = REPO.joinpath("README.md").read_text()
+        said = re.search(r'`(WORKMAP_\w+)="([^"]+)"` overrides the file', readme)
+        self.assertIsNotNone(said, "the README stopped naming the override")
+        name, example = said.group(1), said.group(2)
+        self.assertIn(":", example, "the example stopped showing a separator")
+        with mock.patch.dict("os.environ", {name: "/one:/two"}, clear=True):
+            self.assertEqual([str(p) for p in config.configured_roots()],
+                             ["/one", "/two"])
+
+    def test_the_confirmation_names_as_many_as_the_readme_says(self):
+        readme = REPO.joinpath("README.md").read_text()
+        words = {"three": 3, "four": 4, "five": 5, "six": 6, "seven": 7}
+        said = re.search(r"names them before it does,\s*(\w+) at a time", readme)
+        self.assertIsNotNone(said, "the README stopped saying how many")
+        self.assertIn(said.group(1), words)
+        self.assertEqual(words[said.group(1)], tui.Desk.PREVIEW_ROWS)
+
+    def test_the_memory_figures_come_from_the_commands_it_names(self):
+        """The README offers these three as the reason workmap is macOS only.
+        If the code stopped running one of them, that reason is not a reason."""
+        source = REPO.joinpath("workmap", "procs.py").read_text()
+        readme = REPO.joinpath("README.md").read_text()
+        for shown, argv in (("top -l 1", '["top", "-l", "1"'),
+                            ("vm_stat", '["vm_stat"]'),
+                            ("sysctl vm.swapusage", '["sysctl", "-n", "vm.swapusage"]')):
+            with self.subTest(command=shown):
+                self.assertIn(shown, readme)
+                self.assertIn(argv, source)
+
+    def test_the_python_it_asks_for_is_the_python_it_declares(self):
+        readme = REPO.joinpath("README.md").read_text()
+        pyproject = REPO.joinpath("pyproject.toml").read_text()
+        said = re.search(r"Python (\d+\.\d+)\+", readme)
+        self.assertIsNotNone(said, "the README stopped naming a version")
+        declared = re.search(r'requires-python\s*=\s*">=(\d+\.\d+)"', pyproject)
+        self.assertIsNotNone(declared, "pyproject stopped declaring one")
+        self.assertEqual(said.group(1), declared.group(1))
+
+    def test_no_dependencies_means_no_dependencies(self):
+        """Checked against the interpreter rather than a list kept here, so a
+        third-party import cannot pass by being added to both."""
+        import ast
+        import importlib.util
+        import sysconfig
+        self.assertIn("no dependencies", REPO.joinpath("README.md").read_text())
+        self.assertRegex(REPO.joinpath("pyproject.toml").read_text(),
+                         r"dependencies\s*=\s*\[\s*\]")
+        stdlib = sysconfig.get_paths()["stdlib"]
+        roots = set()
+        for path in sorted(REPO.joinpath("workmap").rglob("*.py")):
+            tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    roots.update(a.name.split(".")[0] for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and not node.level:
+                    roots.add((node.module or "").split(".")[0])
+        self.assertIn("subprocess", roots, "nothing was read")
+        for root in sorted(roots - {""}):
+            with self.subTest(module=root):
+                origin = (importlib.util.find_spec(root) or None) and \
+                    importlib.util.find_spec(root).origin or ""
+                self.assertTrue(
+                    origin in ("built-in", "frozen") or origin.startswith(stdlib),
+                    f"workmap imports {root}, which is not in the standard "
+                    f"library ({origin})")
 
 
 if __name__ == "__main__":
