@@ -172,6 +172,24 @@ set of processes and killing another. The prompt names those processes, because
 a count and a size are not something anyone can check. It names five and counts
 the rest, because the footer cannot scroll; `workmap kill -n` names them all.
 
+**Signal only a process you can still identify.** A desk can sit on screen for
+hours, and macOS hands pid numbers back out after about 99k more processes, so
+by the time somebody presses `k` a pid may belong to something else, and on a
+developer's machine that something is whatever they started most recently.
+Identity is the start time, read at scan and read again immediately before the
+signal, and anything that has changed is spared. It is the start time and not
+the command line because a process can rewrite its own argv, which would make
+a live process look recycled and quietly unkillable.
+
+Three cases spare a pid, and all three are the same rule: not knowing
+protects. `ps` answered about none of them, so the scan cannot be trusted at
+all. `ps` answered about this one and it has changed. Or nothing was ever
+recorded for it, because the scanner only stores a start time for pids `ps`
+listed. The last of those used to signal, which put the one case the guard
+exists for through the one check meant to catch it. The audit log names which
+of the three happened, since "nothing was signalled" has several causes worth
+telling apart.
+
 **Ask the emulator per window, not per tab.** Every AppleScript property access
 is an Apple Event onto Terminal's main thread, at roughly 5ms each. Reading
 `tty of every tab` in one go keeps a scan proportional to windows rather than
