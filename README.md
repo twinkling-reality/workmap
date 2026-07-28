@@ -31,9 +31,15 @@ terminal. It reads the windows you already have.
 
 ## Install
 
-Clone the repo and install from the checkout. The GitHub repository is
-private, so `uv tool install git+https://…` and the pipx equivalent only
-work if you already have access:
+**The repository is private, and that includes the clone.** Everything below
+needs your GitHub account to have been granted access first, `git clone` as
+much as the `uv tool install git+https://…` one-liner and its pipx
+equivalent. Without it git answers `Repository not found`, which is the same
+thing it says about a URL that never existed, so it reads like a typo in this
+page rather than a permission you have not been given. Ask for access before
+anything else.
+
+Then clone and install from the checkout:
 
 ```sh
 git clone https://github.com/athledev-labs/workmap.git
@@ -82,13 +88,16 @@ workmap                 # the map above
 workmap list            # the same thing as text
 workmap kill -n         # name what quitting the orphans would signal
 workmap kill            # quit them
-workmap log             # everything workmap has ever signalled
+workmap log             # the last 20 things workmap signalled
+workmap log 100         # more of them
 ```
 
 `workmap --help` has the rest, with your own project names in the examples.
 
 Every signal is written to `~/.local/state/workmap/kills.jsonl` before it's
-sent and the outcome after, so a kill that surprises you can be read back.
+sent and the outcome after, so a kill that surprises you can be read back. The
+file is trimmed to the newest 5000 records once it passes 4 MB, so it is a
+long memory rather than a permanent one.
 
 ## `work`
 
