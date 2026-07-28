@@ -9,6 +9,7 @@ real process; anything that would scan the desk is patched out.
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -742,6 +743,264 @@ class LayingOutAProjectByName(unittest.TestCase):
             code, out, err = run("alpha")
         self.assertEqual(code, 1)
         self.assertIn("no Terminal windows open", err)
+
+
+class TheLogCommand(unittest.TestCase):
+    """Which records `workmap log` puts in front of you.
+
+    Every one of these leaves the layout of the output exactly as it was and
+    changes what it is showing, which is the failure mode a person reading an
+    audit trail has no way to notice.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ,
+                                  {"WORKMAP_STATE_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, n, with_outcome=True):
+        from workmap import audit
+        for i in range(n):
+            event = audit.record_intent(
+                f"orphans:p{i}", [{"pid": 1000 + i, "cmd": f"cmd{i}"}],
+                dry_run=False)
+            if with_outcome:
+                audit.record_outcome(event, [{"pid": 1000 + i,
+                                              "signal": "SIGTERM",
+                                              "result": "sent"}])
+
+    def shown(self, limit=20):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.print_log(limit)
+        return out.getvalue()
+
+    def test_it_shows_the_newest_and_not_the_oldest(self):
+        self.write(30)
+        body = self.shown(5)
+        self.assertIn("orphans on p29", body)
+        self.assertNotIn("orphans on p0 ", body)
+
+    def test_every_intent_shown_is_paired_with_its_outcome(self):
+        """Each kill is two records, so reading `limit` of them gets half as
+        many pairs and the rest read as kills that never got as far as
+        signalling. Nothing was wrong with those kills."""
+        self.write(20)
+        body = self.shown(5)
+        self.assertNotIn("did not get as far", body)
+        self.assertIn("SIGTERM sent", body)
+
+    def test_a_kill_with_no_outcome_recorded_still_says_so(self):
+        """The reason intent is written first. Losing this guard turns the
+        one case worth spotting into a silent gap."""
+        self.write(1, with_outcome=False)
+        self.assertIn("did not get as far", self.shown(5))
+
+    def test_asking_for_none_shows_none(self):
+        self.write(3)
+        self.assertNotIn("orphans on", self.shown(0))
+
+    def test_a_word_where_the_number_goes_is_not_a_traceback(self):
+        """`work` captures stdout, so a stack trace is what the user gets
+        instead of an answer."""
+        code, out, err = run("log", "abc")
+        self.assertEqual(code, 0, err)
+
+    def test_a_number_where_the_number_goes_is_used(self):
+        self.write(4)
+        with mock.patch.object(cli, "print_log") as printed:
+            run("log", "2")
+        printed.assert_called_once_with(2)
+
+
+class TheAgentCommand(unittest.TestCase):
+    """`work` runs whatever `workmap agent --command` prints, so what it
+    prints for an agent that is not there decides what the shell tries."""
+
+    def agents(self, configured, available):
+        return (mock.patch.object(cli.config, "configured_agents",
+                                  return_value=configured),
+                mock.patch.object(cli.config, "available_agents",
+                                  return_value=available))
+
+    def test_the_command_of_an_agent_you_have_is_the_command(self):
+        cfg, avail = self.agents({"codex": "codex --x"}, {"codex": "codex --x"})
+        with cfg, avail:
+            code, out, _ = run("agent", "--command", "codex")
+        self.assertEqual(out.strip(), "codex --x")
+
+    def test_the_command_of_an_agent_you_do_not_have_is_taken_literally(self):
+        """Anything unrecognised is run as typed, which is what makes
+        `work seorak "npm test"` work. Handing back the configured command
+        of something that is not installed runs a program that is not there."""
+        cfg, avail = self.agents({"codex": "codex --x", "claude": "claude --y"},
+                                 {"codex": "codex --x"})
+        with cfg, avail:
+            code, out, _ = run("agent", "--command", "claude")
+        self.assertEqual(out.strip(), "claude")
+
+    def test_choosing_one_you_have_not_installed_does_not_claim_it_starts(self):
+        cfg, avail = self.agents({"claude": "claude"}, {})
+        with cfg, avail, \
+             mock.patch.object(cli.config, "set_default_agent"), \
+             mock.patch.object(cli.config, "default_agent", return_value="none"):
+            code, out, _ = run("agent", "claude")
+        self.assertEqual(code, 0)
+        self.assertIn("once it is installed", out)
+        self.assertNotIn("now starts claude", out)
+
+    def test_choosing_one_you_do_have_says_it_starts_now(self):
+        cfg, avail = self.agents({"codex": "codex"}, {"codex": "codex"})
+        with cfg, avail, mock.patch.object(cli.config, "set_default_agent"):
+            code, out, _ = run("agent", "codex")
+        self.assertIn("now starts codex", out)
+
+    def test_choosing_nothing_at_all_is_a_real_answer(self):
+        """"none" is not an agent, so a check written as a disjunction
+        refuses the one word the tool prints as the way to say no."""
+        with mock.patch.object(cli.config, "set_default_agent") as saved:
+            code, out, err = run("agent", "none")
+        self.assertEqual(code, 0, err)
+        self.assertIn("without starting anything", out)
+        saved.assert_called_once_with("none")
+
+    def picking(self, typed, available):
+        with mock.patch.object(cli.config, "available_agents",
+                               return_value=available), \
+             mock.patch.object(cli.config, "default_agent",
+                               return_value="codex"), \
+             mock.patch.object(cli.config, "set_default_agent"), \
+             mock.patch("builtins.input", return_value=typed), \
+             redirect_stderr(io.StringIO()):
+            return cli.pick_agent()
+
+    def test_the_numbers_line_up_with_the_list_printed(self):
+        agents = {"codex": "c", "claude": "c2"}
+        self.assertEqual(self.picking("1", agents), "codex")
+        self.assertEqual(self.picking("2", agents), "claude")
+
+    def test_zero_is_not_quietly_the_last_entry(self):
+        """The list is printed from 1. Accepting 0 as an index selects the
+        end of it, which is "none", so a mistyped key turns the agent off."""
+        self.assertNotEqual(self.picking("0", {"codex": "c", "claude": "c2"}),
+                            "none")
+
+    def test_with_nothing_installed_the_answer_is_none(self):
+        self.assertEqual(self.picking("1", {}), "none")
+
+
+class ThePathCommand(unittest.TestCase):
+    def test_it_prints_the_path_you_reached_it_by(self):
+        """`work` cds to this. Resolving it lands you in the directory the
+        symlink points at, which is not the one you named and not the one the
+        project is called after."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        real = Path(tmp.name) / "elsewhere"
+        real.mkdir()
+        link = Path(tmp.name) / "offsite"
+        link.symlink_to(real)
+        with mock.patch.object(cli.config, "project_path", return_value=link):
+            code, out, err = run("path", "offsite")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), str(link))
+        self.assertNotEqual(out.strip(), str(real.resolve()))
+
+
+class TheWordsItAnswersTo(unittest.TestCase):
+    def test_help_is_a_word_as_well_as_a_flag(self):
+        code, out, _ = run("help")
+        self.assertEqual(code, 0)
+        self.assertIn("workmap setup", out)
+
+    def test_org_is_short_for_organize(self):
+        with mock.patch.object(cli.actions, "organize_project",
+                               return_value={"ok": True, "windows": 2}) as org:
+            code, out, err = run("org", "acme")
+        self.assertEqual(code, 0, err)
+        org.assert_called_once()
+
+    def test_org_all_is_short_for_organize_all(self):
+        with mock.patch.object(cli.actions, "organize_all",
+                               return_value={"ok": True, "projects": 2,
+                                             "grid": "2x1"}) as org:
+            code, out, err = run("org-all")
+        self.assertEqual(code, 0, err)
+        org.assert_called_once()
+
+    def test_a_tab_is_named_project_then_what_is_running(self):
+        """The desk groups by the first field, so the other way round files
+        every tab under the name of the tool instead of the project."""
+        from workmap import terminal as term
+        with mock.patch.object(term, "set_front_title") as titled:
+            code, out, err = run("title", "seorak", "claude")
+        self.assertEqual(code, 0, err)
+        titled.assert_called_once_with("seorak · claude")
+        self.assertIn("seorak · claude", out)
+
+
+class SuggestingAProjectYouActuallyHave(unittest.TestCase):
+    """Typing part of a name is deliberate, and typing it wrong is not. Both
+    have to reach the same list, so the two containment tests are alternatives
+    and not conditions that must both hold."""
+
+    def known(self):
+        return mock.patch.object(
+            cli.config, "project_dirs",
+            return_value=[("seorak", Path("/x/seorak")),
+                          ("chesstinker", Path("/x/chesstinker"))])
+
+    def test_a_fragment_of_a_real_name_finds_it(self):
+        with self.known():
+            said = cli.print_no_such_project("seo")
+        self.assertIn("seorak", said)
+
+    def test_a_name_with_the_project_inside_it_finds_it_too(self):
+        with self.known():
+            said = cli.print_no_such_project("my-seorak-checkout")
+        self.assertIn("seorak", said)
+
+    def test_a_typo_still_finds_it(self):
+        with self.known():
+            said = cli.print_no_such_project("seorack")
+        self.assertIn("seorak", said)
+
+
+class TheProjectNameInTheHelpExamples(unittest.TestCase):
+    def sample_with(self, *names):
+        dirs = [(n, Path("/x") / n) for n in names]
+        with mock.patch.object(cli.config, "project_dirs", return_value=dirs):
+            return cli.sample_project()
+
+    def test_a_name_that_fits_the_column_is_used(self):
+        self.assertEqual(self.sample_with("seorak"), "seorak")
+
+    def test_a_name_too_long_for_the_column_is_not(self):
+        """The examples are laid out with a fixed-width field, so a longer
+        name runs into the description with no gap."""
+        self.assertEqual(self.sample_with("averyverylongprojectname"),
+                         "acme-api")
+
+    def test_a_name_with_no_letters_in_it_is_not(self):
+        """The first directory under the roots on the machine this was
+        written against is called "1321", and `workmap kill 1321` reads as a
+        command with a number in it rather than an example to copy."""
+        self.assertEqual(self.sample_with("1321"), "acme-api")
+
+    def test_the_filter_applies_to_the_last_resort_too(self):
+        """When nothing fits, the fallback is a made-up name that does. The
+        last resort re-reads the same list and has to apply the same filter,
+        or it hands back the name that was already rejected once."""
+        self.assertEqual(self.sample_with("1321", "averyverylongprojectname"),
+                         "acme-api")
+
+    def test_a_plain_folder_is_still_better_than_a_made_up_name(self):
+        """`fits` is about the column, not about taste. A real directory the
+        reader recognises beats "acme-api" even if nobody works in it."""
+        self.assertEqual(self.sample_with("Music"), "Music")
 
 
 class TheLogSaysWhatHappened(unittest.TestCase):
