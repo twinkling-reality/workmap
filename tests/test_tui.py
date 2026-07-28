@@ -1029,6 +1029,38 @@ class TheLoopThatDispatchesEveryKeypress(unittest.TestCase):
         seen = self.drive(["q", "r"])
         self.assertEqual(seen["list"], ["q"])
 
+    def test_the_real_handler_is_the_one_that_says_stop_on_q(self):
+        """The test above replaces `_handle_list` with `key != "q"`, so the
+        stub is what knows q quits. That is the whole exit, and nothing was
+        asking the code about it.
+
+        Ctrl-C is here because a full-screen program has taken the terminal
+        over: the shell will not see it, and the loop is the only thing that
+        can act on it.
+        """
+        d = bare_desk()
+        d.projects, d.mode = [], "list"
+        d.message, d.pending, d.blocked, d.advice, d.held = "", None, "", "", ""
+        d._armed_sessions = []
+        for key in ("q", "Q", "\x03"):
+            with self.subTest(key=repr(key)):
+                self.assertFalse(d._handle_list(key), f"{key!r} did not quit")
+        for key in ("r", "esc", "up", "down", "x"):
+            with self.subTest(key=key):
+                self.assertTrue(d._handle_list(key),
+                                f"{key!r} ended the session")
+
+    def test_a_confirmation_swallows_q_rather_than_quitting_under_it(self):
+        """Modal means modal. Leaving while a kill is armed and unanswered
+        would be the one keystroke that resolves a confirmation by walking
+        away from it."""
+        d = bare_desk()
+        d.projects, d.mode = [], "list"
+        d.message, d.blocked, d.advice, d.held = "", "", "", ""
+        d.pending, d._armed_sessions = "kill_bg_all", []
+        self.assertTrue(d._handle_list("q"), "quit out of an armed kill")
+        self.assertEqual(d.pending, "kill_bg_all")
+
 
 class TheCursorAfterARefresh(unittest.TestCase):
     def desk_of(self, *names):
