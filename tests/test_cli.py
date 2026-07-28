@@ -715,6 +715,19 @@ class TheLogSaysWhatHappened(unittest.TestCase):
                                             "signal": "SIGTERM"}),
                          "SIGTERM sent")
 
+    def test_every_reason_a_pid_was_spared_has_words_of_its_own(self):
+        """The stored tokens are a data format. This is the only place a
+        person reads them, so a token with no entry prints itself, and
+        "skipped-unrecorded" is not a sentence."""
+        from workmap import procs
+        for token in ("sent", "dry-run", "already-gone", "not-permitted",
+                      "skipped-recycled", "skipped-unchecked",
+                      "skipped-unrecorded", "skipped-protected"):
+            with self.subTest(result=token):
+                words = cli.outcome_words({"result": token, "signal": "SIGTERM"})
+                self.assertNotEqual(words, token, "printed the raw token")
+                self.assertNotIn("-", words.replace("SIGTERM", ""))
+
     def test_which_signal_was_sent_is_part_of_the_record(self):
         self.assertIn("SIGKILL", cli.outcome_words({"result": "sent",
                                                     "signal": "SIGKILL"}))

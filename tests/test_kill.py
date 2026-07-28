@@ -118,6 +118,14 @@ class TheLastNetBeforeASignal(unittest.TestCase):
                                     {5: "Sun Jul 26 11:00:00 2026"})
         self.assertEqual(kept, [], "signalled a pid it never identified")
 
+    def test_it_is_spared_whether_or_not_ps_can_still_see_it(self):
+        """The two ways a pid arrives unidentified are separate branches. A
+        pid `ps` still lists is dropped by the comparison anyway; a pid it no
+        longer lists reaches the "has exited, keeping it costs nothing" rule
+        and would be signalled by it. Only the second needs the guard, so
+        only the second proves the guard is there."""
+        self.assertEqual(procs.still_the_same([5, 6], {6: "t"}, {6: "t"}), [6])
+
     def test_a_pid_whose_start_matches_is_still_signalled(self):
         """The other half: this must not become a guard that spares
         everything, which would be a tool that quietly does nothing."""
