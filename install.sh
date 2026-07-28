@@ -74,8 +74,10 @@ if [ -x "$BIN/workmap" ]; then
     case ":$PATH:" in
         *":$BIN:"*) ;;
         *) say ""
-           say "$BIN is not on your PATH yet. Add:"
-           say "    export PATH=\"$BIN:\$PATH\"" ;;
+           say "$BIN is not on your PATH yet, so \`workmap\` will not be found."
+           say "Run this once and it is fixed for good:"
+           say "    echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.zshrc"
+           say "Then open a new terminal tab." ;;
     esac
 elif command -v workmap >/dev/null 2>&1; then
     # uv and pipx put it somewhere of their own choosing, so the only copy we
@@ -92,8 +94,10 @@ elif command -v workmap >/dev/null 2>&1; then
         say "Whatever was just installed is not what you will run."
     fi
 else
-    say "installed, but $BIN is not on your PATH. Add:"
-    say "    export PATH=\"$BIN:\$PATH\""
+    say "installed, but $BIN is not on your PATH, so \`workmap\` will not be"
+    say "found. Run this once and it is fixed for good:"
+    say "    echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.zshrc"
+    say "Then open a new terminal tab."
 fi
 
 say ""
