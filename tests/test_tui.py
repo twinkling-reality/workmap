@@ -57,6 +57,13 @@ class WidthModel(unittest.TestCase):
         for line in T.wrap_plain("Quit 6 leftover(s) across every project?", 14):
             self.assertLessEqual(T.disp_width(line), 14)
 
+    def test_wrap_still_moves_on_a_word_wider_than_the_measure(self):
+        """Without the `or not cur` guard the loop appends an empty line and
+        retries the same word forever. That is a hang, not a wrong column."""
+        word = "x" * 40
+        lines = T.wrap_plain(word, 10)
+        self.assertEqual(lines, [word])
+
 
 class RowGeometry(unittest.TestCase):
     INNERS = [39, 40, 50, 62]
@@ -69,6 +76,18 @@ class RowGeometry(unittest.TestCase):
                               "leftover", "99M", inner)
             self.assertEqual(T.visible_len(p), inner, f"project@{inner}")
             self.assertEqual(T.visible_len(s), inner, f"session@{inner}")
+
+    def test_a_long_label_never_eats_the_orphaned_tag(self):
+        """The desk picture is checked for defining "orphaned", but a long
+        enough session label could still push the tag off its own row.
+        Truncate the label, never the word the whole tool turns on."""
+        label = " └─ " + ("agent title that goes on and on " * 4)
+        for inner in self.INNERS:
+            row = T.strip_ansi(W.session_row("|", label, "orphaned", "99M",
+                                             inner))
+            self.assertIn("orphaned", row, f"tag missing @{inner}: {row!r}")
+            self.assertEqual(T.visible_len(
+                W.session_row("|", label, "orphaned", "99M", inner)), inner)
 
     def test_ram_lands_in_one_column_whatever_the_label(self):
         labels = ["plain", "監査 Orchescope against seorak", "ship 🚀 fix", "a" * 80]
@@ -916,6 +935,105 @@ class WhatPressingYActuallyDoes(unittest.TestCase):
         label = T.strip_ansi(dict((k, long) for k, long, _ in
                                   d.project_items(d.projects[0]))["k"])
         self.assertTrue(label.endswith("·1"), label)
+
+
+class ThemeChoiceReachesTheWindows(unittest.TestCase):
+    """`c` then Enter has to paint, not only remember."""
+
+    def test_confirming_a_theme_asks_for_it_to_be_applied(self):
+        d = bare_desk()
+        d.projects = [proj("api", "Basic",
+                           [sess("window", "shell", 10, wid=1)])]
+        d.profiles = ["Ocean", "Homebrew"]
+        d.mode = "color"
+        d.color_cursor = 0
+        d.cursor = 0
+        with mock.patch.object(actions, "set_project_profile") as set_p, \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_color("\n")
+        set_p.assert_called_once()
+        self.assertTrue(set_p.call_args.kwargs.get("apply"),
+                        "remembered the colour and left the windows alone")
+        self.assertEqual(set_p.call_args.args[:2], ("api", "Ocean"))
+
+
+class ClosingWindowsReportsWhatIsLeft(unittest.TestCase):
+    """The sheet message after `w`, which is consent about what did not go."""
+
+    def desk(self):
+        d = bare_desk()
+        d.projects = [proj("api", "Ocean",
+                           [sess("window", "a", 10, wid=1),
+                            sess("window", "b", 10, wid=2)])]
+        d.cursor = 0
+        d.pending = "close_wins"
+        d.message = "Close 2 windows?"
+        return d
+
+    def confirm(self, closed, *, status_ok=True):
+        d = self.desk()
+        with mock.patch.object(actions, "close_project_windows",
+                               return_value=closed), \
+             mock.patch.object(tui.terminal, "terminal_status",
+                               return_value={"ok": status_ok, "reason": "",
+                                             "detail": ""}), \
+             mock.patch.object(d, "refresh_data"):
+            d._confirm_pending()
+        return T.strip_ansi(d.message)
+
+    def test_a_fully_closed_project_does_not_report_a_sheet(self):
+        """`n <= asked` fires the sheet wording when every window closed."""
+        msg = self.confirm(2)
+        self.assertNotIn("asking about", msg)
+        self.assertNotIn("still running", msg)
+
+    def test_a_partial_close_names_how_many_are_waiting(self):
+        msg = self.confirm(1)
+        self.assertIn("Closed 1 of 2 windows", msg)
+        self.assertIn("asking about", msg)
+
+
+class CompactConfirm(unittest.TestCase):
+    """The short-terminal confirm strip, which is what most people see.
+
+    Whole-screen renders pin that it fits. They do not pin that the
+    sentence naming what `y` will signal is still on it, or that the keys
+    offered are the ones the handler will take.
+    """
+
+    def armed(self):
+        d = bare_desk()
+        d.pending = "kill_bg"
+        d.message = "Quit 2 orphans on api, holding about 90M?"
+        d._armed_sessions = [sess("bg", "vite", 90, pids=[1, 2])]
+        return d
+
+    def test_the_question_stays_above_yes_and_no(self):
+        lines = [T.strip_ansi(x) for x in self.armed()._compact_block(60)]
+        text = "\n".join(lines)
+        self.assertIn("Quit 2 orphans on api", text)
+        self.assertIn("yes", text)
+        self.assertIn("cancel", text)
+
+    def test_ordinary_keys_are_not_offered_while_a_kill_is_armed(self):
+        """The question itself says "orphans", so look for the list-mode
+        chips that only appear when the pending branch is skipped."""
+        text = " ".join(T.strip_ansi(x)
+                        for x in self.armed()._compact_block(60))
+        for key in ("front", "theme", "refresh", "quit"):
+            self.assertNotIn(key, text, f"offered {key!r} while armed")
+        self.assertIn("yes", text)
+        self.assertIn("cancel", text)
+
+    def test_arming_with_no_sessions_clears_what_was_armed_before(self):
+        """`sessions or self._armed_sessions` keeps a stale list whenever the
+        new prompt has nothing to signal. The screen would not show it, but
+        `y` would still find it."""
+        d = bare_desk()
+        d._armed_sessions = [sess("bg", "old", 10, pids=[99])]
+        d._arm("kill_bg", "Nothing to quit", sessions=[])
+        self.assertEqual(d._armed_sessions, [])
+        self.assertEqual(d.pending, "kill_bg")
 
 
 if __name__ == "__main__":
