@@ -8,6 +8,7 @@ state the screen can be in.
 from __future__ import annotations
 
 import io
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -54,8 +55,31 @@ class WidthModel(unittest.TestCase):
         self.assertEqual(T.strip_ansi(f"{T.REV}a{T.RESET}{T.fg(9)}b"), "ab")
 
     def test_wrap_never_exceeds_the_measure(self):
-        for line in T.wrap_plain("Quit 6 leftover(s) across every project?", 14):
+        for line in T.wrap_plain("Quit 6 orphan(s) across every project?", 14):
             self.assertLessEqual(T.disp_width(line), 14)
+
+    def test_wrap_does_not_break_before_a_word_that_fits(self):
+        """The other half of the measure. "never exceeds" is satisfied by
+        wrapping after every word, which throws away a column of a screen
+        that is already short of them."""
+        self.assertEqual(T.wrap_plain("aaa bbb", 7), ["aaa bbb"])
+        self.assertEqual(T.wrap_plain("aaa bbb ccc ddd", 11),
+                         ["aaa bbb ccc", "ddd"])
+
+    def test_a_cell_never_starts_with_a_mark_that_lands_on_its_neighbour(self):
+        """A combining mark has nothing to attach to at the front of a cell,
+        so the terminal draws it on the column to the left, which belongs to
+        somebody else. Session labels come from window titles, and a title
+        can start with anything."""
+        for width in range(1, 8):
+            for text in ("́̂monitor", "́監査 a long title",
+                         "́x", "́"):
+                with self.subTest(width=width, text=text):
+                    out = T.cell(text, width)
+                    self.assertFalse(
+                        out and unicodedata.combining(out[0]),
+                        f"cell({text!r}, {width}) begins with a combining mark")
+                    self.assertEqual(T.disp_width(out), width)
 
     def test_wrap_still_moves_on_a_word_wider_than_the_measure(self):
         """Without the `or not cur` guard the loop appends an empty line and
@@ -120,20 +144,72 @@ class RowGeometry(unittest.TestCase):
                          W.box_bot(inner, tail="↓ more")):
                 self.assertEqual(T.visible_len(line), inner + 4)
 
+    def test_a_box_edge_holds_the_measure_against_a_title_that_does_not_fit(self):
+        """The same rule, at the sizes where it has to do some work.
+
+        Above, the title and tail always fit and the edge only has to count.
+        A panel title is a project name and a tail is a scroll hint, so both
+        can be longer than the box: every branch that trims them is reached
+        only here, and an edge that overruns pushes the whole frame sideways
+        on one line and nowhere else.
+        """
+        long_title = "a project name that is far too long to fit in this box"
+        long_tail = "↓ a great deal more than there is room for"
+        for inner in [6, 10] + self.INNERS:
+            for title in ("", "t", long_title):
+                for tail in ("", "↓ more", long_tail):
+                    with self.subTest(inner=inner, title=len(title),
+                                      tail=len(tail)):
+                        self.assertEqual(
+                            T.visible_len(W.box_top(inner, title, tail)),
+                            inner + 4)
+                        self.assertEqual(
+                            T.visible_len(W.box_bot(inner, title, tail)),
+                            inner + 4)
+
 
 class Commands(unittest.TestCase):
     def test_chips_are_fixed_width_so_labels_line_up(self):
         for key in ("t", "O", "Esc", "q"):
             self.assertEqual(T.disp_width(T.strip_ansi(W.chip(key))), W.CHIP_W)
 
+    BITS = [("f", "front"), ("k", "orphans"), ("c", "theme"),
+            ("r", "refresh"), ("q", "quit")]
+
     def test_strip_always_keeps_the_way_out(self):
-        bits = [("f", "front"), ("k", "leftovers"), ("c", "theme"),
-                ("r", "refresh"), ("q", "quit")]
         for width in range(10, 60):
-            strip = W.fit_strip(bits, width)
+            strip = W.fit_strip(self.BITS, width)
             self.assertLessEqual(T.visible_len(strip), width)
             if strip:
                 self.assertIn("quit", T.strip_ansi(strip))
+
+    def test_strip_sheds_from_the_back_so_the_first_command_outlives_the_rest(self):
+        """Which commands go, not just how many.
+
+        The strip is ordered: the first pair is the one this screen is for
+        and the last is the way out. Keeping the width and the tail is
+        satisfied just as well by shedding from the front, which takes the
+        command the user came for and leaves the ones they did not.
+        """
+        labels = [lab for _, lab in self.BITS]
+        for width in range(10, 60):
+            kept = [lab for lab in labels
+                    if lab in T.strip_ansi(W.fit_strip(self.BITS, width))]
+            if not kept:
+                continue
+            with self.subTest(width=width):
+                self.assertIn(kept, [labels[:n] + labels[-1:]
+                                     for n in range(len(labels))],
+                              f"@{width} kept {kept}, which is not a run from "
+                              f"the front plus the way out")
+
+    def test_a_strip_that_fits_is_shown_whole(self):
+        """Shedding is for strips that do not fit. One that does, at exactly
+        the width it needs, has nothing to shed and a command dropped there
+        is a command dropped for nothing."""
+        whole = W.fit_strip(self.BITS, 999)
+        need = T.visible_len(whole)
+        self.assertEqual(W.fit_strip(self.BITS, need), whole)
 
     def test_panel_rows_are_exact_and_min_rows_pads(self):
         items = [("t", "rename all tabs", "rename"), ("q", "quit", "quit")]
@@ -141,6 +217,36 @@ class Commands(unittest.TestCase):
         self.assertEqual(len(lines), 7)  # top + 5 + bottom
         for line in lines:
             self.assertEqual(T.visible_len(line), 34)
+
+    LABELLED = [("a", "quit every orphan"), ("b", "rename all the tabs"),
+                ("c", "change this colour"), ("d", "close the window")]
+
+    def test_a_panel_measured_for_its_longest_label_shows_them_all(self):
+        """`longest_label` is how the desk decides a panel's width, and every
+        row is padded to the measure afterwards, so a panel that cuts its
+        labels is still a panel of exactly the right width with rows of
+        exactly the right length. The only thing that says otherwise is the
+        text a reader was supposed to be able to read.
+        """
+        widest = W.longest_label(self.LABELLED)
+        for columns in (1, 2):
+            width = columns * (W.CHIP_W + widest) + 2 * (columns - 1) + 4
+            body = "\n".join(T.strip_ansi(ln) for ln in
+                             W.panel(width, "Always", self.LABELLED,
+                                     columns=columns))
+            for _, label in self.LABELLED:
+                with self.subTest(columns=columns, label=label):
+                    self.assertIn(label, body,
+                                  f"{columns}-column panel of {width} cut it")
+
+    def test_a_borderless_panel_fits_the_width_it_was_given(self):
+        """The narrow layout has no border to overrun, which is exactly why
+        nothing else catches a row one column too wide: it is the terminal
+        edge it runs into, not a frame."""
+        for width in (W.TABLE_MIN, 45, 60):
+            for line in W.flat_panel(width, "Always", self.LABELLED):
+                with self.subTest(width=width):
+                    self.assertLessEqual(T.visible_len(line), width)
 
 
 class FrameAssembly(unittest.TestCase):
@@ -618,17 +724,52 @@ class TheWidthModelInDetail(unittest.TestCase):
         self.assertEqual(T.disp_width("~"), 1)
         self.assertEqual(T.disp_width("\x7f"), 0)
 
-    def test_emoji_outside_the_east_asian_table_still_take_two(self):
-        """These are Neutral by East Asian Width and two columns wide in
-        every terminal, which is why there is a range test after it."""
-        for ch in ("\U0001F680", "\U0001F300", "\U0001FAFF", "\U0001F004"):
+    def test_the_emoji_everyone_recognises_takes_two(self):
+        """Named characters, so a reader can check the answer by looking.
+
+        These do not reach the emoji range in `_char_w`: every one of them is
+        already W or F in the East Asian Width table on both interpreters
+        this is tested against, so they are answered by the branch above it.
+        The two tests below are the ones that reach the range, and they have
+        to find their characters rather than name them.
+        """
+        for ch in ("\U0001F680", "\U0001F300", "\U0001F004", "\U0001FA79"):
             with self.subTest(char=hex(ord(ch))):
                 self.assertEqual(T.disp_width(ch), 2)
+
+    def emoji_the_table_calls_narrow(self, lo, hi):
+        """Codepoints in a range that only the emoji fallback makes wide.
+
+        Which ones they are depends on the interpreter's Unicode version, so
+        they are found rather than written down. A character hardcoded here
+        was W on 3.9 and on 3.14, and the test that named the fallback never
+        reached it: deleting the whole range left the suite green.
+        """
+        found = [o for o in range(lo, hi + 1)
+                 if unicodedata.east_asian_width(chr(o)) not in ("W", "F")]
+        self.assertTrue(
+            found,
+            f"nothing in {hex(lo)}..{hex(hi)} is Neutral under Unicode "
+            f"{unicodedata.unidata_version}, so the emoji range in _char_w "
+            f"is now dead and should be deleted rather than left to rot")
+        return found
+
+    def test_an_emoji_the_width_table_calls_narrow_still_takes_two(self):
+        """The fallback's whole reason for being. Terminal draws these two
+        columns wide whatever the table says, and a tab title carrying one
+        skews every column to its right."""
+        found = self.emoji_the_table_calls_narrow(0x1F300, 0x1FAFF)
+        for o in (found[0], found[len(found) // 2], found[-1]):
+            with self.subTest(char=hex(o)):
+                self.assertEqual(T.disp_width(chr(o)), 2)
 
     def test_a_recent_emoji_past_the_older_block_still_takes_two(self):
         """U+1FA00 and up were added after Unicode 13, so a range that stops
         short of them measures a modern emoji as one column."""
-        self.assertEqual(T.disp_width("\U0001FA79"), 2)   # 🩹
+        found = self.emoji_the_table_calls_narrow(0x1FA00, 0x1FAFF)
+        for o in (found[0], found[-1]):
+            with self.subTest(char=hex(o)):
+                self.assertEqual(T.disp_width(chr(o)), 2)
 
     def test_an_ordinary_letter_takes_one(self):
         self.assertEqual(T.disp_width("workmap"), 7)

@@ -87,15 +87,23 @@ def cell(text: str, width: int, *, align: str = "left") -> str:
     width while still moving the cursor. Project names come from directory
     names and session labels from window titles, so this is the last point
     where either can still be text rather than instructions.
+
+    A combining mark at the front is dropped for the same reason. It has
+    nothing inside the cell to attach to, so the terminal draws it over
+    whatever occupies the column to the left: the rail glyph, or the last
+    character of the cell before. One cell putting a mark in another one is
+    the same class of problem as an escape moving the cursor.
     """
     text = "".join(" " if ch in "\t\n\r" else ch
                    for ch in text if (ch >= " " and ch != "\x7f") or ch in "\t\n\r")
+    lead = 0
+    while lead < len(text) and unicodedata.combining(text[lead]):
+        lead += 1
+    text = text[lead:]
     if width <= 0:
         return ""
     w = disp_width(text)
     if w > width:
-        if width == 1:
-            return "…"
         out = ""
         used = 0
         for ch in text:
