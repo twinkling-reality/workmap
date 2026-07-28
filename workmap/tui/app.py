@@ -240,14 +240,24 @@ class Desk:
                 rows.append((pid, s.cmds.get(pid) or s.label))
         if not rows:
             return []
-        out = [""]
+        # What the word means, here, where it is being acted on. The desk
+        # carries a legend saying it, and `_footer` returns this block
+        # instead of the legend, so the definition was on screen for as long
+        # as the reader was browsing and gone the moment they were asked.
+        # Same sentence `workmap kill -n` already prints above the same list.
+        why = "These have no Terminal window left to close:"
+        out = ["", f"{DIM}{cell(why, inner)}{RESET}"]
         for pid, cmd in rows[: self.PREVIEW_ROWS]:
             out.append(f"{DIM}{cell(f'{pid:>7}  {cmd}', inner)}{RESET}")
         hidden = len(rows) - self.PREVIEW_ROWS
         if hidden > 0:
-            # Say what the number counts, and where the whole list is. The
-            # footer cannot scroll, so this is the honest way to finish it.
-            more = f"+{hidden} more; `workmap kill -n` names them all"
+            # What the number counts, and how to reach the rest from here.
+            # It used to name `workmap kill -n` alone, which cannot be run
+            # from inside a full-screen program: a reader told there is more
+            # they cannot see, by a prompt they cannot leave, answers "no".
+            # The footer cannot scroll, so saying how to get out is the
+            # honest way to finish it.
+            more = f"+{hidden} more; press n and run `workmap kill -n`"
             out.append(f"{DIM}{cell(more, inner)}{RESET}")
         return out
 
@@ -425,13 +435,21 @@ class Desk:
                 # The follow-up belongs to the reason. Only one of the
                 # driver's failures is a permission problem, and these lines
                 # sent everyone to Automation whatever had gone wrong.
+                # Wrapped, not cut. This is the one screen whose whole job
+                # is an instruction, and the instruction is 65 columns while
+                # the panel is 62, so it arrived as "... > Automat..." at
+                # every terminal size. The word it lost was the name of the
+                # pane the reader has to go and find.
                 fix = getattr(self, "blocked_fix", "")
+                said = [f"{DIM}{ln}{RESET}"
+                        for ln in wrap_plain(f"{self.blocked}.", inner)]
+                said += [f"{DIM}{ln}{RESET}"
+                         for ln in wrap_plain(fix, inner)] if fix else []
                 return [
                     "",
                     f"{AMBER}{BOLD}Can't read Terminal{RESET}",
                     "",
-                    f"{DIM}{self.blocked}.{RESET}",
-                ] + ([f"{DIM}{fix}{RESET}"] if fix else []) + [
+                ] + said + [
                     f"{DIM}Press{RESET} {BOLD}r{RESET}{DIM} to try again.{RESET}",
                     "",
                 ], []
@@ -496,18 +514,28 @@ class Desk:
             return []
         if self.pending:
             return [""] + self._confirm_block(cols)
+        # Wrapped rather than cut. Every one of these is a sentence written
+        # to explain something, and at Terminal's own 80 columns they were
+        # all cut at about the point the explanation started: "Closed 2 of 3
+        # windows for acme-api. Terminal is asking about what's still run…"
+        # is the reader left with a window that would not close and a
+        # sentence that stops mid-word.
+        def said(text, colour):
+            return [f" {colour}{ln}{RESET}"
+                    for ln in wrap_plain(text, max(1, cols - 2))]
+
         if self.blocked and self.projects:
-            note = [f" {AMBER}{cell(self.blocked, max(0, cols - 2))}{RESET}"]
+            note = said(self.blocked, AMBER)
         elif self.advice and not self.message:
-            note = [f" {AMBER}{cell(self.advice, max(0, cols - 2))}{RESET}"]
+            note = said(self.advice, AMBER)
         elif self.message and self.projects:
-            note = [f" {GOOD}{cell(self.message, max(0, cols - 2))}{RESET}"]
+            note = said(self.message, GOOD)
         elif self.held:
             # Above the legend, because the legend explains a word that is on
             # screen and this explains something that is not. A desk with
             # nothing on it and a desk whose orphans are all inside a tmux
             # pane drew the same picture.
-            note = [f" {AMBER}{cell(self.held, max(0, cols - 2))}{RESET}"]
+            note = said(self.held, AMBER)
         elif self.bg_all:
             # The row above the commands was a blank line for spacing. It is
             # better spent saying what the word on those rows means: the first
@@ -515,7 +543,7 @@ class Desk:
             # was nowhere on it that said.
             legend = ("orphaned: still running, with no Terminal window left "
                       "to close")
-            note = [f" {DIM}{cell(legend, max(0, cols - 2))}{RESET}"]
+            note = said(legend, DIM)
         else:
             note = [""]  # one breath between the map and its commands
         return note + self._command_block(cols)

@@ -100,7 +100,7 @@
 <text x="34.84" y="374.00" fill="#585858" xml:space="preserve">──────────────────────────────────────────────────────────────</text>
 <text x="556.88" y="374.00" fill="#585858" xml:space="preserve">─</text>
 <text x="565.30" y="374.00" fill="#585858" xml:space="preserve">╯</text>
-<text x="26.42" y="393.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">orphaned: still running, with no Terminal window left to close                              </text>
+<text x="26.42" y="393.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">orphaned: still running, with no Terminal window left to close</text>
 <text x="18.00" y="412.00" fill="#585858" xml:space="preserve">╭</text>
 <text x="26.42" y="412.00" fill="#585858" xml:space="preserve">─</text>
 <text x="43.26" y="412.00" fill="#c8ccd4" opacity="0.55" xml:space="preserve">Always</text>

@@ -334,6 +334,26 @@ class FrameAssembly(unittest.TestCase):
         self.assertIn("Can't read Terminal", text)
         self.assertNotIn("Nothing open right now", text)
 
+    def test_the_way_out_of_a_blocked_desk_survives_the_panel(self):
+        """This screen is one instruction, and the instruction did not fit.
+
+        `AUTOMATION_FIX` is 65 columns and the panel's inner measure is 62,
+        capped by `FRAME_MAX`, so widening the window does not help: it
+        arrived as "... > Privacy & Security > Automat…" at 80, 90, 100 and
+        120 columns alike. The word it lost was the name of the pane the
+        reader has to go and find, on the one screen where nothing else on
+        it is any use to them.
+        """
+        from workmap.drivers.apple_terminal import AUTOMATION_FIX
+        for cols in (80, 90, 120):
+            d = self.in_state("blocked")
+            d.blocked_fix = AUTOMATION_FIX
+            text = " ".join(T.strip_ansi(x) for x in self.render(d, cols, 24))
+            with self.subTest(cols=cols):
+                self.assertNotIn("…", text, "cut the instruction short")
+                for word in AUTOMATION_FIX.rstrip(".").split():
+                    self.assertIn(word, text, f"lost {word!r} at {cols}")
+
     def test_nameless_project_is_labelled_not_blank(self):
         text = " ".join(T.strip_ansi(x)
                         for x in self.render(self.desk(), 100, 30))
