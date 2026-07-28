@@ -779,15 +779,24 @@ class TheLogCommand(unittest.TestCase):
         return out.getvalue()
 
     def test_it_shows_the_newest_and_not_the_oldest(self):
-        self.write(30)
+        """Written without outcomes on purpose. With every kill paired, the
+        window read back holds exactly `limit` intents, so the newest slice
+        and the oldest slice are the same list and the assertion cannot
+        fail whichever end the code takes."""
+        self.write(20, with_outcome=False)
         body = self.shown(5)
-        self.assertIn("orphans on p29", body)
-        self.assertNotIn("orphans on p0 ", body)
+        self.assertIn("orphans on p19", body)
+        self.assertNotIn("orphans on p10 ", body)
 
-    def test_every_intent_shown_is_paired_with_its_outcome(self):
-        """Each kill is two records, so reading `limit` of them gets half as
-        many pairs and the rest read as kills that never got as far as
-        signalling. Nothing was wrong with those kills."""
+    def test_it_shows_as_many_kills_as_it_was_asked_for(self):
+        """Each kill is two records, so a window of `limit` records holds
+        half as many kills as the reader asked to see. The output looks
+        perfectly ordinary and is missing most of it."""
+        self.write(20)
+        body = self.shown(5)
+        self.assertEqual(body.count("orphans on p"), 5)
+
+    def test_every_kill_it_shows_is_paired_with_its_outcome(self):
         self.write(20)
         body = self.shown(5)
         self.assertNotIn("did not get as far", body)
@@ -800,8 +809,23 @@ class TheLogCommand(unittest.TestCase):
         self.assertIn("did not get as far", self.shown(5))
 
     def test_asking_for_none_shows_none(self):
+        """Two guards refuse this, one here and one in `audit.read_recent`,
+        because `lines[-0:]` is the whole list rather than none of it. Each
+        is checked on its own: with the other one standing, neither can be
+        shown to matter."""
         self.write(3)
         self.assertNotIn("orphans on", self.shown(0))
+
+    def test_the_guard_here_holds_even_if_the_log_hands_over_everything(self):
+        from workmap import audit
+        self.write(3)
+        every = audit.read_recent(100)
+        self.assertTrue(every, "premise of this test")
+        with mock.patch.object(cli.audit, "read_recent", return_value=every):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                cli.print_log(0)
+        self.assertNotIn("orphans on", out.getvalue())
 
     def test_a_word_where_the_number_goes_is_not_a_traceback(self):
         """`work` captures stdout, so a stack trace is what the user gets

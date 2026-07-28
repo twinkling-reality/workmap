@@ -402,6 +402,29 @@ class WhatTheRecordActuallySays(unittest.TestCase):
         self.assertTrue(self.lines()[0]["at"].startswith("2026-07-27T13:45:05"),
                         self.lines()[0]["at"])
 
+    def test_two_kills_in_the_same_millisecond_get_different_ids(self):
+        """`workmap log` pairs an intent to its outcome by this id, so two
+        records sharing one overwrite each other: the log shows fewer kills
+        than happened, and can file one kill's outcome under another kill's
+        intent. Twenty in a loop came back as two."""
+        ids = [audit.record_intent("orphans:p%d" % i, self.TARGETS,
+                                   dry_run=True) for i in range(20)]
+        self.assertEqual(len(set(ids)), 20)
+
+    def test_the_id_still_carries_the_process_that_wrote_it(self):
+        event = audit.record_intent("orphans:all", self.TARGETS, dry_run=True)
+        self.assertIn(str(os.getpid()), event)
+
+    def test_asking_for_no_records_gets_none_rather_than_all_of_them(self):
+        """`lines[-0:]` is the whole file, not none of it, so this needs a
+        guard. `workmap log 0` has one of its own, and with that one standing
+        this cannot be shown to matter, so it is checked here on its own."""
+        for i in range(3):
+            audit.record_intent("orphans:p%d" % i, self.TARGETS, dry_run=True)
+        self.assertEqual(audit.read_recent(0), [])
+        self.assertEqual(audit.read_recent(-1), [])
+        self.assertEqual(len(audit.read_recent(2)), 2)
+
     def test_the_first_kill_on_a_machine_is_still_recorded(self):
         """The state directory does not exist until something writes to it,
         so a first run that cannot create it logs nothing at all, and the one

@@ -567,6 +567,69 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
                 self.assertEqual(self.scroll_hint(frame), [])
 
 
+class TheWidthModelInDetail(unittest.TestCase):
+    """Each rule in `_char_w`, on a character that exercises only that rule.
+
+    The three cases at the top of this file are a real CJK string, a real
+    emoji and a precomposed "é", and between them they never reach the
+    combining-mark branch, the fullwidth branch or the control branch. Every
+    tab title in the tool goes through this, and a wrong answer skews the
+    column the eye follows down the page.
+    """
+
+    def test_a_combining_mark_takes_no_column_of_its_own(self):
+        """Decomposed, not precomposed: "e" then U+0301 is two codepoints
+        drawn in one column, and "é" as a single codepoint never asks."""
+        self.assertEqual(T.disp_width("é"), 1)
+        self.assertEqual(T.disp_width("à́̂"), 1)
+
+    def test_a_fullwidth_form_takes_two(self):
+        """East Asian Width F, which is a different class from the W that
+        ordinary CJK gets and was reached by nothing."""
+        self.assertEqual(T.disp_width("ＡＢ"), 4)   # ＡＢ
+        self.assertEqual(T.disp_width("監査"), 4)   # 監査, class W
+
+    def test_a_control_character_takes_none(self):
+        self.assertEqual(T.disp_width("\x00\x1b\x7f"), 0)
+        self.assertEqual(T.disp_width("a\x7fb"), 2)
+
+    def test_a_tilde_is_one_column_and_del_is_none(self):
+        """They are next to each other in the table, so a boundary moved by
+        one swaps the answers for both."""
+        self.assertEqual(T.disp_width("~"), 1)
+        self.assertEqual(T.disp_width("\x7f"), 0)
+
+    def test_emoji_outside_the_east_asian_table_still_take_two(self):
+        """These are Neutral by East Asian Width and two columns wide in
+        every terminal, which is why there is a range test after it."""
+        for ch in ("\U0001F680", "\U0001F300", "\U0001FAFF", "\U0001F004"):
+            with self.subTest(char=hex(ord(ch))):
+                self.assertEqual(T.disp_width(ch), 2)
+
+    def test_a_recent_emoji_past_the_older_block_still_takes_two(self):
+        """U+1FA00 and up were added after Unicode 13, so a range that stops
+        short of them measures a modern emoji as one column."""
+        self.assertEqual(T.disp_width("\U0001FA79"), 2)   # 🩹
+
+    def test_an_ordinary_letter_takes_one(self):
+        self.assertEqual(T.disp_width("workmap"), 7)
+
+    def test_a_zero_width_cell_is_empty_rather_than_an_ellipsis(self):
+        """A column with no room left has to disappear, not spend its one
+        remaining place saying there was something there."""
+        self.assertEqual(T.cell("anything", 0), "")
+        self.assertEqual(T.cell("anything", -3), "")
+
+    def test_a_one_column_cell_is_exactly_one_column(self):
+        self.assertEqual(T.disp_width(T.cell("anything", 1)), 1)
+
+    def test_the_ansi_pattern_matches_a_private_mode_sequence(self):
+        """`\\033[?25l` hides the cursor and is written on every frame. Left
+        in, it is counted as five columns of text that are not there."""
+        self.assertEqual(T.strip_ansi("\033[?25la\033[?25h"), "a")
+        self.assertEqual(T.visible_len("\033[?25lab"), 2)
+
+
 class ReadingAKey(unittest.TestCase):
     """The escape sequences, which are the only keys that arrive as more
     than one byte and the only ones that can be told apart wrongly."""

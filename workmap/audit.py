@@ -84,13 +84,28 @@ def _trim_if_huge(path: Path) -> None:
         pass
 
 
+# Two records written in the same millisecond by the same process used to get
+# the same id, and `workmap log` pairs intents to outcomes by id: colliding
+# records overwrite each other, so the log showed fewer kills than happened
+# and could file one kill's outcome under another's intent. Twenty in a loop
+# came back as two. A counter costs nothing and the id only has to be unique,
+# not meaningful; the timestamp is still in there for reading by eye.
+_event_seq = 0
+
+
+def _next_event_id() -> str:
+    global _event_seq
+    _event_seq += 1
+    return f"{int(time.time() * 1000)}-{os.getpid()}-{_event_seq}"
+
+
 def record_intent(reason: str, targets: list[dict], *, dry_run: bool) -> str:
     """Note what is about to be signalled, before anything is signalled.
 
     Returns an id that ties this to the outcome record. `targets` is one dict
     per pid: {"pid", "cmd", "project", "label"}.
     """
-    event_id = f"{int(time.time() * 1000)}-{os.getpid()}"
+    event_id = _next_event_id()
     _write({
         "event": "intent",
         "id": event_id,
