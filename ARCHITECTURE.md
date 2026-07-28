@@ -433,6 +433,15 @@ again.
   from one that applied and survived, so a spec that matched nothing can never
   be counted as either.
 
+  `killable_pids` has a second one, and it is worth naming because it reads
+  like a hole and is not. Relaxing `pid > 1` to `pid >= 1` survives every
+  test, including the one that asserts pid 1 is refused, because the same
+  line also checks `pid not in forbidden` and `forbidden` is built containing
+  1. The two guards are deliberately redundant, so neither can be shown to
+  matter by removing the other. No test can close this one. Deleting the
+  redundancy to make it killable would trade a real protection for a better
+  mutation score.
+
 ### The one surface nothing could test, and what was done about it
 
 `close_windows`, `set_window_titles` and `place_windows` are the only calls in
