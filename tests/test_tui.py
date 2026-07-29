@@ -533,6 +533,51 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
         self.assertIn("3", said, "stopped saying what the key actually did")
         self.assertIn("Terminal's titles changed", said)
 
+    def test_O_says_when_macos_would_not_let_the_windows_move(self):
+        """`O` lays out every project and is a separate branch from `o`, with
+        its own message. Testing one and not the other is how the desk came to
+        have two ways of saying the same thing and only one of them true."""
+        d = bare_desk()
+        d.projects = [proj("seorak", "Ocean",
+                           [sess("window", "claude", 90, wid=11)]),
+                      proj("api", "Grass",
+                           [sess("window", "shell", 50, wid=21)])]
+        d.mem, d.tracked, d.bg_all = {}, 140, 0
+        d.profiles, d.expanded = ["Ocean", "Grass"], set()
+        d.cursor, d.scroll, d.color_cursor = -1, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        with mock.patch.object(tui.actions, "organize_all",
+                               return_value={"ok": True, "projects": 2,
+                                             "windows": 2, "placed": 0,
+                                             "stuck": 2}), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list("O")
+        said = T.strip_ansi(d.message)
+        self.assertIn("2 projects", said, "stopped saying what it laid out")
+        self.assertIn("System Settings", said)
+
+    def test_O_says_only_what_it_did_when_everything_moved(self):
+        d = bare_desk()
+        d.projects = [proj("seorak", "Ocean",
+                           [sess("window", "claude", 90, wid=11)])]
+        d.mem, d.tracked, d.bg_all = {}, 90, 0
+        d.profiles, d.expanded = ["Ocean"], set()
+        d.cursor, d.scroll, d.color_cursor = -1, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        with mock.patch.object(tui.actions, "organize_all",
+                               return_value={"ok": True, "projects": 1,
+                                             "windows": 1, "placed": 1,
+                                             "stuck": 0}), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list("O")
+        said = T.strip_ansi(d.message)
+        self.assertIn("1 project", said)
+        self.assertNotIn("macOS", said)
+
     def test_o_says_when_macos_would_not_let_the_windows_move(self):
         """The quietest failure in the tool. `o` painted, retitled and
         reported a layout while every window stayed where it was, because

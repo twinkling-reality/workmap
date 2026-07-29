@@ -88,6 +88,24 @@ class TellingThemTerminalsSettingsWereChanged(unittest.TestCase):
         actions.ensure_titles()
         self.assertEqual(actions.take_title_notice(), "")
 
+    @unittest.skipIf(os.geteuid() == 0, "root can read an unreadable directory")
+    def test_a_state_directory_it_cannot_read_repeats_rather_than_drops(self):
+        """`Path.exists()` swallows "no such file" and "not a directory" and
+        answers False, but it re-raises a permission error rather than
+        guessing. Unhandled, that ends `o` with a traceback in place of a
+        layout, on a machine whose only fault is a state directory somebody
+        chmodded."""
+        shut = Path(self.tmp.name) / "shut"
+        shut.mkdir()
+        shut.chmod(0o000)
+        self.addCleanup(shut.chmod, 0o700)
+        with mock.patch.object(actions.audit, "state_dir",
+                               return_value=shut / "state"):
+            actions.ensure_titles()
+            self.assertTrue(actions.take_title_notice())
+            actions.ensure_titles()
+            self.assertTrue(actions.take_title_notice())
+
     def test_a_state_directory_it_cannot_write_repeats_rather_than_drops(self):
         """Then we cannot show we ever said it. For a disclosure the honest
         direction to fail in is saying it twice, not never."""
