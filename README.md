@@ -90,7 +90,9 @@ Terminal's built-in profiles, and turns off the two bits Terminal adds around
 it, "window size" and "shell path". Otherwise the name workmap gives a window
 is either not shown at all or lost between the shell path and `80x24`. It's
 the one thing workmap changes outside its own files, it happens once per run,
-and any of it goes back in Terminal > Settings > Profiles > Window.
+and any of it goes back in Terminal > Settings > Profiles > Window. workmap
+says so on screen the first time it does it, so you do not have to have read
+this paragraph to find out.
 
 ## Use
 
