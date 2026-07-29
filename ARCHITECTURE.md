@@ -395,563 +395,187 @@ always true: five files defined classes below their `if __name__` guard, which
 skipped 38 tests. `test_scan.EveryTestInAFileActuallyRuns` now fails if it
 comes back.
 
-## What the suite was measured against, and what it still does not catch
+## Making sure the tests can fail
 
-A passing suite is not evidence that a test can fail. The way to find out is
-to change the code on purpose and see whether anything notices, so every
-module outside the two redesigned last time was put through that: copy the
-repository, apply one textual change, run all of it, put the change back,
-record whether anything went red. Mutations that flip a decision, never ones
-that break syntax, because a syntax error is caught by everything and proves
-nothing.
+A passing suite is not evidence that a test can fail. Two things are used to
+find out whether the one above is any good.
 
-**398 of them, and 258 survived.** The survivors were not spread evenly. They
-sat almost entirely in the places where being wrong costs a process, for one
-recurring reason: the fixtures were too small to tell a scoped action from an
-unscoped one. Every kill fixture put orphans on exactly one project, so
+**Mutation testing.** Copy the repository, apply one textual change that flips
+a decision, run everything, put it back, record whether anything went red. Only
+changes that are still valid code, never ones that break syntax, since a syntax
+error is caught by everything and proves nothing. A harness distinguishes three
+answers, and the third is why it exists: killed, survived, and *the text never
+matched*. A spec that matched nothing can never be counted as a hole, which is
+the failure mode of every mutation run done by hand.
+
+**Coverage under `trace`**, counted against executable lines taken from each
+module's AST rather than from what ran, so a line under a false guard still
+counts as uncovered. It is the weaker of the two and it is kept because the two
+find different things. Coverage names lines nothing reaches; mutation names
+lines everything reaches and nothing checks the result of.
+
+Both are run from a directory outside the repository, along with the written
+reason for every mutation still open. `tools/README.md` says where.
+
+### What this keeps finding
+
+The same few shapes, over and over, in a codebase where being wrong costs
+somebody a process or a window. They are worth knowing before adding a test
+here, because every one of them passed review first.
+
+**A fixture too small to tell two behaviours apart.** The largest single cause.
+Every kill fixture put orphans on exactly one project, so
 `background_sessions(name)` and `background_sessions(None)` returned the same
-list and six separate mutations widening a kill to the whole desk all passed.
+list, and six separate changes widening a kill to the whole desk all passed.
 Every TUI fixture gave its window sessions no pids, so arming the orphans and
-arming everything produced the same list. A fixture that cannot distinguish
-two behaviours is not a weak test, it is not a test.
+arming everything produced the same list. A fixture that cannot distinguish two
+behaviours is not a weak test, it is not a test. This is still the one to watch
+for: it has been reintroduced by test-writing that was aimed squarely at
+closing it, more than once.
 
-What that found, all of it now closed and each closure re-checked by
-re-applying the mutation:
+**A stub that answers for the thing it is standing in for.** Every test of the
+driver hands `_osascript` a canned string, which checks the script workmap
+builds and not what Terminal does with it. The query the whole desk is built
+from was read by no test at all, and three one-word changes to it emptied or
+misattributed the desk while everything stayed green. A test that replaces the
+function it claims to check is the same shape: `q` is the way out of a
+full-screen program, and the only test that mentioned it replaced the handler
+with `key != "q"`, so the stub was what knew.
 
-- `workmap kill <project>` could signal every other project's orphans, and so
-  could the desk's `s` key. Nothing compared the pids it was given with the
-  pids of the project named.
-- The kill prompt could name one set of processes and hand a different one to
-  `kill_sessions`, including the complement: every live Terminal window rather
-  than the orphans it asked about.
-- The AppleScript the desk is built from was read by no test at all. Every
-  test stubbed `osascript` and handed the parser a canned string, so the query
-  itself was unchecked, and three one-word changes to it emptied or
-  misattributed the desk while the suite stayed green. On this machine every
-  window holds exactly one tab, so dropping "the last tab of each window"
-  drops the whole desk.
-- `killable_pids()`, the last check before `os.kill`, was patched out by every
-  test of the kill path, so it ran in the suite exactly never. It is what
-  refuses a negative pid, which signals a whole process group.
-- The audit log's rotation was executed by nothing. Keeping the wrong end of
-  the file, losing the trailing newline the next record needs, or renaming the
-  log out of existence were all invisible.
-- `main()` was never called the way the installed binary calls it, so reading
-  `sys.argv` instead of `sys.argv[1:]` broke every real invocation and no test.
-- `work` was checked for parsing and never run. It is now run in both zsh and
-  bash against a stub `workmap`, which is what catches an unquoted `cd` into a
-  project directory with a space in its name.
-- Setup's prompts promised one thing and could do another: Enter on "(Enter =
-  skip)" could edit a shell startup file, and Enter on "Use these? (Enter =
-  yes)" could wipe the roots it was showing.
+**A prompt that promises one thing and does another.** Enter on "(Enter =
+skip)" could edit a shell startup file; Enter on "Use these? (Enter = yes)"
+could wipe the roots it was showing. The label and the behaviour are now one
+check rather than two, because checking each separately passes when they
+disagree.
 
-### The second round, measured against the first
+**A write that is accepted and discarded.** Terminal takes a request to close a
+window with something running in it and puts a sheet on it instead; macOS
+tiling takes a request to move a window and throws it away. Neither raises. See
+"Reporting what actually happened" below, which is the rule both produced.
 
-The 398 mutations were kept rather than thrown away, so the next round could
-be measured instead of asserted. Re-running the 258 survivors against the
-suite as it stood after that first round of test-writing, **53 of them died**.
-That is what a round of writing tests against a list of known holes actually
-closes, and it is a smaller number than it feels like from the inside.
+**A layer tested from underneath and never from above.** `kill_background` was
+pinned to the project it was given, and nothing drove `workmap kill <project>`
+through `cli.main` to check the name reached it. Ten changes to the command's
+own handling survived, including one that signalled every project's orphans.
 
-That round took the 205 that were left, worst first, where worst means "being
-wrong here costs a process". **118 more died**, so 171 of the original 258
-were caught and 85 remained, each one enumerated with its reason.
+### Reporting what actually happened
 
-### The third round, measured against the second
+Three calls change a window somebody is working in, and two of them can be
+refused without an error. The rule that came out of that is the one worth
+carrying to any fourth: **a driver call that changes a window reports what
+changed, measured, not what it was asked to change.**
 
-Re-running those 85 against HEAD before writing anything new: **0 died, 0
-BAD_SPEC**. Nothing had closed by collateral. This round closed **35** of
-them, proven by re-applying each mutation to a copy with the new tests in
-place. 206 of the original 258 now die and **50 remain**, enumerated at the end of that round and since reduced; see the fourth round.
+`close_windows` asks which of the given windows are open, closes, and asks
+again, returning the difference. It counts a difference and not a headcount
+because ids come off the last refresh: a window somebody closed by hand between
+the refresh and the keypress is an id that was already gone, and counting
+survivors alone reported it as one workmap closed. Terminal keeps answering for
+a closed window until it reaps it, with `exists` true and no tabs, so having a
+tab is the test for open. That is the same definition that puts a window on the
+desk map: one rule, three places.
 
-What closed, in the order that mattered:
+`place_windows` does the same thing for the same reason. macOS window tiling
+accepts `set bounds`, routes it to the frame the window would return to if it
+were untiled, and keeps reporting the tiled frame, with nothing raised
+anywhere. Measured on a tiled window, both through the driver and by hand:
+`0,69,1728,1117` before, `0,69,1728,1117` after; an untiled window accepted the
+same write and moved. Until this was found, `organize` reported a layout that
+had not happened.
 
-- **Enter's label and Enter's behaviour are now the same check.** Three setup
-  prompts each checked the label and the behaviour and never checked them
-  against each other, so `enter_does="no"` while Enter kept the roots still
-  passed. The rest of `setup.py`'s 14 open mutations closed with it: the
-  closing example, `none`, the agent table compared by value, tilde expansion.
-- **Colours that reach the screen.** `paint` was looking up the project's
-  colour and then painting Basic; `organize-all` was painting every project
-  the first one's colour. Both are writes to somebody's windows.
-- **The confirm strip on a short terminal.** The question naming what `y`
-  will signal can no longer disappear, ordinary keys are not offered while a
-  kill is armed, and the full panel keeps its budget exemption at 80x24.
-  Arming with an empty list clears the previous armed set rather than keeping
-  it.
-- **A long label cannot eat the orphaned tag**, and `wrap_plain` cannot hang
-  on a word wider than the panel.
-- **The private install path.** The README led with `uv tool install
-  git+https://…`, which fails for anyone without access to a private repo.
-  It now leads with clone and `./install.sh`.
+A window counts as placed if its bounds changed **or** if it was already at the
+rectangle it was asked for. Holding the answer to the requested rectangle would
+be wrong, and the measurement says why: Terminal keeps the size it is given and
+slides the origin to keep the window on screen, so asking for `50,10,700,400`
+under a 36 pixel menu bar answers `50,33,700,423`, the same height moved down.
+That is a window that moved.
 
-The live write-path test stayed gated in this round; a later round ran it
-against a real Terminal, see below.
+### The tests that need a real Terminal
 
-Four things came out of it that were not on the list:
+Two files are skipped unless asked for, because both do something to the
+machine they run on.
 
-- **The layer below was tested and the layer above was not.** `kill_background`
-  was pinned to the project it was given, and nothing drove `workmap kill
-  <project>` through `cli.main` to check the name reached it. Ten mutations of
-  the command's own kill and log handling survived, including one that ignored
-  the project name and signalled every project's orphans. The fixtures were
-  the same shape as the ones the first round had already found and fixed one
-  layer down: one project, so scoped and unscoped were the same list.
-- **A pid nothing had identified was signalled anyway.** The anti-recycling
-  guard compares a start time recorded at scan against one read immediately
-  before the signal. A pid with no recorded start had nothing to compare
-  against and was let through, which is the one case the guard exists for.
-  It is now spared, and the audit log says which of the three reasons applied.
-- **Two kills in the same millisecond shared one audit id.** The id was
-  `milliseconds-pid`, and `workmap log` pairs an intent to its outcome by it,
-  so colliding records overwrite each other. Twenty kills in a loop came back
-  as two. Found by a test that expected five and got two.
-- **The coverage report was wrong about every package.** `trace` caches its
-  keep-or-skip verdict under the module name, and every `__init__.py` in the
-  interpreter is called `__init__`, so the first one seen under `sys.prefix`
-  made every later one invisible. It had been labelled "not recorded by trace"
-  and left. It is a one-line fix and the files are at 100%.
+`WORKMAP_LIVE_APPLESCRIPT=1` compiles the injection payload through the real
+AppleScript parser. The hermetic tests around escaping encode a belief about
+how AppleScript reads a string literal, and that belief is worth checking
+against the parser itself.
 
-And one thing worth saying plainly: two of the survivors here were found by
-fixtures **this round** wrote that were too small, in exactly the way the
-first round documented. A desk whose live windows carry no pids cannot tell
-"quit the orphans" from "quit every session", and the test passed against
-both until the windows were given processes.
+`WORKMAP_LIVE_WRITE=1` runs the three window-changing calls against a real
+Terminal, because a script can be well formed, escape every name correctly, and
+still address the wrong window, and no stub can tell you that. It never acts on
+a window it did not create: it asks Terminal which window it just opened, by a
+title unique to that call, treats every id that existed beforehand as
+untouchable, and ends by checking each of those still exists with the bounds it
+began with. That last check is the point of the file.
+
+Both are opt-in rather than part of the run because the machines this is
+developed on have live agent sessions in their windows, and a suite that can
+close one is a suite nobody will run. Run them without the audit guard on
+`PATH`, since `_osascript` resolves `osascript` through `PATH`.
+
+Three things worth knowing before running the write path, all measured:
+
+- Opening a window brings Terminal to the front, which puts the menu bar back,
+  and a full-height window then slides down by its height and back again over a
+  couple of seconds. A fixed pause is a guess about that and guessed wrong in
+  both directions on consecutive runs, so the baseline waits for three
+  consecutive identical readings instead.
+- A window can drop out of an enumeration and return, so a window that looks
+  gone is asked about twice before the driver is accused of closing it.
+- On a Mac that is tiling the window the test opens, the half of the placement
+  test that watches a window move cannot run. It says so on stderr rather than
+  passing quietly, and what it does check there is that a reported nought means
+  a window that did not move.
 
 ### Left open, on purpose
 
-These survived and are not worth a test, which is a different claim from "not
-a bug". Each is written down so the next person does not have to find it
-again.
+These survive mutation and are not worth a test, which is a different claim
+from "not a bug". Each is written down so the next person does not have to find
+it again.
 
-- **Mutations of `layout.py` and `themes.py` geometry.** A wrong rectangle
-  makes the screen ugly. Nothing there can signal a process, close a window it
-  was not asked about, or misreport what happened, and pinning exact pixel
-  arithmetic would fail on the next display somebody plugs in.
-- **The `organize` family's exact placement.** Which window lands in which
-  cell is checked for non-overlap and for staying on screen, and beyond that
-  it is a preference. The tests that would pin it are tests of a layout
-  opinion.
-- **Error-path text in `drivers/apple_terminal.py`.** Most of the uncovered
-  lines there are the branches that turn an `osascript` failure into a
-  sentence. The failures are real and the sentences are checked; which of two
-  near-identical phrasings comes back for a given error code is not.
+- **Geometry in `layout.py` and `themes.py`.** A wrong rectangle makes the
+  screen ugly. Nothing there can signal a process, close a window it was not
+  asked about, or misreport what happened, and pinning exact pixel arithmetic
+  would fail on the next display somebody plugs in.
+- **The `organize` family's exact placement.** Which window lands in which cell
+  is checked for non-overlap and for staying on screen, and beyond that it is a
+  preference. The tests that would pin it are tests of a layout opinion.
+- **Error-path text in `drivers/apple_terminal.py`.** Most of what is uncovered
+  there turns an `osascript` failure into a sentence. The failures are real and
+  the sentences are checked; which of two near-identical phrasings comes back
+  for a given error code is not.
 - **`demo.py` beyond its sandbox.** What matters is that it cannot touch the
-  real home or a real process, and that is checked. The rest of it is a
-  scripted walkthrough whose only reader is a person watching it.
-- **Equivalent mutations.** Some survivors change nothing: widening "the top
-  of the process tree" from pid 0 or 1 to also include pid 2 survives because
-  pid 2 is never a parent on macOS. These are recorded as equivalent rather
-  than as holes, and the harness distinguishes a mutation that did not apply
-  from one that applied and survived, so a spec that matched nothing can never
-  be counted as either.
+  real home or a real process, and that is checked. The rest is a scripted
+  walkthrough whose only reader is a person watching it.
+- **Equivalent changes.** Some cannot alter behaviour, so no test can close
+  them. Widening "the top of the process tree" from pid 1 to pid 2 survives
+  because pid 2 is never a parent on macOS.
 
-  `killable_pids` has a second one, and it is worth naming because it reads
-  like a hole and is not. Relaxing `pid > 1` to `pid >= 1` survives every
-  test, including the one that asserts pid 1 is refused, because the same
-  line also checks `pid not in forbidden` and `forbidden` is built containing
-  1. The two guards are deliberately redundant, so neither can be shown to
-  matter by removing the other. No test can close this one. Deleting the
-  redundancy to make it killable would trade a real protection for a better
-  mutation score.
+  `killable_pids` has one worth naming, because it reads like a hole and is
+  not. Relaxing `pid > 1` to `pid >= 1` survives every test, including the one
+  asserting pid 1 is refused, because the same line also checks
+  `pid not in forbidden` and `forbidden` is built containing 1. The two guards
+  are deliberately redundant, so neither can be shown to matter by removing the
+  other. Deleting the redundancy to make it killable would trade a real
+  protection for a better score.
 
-### The one surface nothing could test, and what was done about it
+### What coverage still cannot see
 
-`close_windows`, `set_window_titles` and `place_windows` are the only calls in
-workmap that change a window you are working in, and until now they were the
-part of the driver never run against Terminal at all. Every test of them hands
-`_osascript` a canned string, which checks the script workmap builds and not
-what Terminal does when it arrives. A script can be well formed, escape every
-name correctly, and still address the wrong window, and no stub can tell you
-that: a stub answers for the window you asked about whether or not the real
-call would have.
+`__main__.py` reports 0%, because the only way to run it is `python3 -m
+workmap`, which happens in a child process that `trace` is not watching. The
+test that covers it is in `tests/test_install.py`.
 
-`tests/test_live_write_path.py` closes it, and is skipped unless you set
-`WORKMAP_LIVE_WRITE=1`, because running it opens and closes a Terminal window.
-It never acts on a window it did not create. It records every window id that
-exists before it starts, refuses to pass any of them to the driver, operates
-only on the one it opened, and ends by checking that each of the others still
-exists with the bounds it began with. That last check is the point of the
-file. It is the property that matters and the one a stub cannot answer.
+`global` and `nonlocal` are not counted as executable. They are statements to
+the parser and nothing to the compiler: they change how a name is resolved and
+emit no bytecode, so `dis.findlinestarts` never yields their line and `trace`
+cannot record one. Counting them held four lines permanently uncovered in a
+package that uses them for module-level caches.
 
-It is opt-in rather than part of the run because the machines this is
-developed on have live agent sessions in their windows, and a suite that can
-close one is a suite nobody will run. Run it on a machine you are not working
-on, without the audit guard on `PATH`, since `_osascript` resolves `osascript`
-through `PATH`.
+### Changes you can make that no test will catch
 
-### The fourth round, measured against the third
-
-Re-running the open 50 against HEAD before writing anything new: **0 died, 0
-BAD_SPEC**. This round closed **11** of them, each proven by re-applying the
-mutation to a copy. 217 of the original 258 now die and **39 remain**,
-enumerated below.
-
-What closed:
-
-- **Audit trim actually keeps half the ceiling.** Patching `KEEP_BYTES` and
-  `MAX_LINES` in every trim test had left `// 4000`, `MAX_LINES = 1`, and
-  trimming to `MAX_BYTES` free. The suite now pins the half-ceiling ratio,
-  that a trim lands back under the half, and that the line ceiling is not one.
-- **`organize-all` geometry that costs a placement.** Empty projects no longer
-  take a cell; cell width and height follow the grid's columns and rows; and
-  projects are indexed row-major. Checked against a five-project desk so a
-  non-square grid can put a region off-screen when any of those are wrong.
-- **A failed `devstack` cannot raise past the orphan cleanup.** The old mock
-  returned a failed process without honouring `check=`, so `check=True` still
-  passed. The mock now raises `CalledProcessError` the way a real
-  `subprocess.run` would.
-- **An unparseable `lsof` pid line clears the current pid.** The fixture that
-  hid this put the stolen path on a pid that already had a cwd; `cur_pid not
-  in out` then made the bug invisible.
-- **Project suggestions from a fragment alone.** `acme` is close enough to
-  `acme-web` that edit distance found it while both containments were required,
-  and `assertIn("acme-web", said)` passed for `my-acme-web-checkout` because the
-  typed name already contained the word. Fuzzy matching is stubbed out and
-  the suggestion line is what is checked.
-- **TAB records need the separator, and a bare fourth field is not a
-  profile.** Malformed listing lines no longer become sessions.
-
-One near miss: a row-major placement test that assumed a 2x3 grid for five
-windows killed a layout preference that was meant to stay open. The expected
-shape now comes from `_grid_shape` itself, so only the indexing is pinned.
-
-### `WORKMAP_LIVE_WRITE=1`, run twice
-
-First against a Terminal set to confirm before closing, then against one that
-is not. Both runs were on this machine with the audit guard off `PATH` and
-eight windows of live work open. Both times the original eight were still
-there afterwards with their ids, bounds and titles unchanged, and neither
-`~/.config/workmap/projects.json` nor the kill log moved.
-
-The first run proved `set_window_titles` and `place_windows` against a window
-the test created, and could not finish the close. The confirmation sheet left
-that window on screen while `close_windows` reported it closed, and reported
-it closed again on a second close of the same id.
-
-The second run, with "Prompt before closing" set to Never, is green on all
-nine cases. Getting there cost three fixes, and the sheet was not any of
-them.
-
-- **`close_windows` was counting the wrong thing.** It asked which of the ids
-  were still open afterwards and called the rest closed. An id that was
-  already gone is one of the rest. Ids come off the last refresh, so a window
-  the reader closed by hand between the refresh and pressing `w` was reported
-  as one workmap closed. It now asks what was open *before* as well and
-  counts the difference. Making the count a subtraction also made it
-  checkable without a Terminal for the first time: the already-gone case is a
-  canned pair of answers, where before there was nothing to compare against.
-- **The test took its baseline before opening its own window.** Opening one
-  brings Terminal to the front, which puts the menu bar back, and a zoomed
-  window then moves down by its height. Measured: a window reading
-  `0, 0, 3440, 1440` read `0, 36, 3440, 1440` a moment later with the driver
-  never called. This file exists to catch the driver touching a window it was
-  not given, so its baseline is now the desk as the driver finds it.
-- **The test counted a closed window as open.** A closed window stays in
-  Terminal's `windows` collection until it is reaped, answering `exists` true,
-  `visible` false and no tabs. So each test's own closed window joined the
-  next test's untouchable set, and the reaping that followed read as the
-  driver closing something it was never given. Having a tab is the test for
-  open. That is what the driver uses and what puts a window on the desk map,
-  and now it is what the live file uses too: one definition, three places.
-
-The two `close_windows` script mutations stay open, for a narrower reason
-than before. The property they break is now proved end to end by this file,
-and this file only runs when you ask for it, so nothing in the default run
-can see them.
-
-### The fifth round, measured against the fourth
-
-Re-running the open 39 against HEAD before writing anything new: **39
-SURVIVED, 0 KILLED, 0 BAD_SPEC**. This round closed **21**: nineteen killed by
-a test proven against a copy, and two whose code is gone. **18 remain** of
-the 39 this round started from, enumerated below. Each of the eighteen was
-re-run against this HEAD: all eighteen still survive and none is a bad spec,
-so the list below is measured rather than inherited.
-
-What closed, and the rule that closed it. Most of these are one rule taking
-several mutations with it, which is the point: a rule that only kills the
-mutation you had in mind is a restatement of it.
-
-- **A panel measured for its longest label shows every label.** `longest_label`
-  returning the shortest, and a two-column panel forgetting the gap between
-  its columns, both leave a panel of exactly the right width whose rows are
-  exactly the right length. The only thing that says otherwise is the text a
-  reader was supposed to be able to read.
-- **A box edge holds its measure against a title that does not fit.** The
-  rule already existed and only ever saw a title of one character, so all
-  three branches that trim an oversized title or tail were unreached. One of
-  them overran a 14-column edge to 55.
-- **The emoji fallback is reached by a character found at run time.** Every
-  character the old tests named is already W or F in the East Asian Width
-  table of the interpreter the mutation runs under, so the branch they were
-  named for answered none of them and deleting it left the suite green. Which
-  codepoints actually need the fallback depends on the Unicode version, so
-  they are searched for rather than written down: 933 of them under Unicode
-  13, 1150 under Unicode 16. One of the four, U+1FAFF, is F on 3.9 and
-  Neutral on 3.14, which is the same rot arriving on its own.
-- **A strip sheds from the back, and one that fits is shown whole.** Keeping
-  the width and keeping the way out are both satisfied by shedding from the
-  front, which takes the command the reader came for.
-- **A borderless panel fits the width it was given.** The narrow layout has
-  no frame to overrun, so nothing else was catching a row a column too wide.
-- **`wrap_plain` does not break before a word that fits.** "Never exceeds the
-  measure" is satisfied by wrapping after every word.
-- **A cell never begins with a mark that lands on its neighbour.** A
-  combining mark at the front of a cell has nothing inside it to attach to,
-  so the terminal draws it over the column to the left, which belongs to
-  another cell. Stripping it at the same point control characters are
-  stripped fixes it at every width; the `width == 1` shortcut that had been
-  hiding it at one width is now dead code and gone.
-- **Every window `organize` places lands on the display.** `gather_windows`
-  is the one place the rectangle is worked out rather than handed in, and
-  every tiling test supplies its own. Swapped, x and y still make a
-  rectangle, and on a display wider than it is tall the windows go off the
-  bottom.
-- **The demo header is flushed before the child writes.** Two writers on one
-  descriptor and only one of them buffered. The existing test replaced
-  `print` outright and could not have seen it.
-- **Setup marks what it found apart from what it did not, and says what it
-  did when nobody is watching.** One flag decides both rows on the agent
-  screen; flipped either way, the screen lists the right agents and stops
-  distinguishing them. Separately, the spinner's condition decides whether it
-  runs when the output is a pipe, and inverted it wrote a carriage return and
-  a clear-line escape into the log instead of the line saying what it did.
-- **The preference write is a decision the title call depends on.**
-  `simplify_title_settings` writes Terminal's own profiles and its body was
-  assembled by nothing: the tests around it replaced the function to count
-  calls. Turning off "display custom title" leaves workmap naming every
-  window correctly and Terminal showing `zsh`, with nothing failing anywhere.
-
-Two are gone rather than tested, because the code was. The `width == 1`
-shortcut in `cell` is equivalent once a leading combining mark is stripped,
-compared over 87,380 cases across sixteen characters and both alignments. The
-`min(cols, 100)` in the setup screen's `width()` is equivalent at every
-width, because `frame_width` already stops at 66: it said a setup panel could
-be a hundred columns wide, which it never could be.
-
-Alongside them, three things the live write run turned up, written up above,
-and four gaps coverage named rather than mutation: the shell line that could
-not be written reported as wired, `workmap list` on an empty desk not saying
-which kind of empty, the interactive map not falling back to text when it is
-piped, and `s` not saying which half of it ran.
-
-Coverage after this round, measured with `trace` against executable lines
-taken from each module's AST, so a line under a false guard still counts as
-uncovered:
-
-| module | before | after |
-| --- | --- | --- |
-| `drivers/apple_terminal.py` | 87.8% | 95.1% |
-| `cli.py` | 89.8% | 94.6% |
-| `tui/app.py` | 88.0% | 90.0% |
-| `setup.py` | 97.1% | 99.4% |
-
-`tui/text.py`, `tui/widgets.py` and `layout.py` were already at 100% and
-still are: the mutations closed in them were survivors on lines the suite
-executed and never checked the result of, which is what a coverage figure
-cannot see.
-
-The floor is now `tui/app.py` at 90.0% and `scan.py` at 92.1%. What is left
-uncovered in the desk is the run loop, scroll arithmetic, and the cursor
-clamping after a refresh; in `scan.py` it is `snapshot()` itself and two
-early returns for a machine that answers nothing. `__main__.py` reports 0%
-because the only way to run it is `python3 -m workmap`, which happens in a
-child process that `trace` is not watching; the test that covers it is in
-`test_install.py`.
-
-### What an adversarial read of the fifth round found
-
-The round above was reviewed by someone whose only brief was to break it, and
-eight of the findings were real. Two were bugs in shipped code that the new
-tests had walked past, one was a bug the fix itself introduced, and the rest
-were tests claiming more than they measured. Every one below was reproduced
-before it was fixed, and the fix was then checked by making the change again
-and watching the suite go red.
-
-- **The two-probe close script was covered by nothing.** `close_windows` now
-  asks what is open, closes, and asks again. Deleting the second question
-  left the suite green while making the script return a variable it never
-  set, which osascript refuses, so `w` would have reported nothing closed on
-  every machine. Moving the second question to before the close was also
-  green, and would have made the count nought for ever. Both are still valid
-  AppleScript and both leave a stubbed `_osascript` answering exactly as
-  before. The script's shape is the method, so the shape is what is pinned:
-  two questions, with the close between them.
-- **The fix changed what a shortfall means, and the desk was not told.** With
-  the count honest, closing fewer windows than were asked for no longer
-  implies Terminal is holding a sheet: it also happens when an id was already
-  gone, which is what a window closed by hand between the last scan and the
-  keypress looks like. The desk was still deriving "how many are waiting"
-  from `asked - closed`, so it pointed the reader at a dialog that was not on
-  their screen. It now asks the refresh it was already doing.
-- **A message named a tool the reader never installed.** `actions.py` fell
-  back to the string `devstack failed` when the server manager exited without
-  output, and the desk prints that string inside a sentence written expressly
-  to avoid saying the word. The test that was supposed to catch it listed the
-  reasons by hand and left that one out. The reasons now come from the real
-  `stop_project_stack`, driven by how the process ended, so the list cannot
-  drift from the code again.
-- **Asking a subcommand what it does ran the subcommand.** `--help` was read
-  only as the first word, so `workmap setup --help` ran the real setup on the
-  reader's machine, `workmap demo --help` ran the demo, and
-  `workmap kill --help` scanned the whole desk to report that there is no
-  project called `--help`. It is now answered from any position.
-- **A keystroke that sends SIGTERM was on no screen.** Return confirms an
-  armed kill and Escape cancels it, and the confirmation offered only `y` and
-  `n`. Setup has been held to "a prompt names what Enter does" since its first
-  version; this is the prompt where it matters most. Both are now named, in
-  the boxed panel, the narrow strip and the README's picture.
-- **Two tests pinned the numeric end of the emoji range.** The search for a
-  codepoint the width table calls narrow ran to U+1FAFF, which is not a
-  character at all. Tightening the fallback to stop claiming two columns for
-  codepoints that do not exist yet is a better rule than the one shipped, and
-  it turned the suite red. The search is now restricted to assigned symbols,
-  and both improvements pass.
-- **Three claims were narrowed to what they measure.** A test named for the
-  East Asian Width branch reached it and the fallback equally, so it pinned
-  neither and now says so. A test named for escaping cannot escape anything,
-  because the twelve profile names are literals a few lines above the loop:
-  it measures drift between the list and the script, and is named for that.
-  And the module entry point's help was compared against the installed
-  script's by parsing every word after "workmap", which picked up "the" out
-  of a description and a project name off the reader's own disk; the two
-  sides agreed only because the same roots happened to be exported into both.
-
-Three things the same read turned up that were nobody's regression, and are
-fixed here because they are the same kind of thing:
-
-- `work` with no argument asks "Which project?" and answers Return by
-  returning silently. It is the first prompt a new user meets, because setup
-  ends by telling them to run `work`.
-- `q` is the way out of a full-screen program, and the only test that
-  mentioned it replaced the handler with `key != "q"`, so the stub was what
-  knew.
-- `--dry-run` was implemented, tested, and in no document. Every flag `main`
-  reads is now checked against the help, read out of `cli.py` rather than
-  listed, the same way the command list already was.
-
-Coverage after the review, with one correction to the measurement itself:
-`global` and `nonlocal` emit no bytecode, so `trace` can never record them and
-counting them as executable held four lines permanently uncovered.
-`coverage_run.py` now excludes them, which is why `audit.py` reads 100% rather
-than 98.4%.
-
-| module | after the fifth round | after the review |
-| --- | --- | --- |
-| `tui/app.py` | 90.0% | 91.6% |
-| `drivers/apple_terminal.py` | 95.1% | 96.5% |
-| `cli.py` | 94.6% | 94.6% |
-| `procs.py` | 93.5% | 94.0% |
-| `audit.py` | 98.4% | 100% |
-
-The floor is now `scan.py` at 92.1%, where what is left is `snapshot()`
-itself and two early returns for a machine that answers nothing. All eighteen
-open mutations were re-run against this HEAD and all eighteen still survive.
-
-### The sixth round, which came from running it rather than reading it
-
-Before anything was written this round, the eighteen open mutations were
-re-run against `df62d63`: **18 SURVIVED, 0 KILLED, 0 BAD_SPEC**, so the list
-below is measured against this HEAD rather than inherited from the last one.
-The ten kept to prove the fifth round's tests can still fail were re-run the
-same way: **10 KILLED, 0 SURVIVED, 0 BAD_SPEC**. Nothing had rotted.
-
-Everything found this round came from driving the tool against a real desk
-that nobody had prepared, which is the one thing the previous five rounds had
-no way to do.
-
-**macOS window tiling takes `set bounds`, discards it, and raises nothing.**
-Drag a Terminal window to the edge of the screen and macOS puts it in a tile
-group. After that the window's frame belongs to the tiling manager: the write
-lands on the frame the window would return to if you dragged it out, Terminal
-keeps reporting the tiled frame, and the script that made the request finishes
-without an error anywhere in it. Measured here on a window in that state, both
-through the driver and by hand: `0,69,1728,1117` before, `0,69,1728,1117`
-after. A window outside a tile group accepted the same write and moved.
-
-So `organize`, `organize-all`, a bare project name, and the desk's `o` and `O`
-all reported a layout that had not happened. This is the failure the whole
-project is written against, and it had been shipped in the headline feature
-since the first version, on a machine setting that is one drag away and on by
-default. No hermetic test could have found it, because every one of them hands
-`place_windows` a stub that answers for the window it was asked about.
-
-`close_windows` had already learned this rule and `place_windows` never had,
-so the fix is the rule and not a special case: **a driver call that changes a
-window reports what changed, measured, not what it asked for.**
-`place_windows` now asks where the windows are, writes, and asks again, in one
-Apple Event, the same shape and for the same reason as the two-probe close. It
-returns how many actually moved, `tile_windows_in_rect` passes that up, and
-`organize_project` and `organize_all` carry `placed` and `stuck` alongside
-`windows`. Every surface says the honest number and names the way out.
-
-A window counts as placed if its bounds changed, **or** if it was already at
-the rectangle it was asked for. Holding the result to the requested rectangle
-would be wrong, and the measurement says why: Terminal keeps the size it is
-given and slides the origin to keep the window on screen, so asking for
-`50,10,700,400` under a 36 pixel menu bar answers `50,33,700,423`, the same
-height moved down. That is a window that moved. The one case this cannot tell
-apart is a request that clamps to exactly where the window already sits, and
-`organize` does not generate one because it works inside `_usable_desktop()`,
-which is already inset from the menu bar and the dock.
-
-**The profile rewrite is now on screen, not only in the README.**
-`ensure_title_settings()` rewrites twelve of Terminal's built-in profiles the
-first time a window is named. `README.md` disclosed it in full and the tool
-said nothing, so somebody who ran `./install.sh` and pressed `o` without
-reading that paragraph had no way to find out. It is said once, ever, with the
-undo path in it, and the record of having said it is a file in the state
-directory rather than a flag in memory, because the rewrite outlives the
-process too. If that file cannot be written the notice repeats: for a
-disclosure the honest direction to fail in is saying it twice, not never. The
-CLI drains it once per run and the desk once per keypress, in one place each,
-because whether Terminal's settings were rewritten is a fact about the run and
-not about which word was typed.
-
-**The live write test could not tell its own window from the desk's.** Three
-defects, all found by running it:
-
-- It picked its window out by set subtraction, `after - before`. On one run a
-  pre-existing window failed to answer `count of tabs` on the first pass and
-  came back on the second, so the test read two new windows, correctly refused
-  to touch anything, and left the window it had just opened on screen because
-  the refusal came before the cleanup was registered. It now asks Terminal
-  which window it opened, by a title unique to that call, and registers the
-  cleanup before any assertion can fire. The title is unique per call and not a
-  constant, because a window leaked by an earlier run is still wearing it.
-- Its baseline for "no foreign window moved" was captured while the desk was
-  still rearranging. Opening a window brings Terminal to the front, puts the
-  menu bar back, and slides a full-height window down by its height; measured
-  here, a window read `0,33,…`, then `0,69,…`, then `0,33,…` again over about
-  two seconds with the driver never called. A fixed pause is a guess about
-  that, and it guessed wrong in both directions on consecutive runs. It now
-  waits for three consecutive identical readings and re-reads once before
-  believing a difference.
-- `assert_foreign_untouched` read one dropped enumeration as the driver having
-  closed somebody's window. It asks twice before saying so, for the same
-  reason the close count does.
-
-`WORKMAP_LIVE_WRITE=1` is green, three consecutive runs, with the desk's seven
-windows in place and at their original bounds at the end of each.
-`WORKMAP_LIVE_APPLESCRIPT=1` is green. On this machine the half of the live
-placement test that watches a window move does not run, because macOS tiles the
-window it opens; the test says so on stderr rather than passing quietly, and
-what it does check there is that a reported nought means a window that did not
-move.
-
-`install.sh` was run into a throwaway prefix under a fake `HOME` with a minimal
-PATH, so it took the stock `/usr/bin/python3` and the private virtualenv path.
-The installed copy runs from outside the checkout, reports its own paths, and
-prints the PATH line with the prefix filled in. `workmap demo` was walked end
-to end three ways: Enter to everything, an agent typed by hand with the shell
-line declined, and `--keep`. The kept sandbox has the rc file with the one line
-appended below what was already in it, and a config naming the sandbox's own
-root. The real config and kill log were byte-identical before and after.
-
-### Every mutation still open, and why
-
-The whole list, not a summary of it. 18 textual changes that can be made to the code with the whole suite still passing, so that the next person can decide about each one rather than find it again. Three reasons recur; the rest carry their own.
+The whole list, not a summary of it. These are 18 edits that can be made to the
+code with the entire suite still passing, each with the reason it has been left
+that way, so that the next person can decide about it rather than spend an
+afternoon rediscovering it. Three reasons recur; the rest carry their own.
 
 **geometry**: Margins on the desktop. A wrong rectangle makes the screen ugly and nothing else: nothing in `layout.py` can signal a process, close a window it was not asked about, or misreport what happened. Every window `organize` places is now checked for landing on the display, and the tiling for non-overlap and for staying inside the rectangle it was given. What is left is how much room to leave around the edges and which way up to arrange five windows, and pinning either would be a second copy of the arithmetic that fails on the next display anybody plugs in.
 
