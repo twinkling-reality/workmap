@@ -175,6 +175,14 @@ colour derived from its name. Set an agent to `""` to take it off the list.
   ones showing `[Process completed]`; Terminal ignores the request without
   reporting an error. workmap counts what actually closed and tells you the
   difference rather than claiming them.
+- `o`, `O` and `organize` can't move a window macOS is tiling. Dragging a
+  window to the edge of the screen puts it in a tile group, and after that
+  Terminal accepts the request to move it and discards it, again without an
+  error. Measured on a real desk: the window reported the same position before
+  and after. workmap counts what actually moved and names tiling as the
+  reason, rather than reporting a layout that did not happen. Drag the window
+  out of its tile, or turn tiling off in System Settings, under Desktop and
+  Dock.
 - Of the eight agents offered, only claude, codex and cursor-agent have been
   confirmed to exist under those names. `shutil.which` gates all of them.
 - A pane inside `tmux` or `screen` is a live session the emulator cannot see.
