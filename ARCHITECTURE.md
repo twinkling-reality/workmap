@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-975 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+979 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -557,6 +557,30 @@ it again.
   are deliberately redundant, so neither can be shown to matter by removing the
   other. Deleting the redundancy to make it killable would trade a real
   protection for a better score.
+
+### Where the coverage floor is
+
+Nine modules are at 100%, including `actions.py`, `layout.py`, `audit.py`,
+`multiplexer.py` and the two under `tui/` that do the width arithmetic. The
+floor is `tui/app.py` at 91.8% and `scan.py` at 92.1%, and naming what is left
+is more use than the percentages:
+
+- **`tui/app.py`**: the run loop itself, the scroll arithmetic, the cursor
+  clamping after a refresh, and the colour-picker key handlers. The loop is the
+  one piece that cannot be driven without a terminal; the rest is reachable and
+  simply not reached.
+- **`scan.py`**: `snapshot()` itself, which is the function the desk calls to
+  assemble everything the other tests build piecemeal, and two early returns
+  for a machine that answers nothing.
+- **`procs.py`** at 94.0%, and this is the one worth watching, because it is
+  where being wrong costs a process. What is left is mostly error paths that
+  need a failing `lsof` or a race: the `already-gone` arm of the SIGKILL
+  escalation can only be reached by a process dying between the liveness check
+  and the signal.
+
+A number moving is not by itself a signal. Two runs at the same commit agree
+exactly; a run at a different commit does not have to, because adding tests
+changes what else executes.
 
 ### What coverage still cannot see
 

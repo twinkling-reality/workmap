@@ -7,6 +7,7 @@ stranger installing it will actually have.
 """
 from __future__ import annotations
 
+import os
 import time
 import unittest
 from pathlib import Path
@@ -683,6 +684,62 @@ class ProjectsOnARealDisk(unittest.TestCase):
         self.assertIsNotNone(built.named(decomposed))
         self.assertIsNotNone(built.named(composed))
         self.assertIsNone(built.named("cafe-api"))
+
+
+class ADirectoryYouAreNotAllowedToLookInside(unittest.TestCase):
+    """`procs._still_there` decides whether a working directory has been
+    deleted, and only "no such file" is allowed to mean yes.
+
+    It is the difference between dropping a process whose project folder has
+    genuinely gone and dropping one whose folder is merely not yours to
+    traverse. lsof has just said a live process is sitting in it, so it is
+    there, and a scan that decides otherwise leaves that process unattributed
+    and therefore outside the project its orphans get swept with.
+
+    Every test that reached this replaced it with `return_value=True`, so the
+    function itself had never been run against a real directory in the suite,
+    and the branch it takes on the ordinary case had never been taken at all.
+    """
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_a_directory_that_is_there(self):
+        """The answer in every ordinary case, and the one nothing took."""
+        self.assertTrue(procs._still_there(self.root))
+
+    def test_a_directory_that_has_been_deleted(self):
+        gone = self.root / "gone"
+        gone.mkdir()
+        gone.rmdir()
+        self.assertFalse(procs._still_there(gone))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can traverse anything")
+    def test_a_directory_nobody_may_traverse_is_still_there(self):
+        """The case the whole function exists for, and the one that differs
+        between the two interpreters this ships against: 3.9 propagates EACCES
+        out of `exists()` and 3.12 answers False. Neither is the right answer,
+        so it asks with `stat()` and tells the two errors apart."""
+        shut = self.root / "shut"
+        inside = shut / "project"
+        inside.mkdir(parents=True)
+        shut.chmod(0o000)
+        self.addCleanup(shut.chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            inside.stat()
+        self.assertTrue(procs._still_there(inside),
+                        "a directory you cannot read was called deleted")
+
+    def test_a_file_is_not_a_deleted_directory(self):
+        """`stat()` answers for a file too. Reading that as "gone" would drop
+        a process whose working directory has been replaced by a file, which
+        is a strange machine but not an absent one."""
+        f = self.root / "notadir"
+        f.write_text("")
+        self.assertTrue(procs._still_there(f))
 
 
 if __name__ == "__main__":
