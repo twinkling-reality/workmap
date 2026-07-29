@@ -504,7 +504,7 @@ class TheTextViewLinesUpItsColumns(unittest.TestCase):
         "tracked_mb": 900, "profiles": [],
         "terminal": {"ok": True, "reason": "", "fix": ""},
         "projects": [{
-            "name": "seorak", "mb": 900, "profile": "Homebrew",
+            "name": "acme-web", "mb": 900, "profile": "Homebrew",
             "hidden_count": 0, "hidden_sessions": [],
             "sessions": [
                 {"kind": "window", "label": "Redesign the bottom bar", "mb": 700},
@@ -1051,7 +1051,7 @@ class TheAgentCommand(unittest.TestCase):
 
     def test_the_command_of_an_agent_you_do_not_have_is_taken_literally(self):
         """Anything unrecognised is run as typed, which is what makes
-        `work seorak "npm test"` work. Handing back the configured command
+        `work acme-web "npm test"` work. Handing back the configured command
         of something that is not installed runs a program that is not there."""
         cfg, avail = self.agents({"codex": "codex --x", "claude": "claude --y"},
                                  {"codex": "codex --x"})
@@ -1214,10 +1214,10 @@ class TheWordsItAnswersTo(unittest.TestCase):
         every tab under the name of the tool instead of the project."""
         from workmap import terminal as term
         with mock.patch.object(term, "set_front_title") as titled:
-            code, out, err = run("title", "seorak", "claude")
+            code, out, err = run("title", "acme-web", "claude")
         self.assertEqual(code, 0, err)
-        titled.assert_called_once_with("seorak · claude")
-        self.assertIn("seorak · claude", out)
+        titled.assert_called_once_with("acme-web · claude")
+        self.assertIn("acme-web · claude", out)
 
 
 class SuggestingAProjectYouActuallyHave(unittest.TestCase):
@@ -1226,17 +1226,17 @@ class SuggestingAProjectYouActuallyHave(unittest.TestCase):
     and not conditions that must both hold.
 
     The fragment cases must not lean on edit distance: "seo" is close enough
-    to "seorak" that difflib finds it alone, which is exactly how requiring
+    to "acme-web" that difflib finds it alone, which is exactly how requiring
     both containments used to stay green. And asserting the project name is
     anywhere in the message is not enough either: the typed string
-    "my-seorak-checkout" already contains it.
+    "my-acme-web-checkout" already contains it.
     """
 
     def known(self):
         return mock.patch.object(
             cli.config, "project_dirs",
-            return_value=[("seorak", Path("/x/seorak")),
-                          ("chesstinker", Path("/x/chesstinker"))])
+            return_value=[("acme-web", Path("/x/acme-web")),
+                          ("marketing-site", Path("/x/marketing-site"))])
 
     def without_fuzzy(self):
         return mock.patch.object(cli.difflib, "get_close_matches",
@@ -1244,21 +1244,21 @@ class SuggestingAProjectYouActuallyHave(unittest.TestCase):
 
     def test_a_fragment_of_a_real_name_finds_it(self):
         with self.known(), self.without_fuzzy():
-            said = cli.print_no_such_project("seo")
+            said = cli.print_no_such_project("acme")
         self.assertIn("Did you mean:", said)
-        self.assertIn("seorak", said.split("Did you mean:", 1)[1])
+        self.assertIn("acme-web", said.split("Did you mean:", 1)[1])
 
     def test_a_name_with_the_project_inside_it_finds_it_too(self):
         with self.known(), self.without_fuzzy():
-            said = cli.print_no_such_project("my-seorak-checkout")
+            said = cli.print_no_such_project("my-acme-web-checkout")
         self.assertIn("Did you mean:", said)
-        self.assertIn("seorak", said.split("Did you mean:", 1)[1])
+        self.assertIn("acme-web", said.split("Did you mean:", 1)[1])
 
     def test_a_typo_still_finds_it(self):
         with self.known():
-            said = cli.print_no_such_project("seorack")
+            said = cli.print_no_such_project("acme-wbe")
         self.assertIn("Did you mean:", said)
-        self.assertIn("seorak", said.split("Did you mean:", 1)[1])
+        self.assertIn("acme-web", said.split("Did you mean:", 1)[1])
 
 
 class TheProjectNameInTheHelpExamples(unittest.TestCase):
@@ -1268,7 +1268,7 @@ class TheProjectNameInTheHelpExamples(unittest.TestCase):
             return cli.sample_project()
 
     def test_a_name_that_fits_the_column_is_used(self):
-        self.assertEqual(self.sample_with("seorak"), "seorak")
+        self.assertEqual(self.sample_with("acme-web"), "acme-web")
 
     def test_a_name_too_long_for_the_column_is_not(self):
         """The examples are laid out with a fixed-width field, so a longer

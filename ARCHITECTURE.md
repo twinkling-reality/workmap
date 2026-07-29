@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-974 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+975 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested
@@ -604,9 +604,9 @@ What closed:
 - **An unparseable `lsof` pid line clears the current pid.** The fixture that
   hid this put the stolen path on a pid that already had a cwd; `cur_pid not
   in out` then made the bug invisible.
-- **Project suggestions from a fragment alone.** `seo` is close enough to
-  `seorak` that edit distance found it while both containments were required,
-  and `assertIn("seorak", said)` passed for `my-seorak-checkout` because the
+- **Project suggestions from a fragment alone.** `acme` is close enough to
+  `acme-web` that edit distance found it while both containments were required,
+  and `assertIn("acme-web", said)` passed for `my-acme-web-checkout` because the
   typed name already contained the word. Fuzzy matching is stubbed out and
   the suggestion line is what is checked.
 - **TAB records need the separator, and a bare fourth field is not a
@@ -848,6 +848,106 @@ than 98.4%.
 The floor is now `scan.py` at 92.1%, where what is left is `snapshot()`
 itself and two early returns for a machine that answers nothing. All eighteen
 open mutations were re-run against this HEAD and all eighteen still survive.
+
+### The sixth round, which came from running it rather than reading it
+
+Before anything was written this round, the eighteen open mutations were
+re-run against `df62d63`: **18 SURVIVED, 0 KILLED, 0 BAD_SPEC**, so the list
+below is measured against this HEAD rather than inherited from the last one.
+The ten kept to prove the fifth round's tests can still fail were re-run the
+same way: **10 KILLED, 0 SURVIVED, 0 BAD_SPEC**. Nothing had rotted.
+
+Everything found this round came from driving the tool against a real desk
+that nobody had prepared, which is the one thing the previous five rounds had
+no way to do.
+
+**macOS window tiling takes `set bounds`, discards it, and raises nothing.**
+Drag a Terminal window to the edge of the screen and macOS puts it in a tile
+group. After that the window's frame belongs to the tiling manager: the write
+lands on the frame the window would return to if you dragged it out, Terminal
+keeps reporting the tiled frame, and the script that made the request finishes
+without an error anywhere in it. Measured here on a window in that state, both
+through the driver and by hand: `0,69,1728,1117` before, `0,69,1728,1117`
+after. A window outside a tile group accepted the same write and moved.
+
+So `organize`, `organize-all`, a bare project name, and the desk's `o` and `O`
+all reported a layout that had not happened. This is the failure the whole
+project is written against, and it had been shipped in the headline feature
+since the first version, on a machine setting that is one drag away and on by
+default. No hermetic test could have found it, because every one of them hands
+`place_windows` a stub that answers for the window it was asked about.
+
+`close_windows` had already learned this rule and `place_windows` never had,
+so the fix is the rule and not a special case: **a driver call that changes a
+window reports what changed, measured, not what it asked for.**
+`place_windows` now asks where the windows are, writes, and asks again, in one
+Apple Event, the same shape and for the same reason as the two-probe close. It
+returns how many actually moved, `tile_windows_in_rect` passes that up, and
+`organize_project` and `organize_all` carry `placed` and `stuck` alongside
+`windows`. Every surface says the honest number and names the way out.
+
+A window counts as placed if its bounds changed, **or** if it was already at
+the rectangle it was asked for. Holding the result to the requested rectangle
+would be wrong, and the measurement says why: Terminal keeps the size it is
+given and slides the origin to keep the window on screen, so asking for
+`50,10,700,400` under a 36 pixel menu bar answers `50,33,700,423`, the same
+height moved down. That is a window that moved. The one case this cannot tell
+apart is a request that clamps to exactly where the window already sits, and
+`organize` does not generate one because it works inside `_usable_desktop()`,
+which is already inset from the menu bar and the dock.
+
+**The profile rewrite is now on screen, not only in the README.**
+`ensure_title_settings()` rewrites twelve of Terminal's built-in profiles the
+first time a window is named. `README.md` disclosed it in full and the tool
+said nothing, so somebody who ran `./install.sh` and pressed `o` without
+reading that paragraph had no way to find out. It is said once, ever, with the
+undo path in it, and the record of having said it is a file in the state
+directory rather than a flag in memory, because the rewrite outlives the
+process too. If that file cannot be written the notice repeats: for a
+disclosure the honest direction to fail in is saying it twice, not never. The
+CLI drains it once per run and the desk once per keypress, in one place each,
+because whether Terminal's settings were rewritten is a fact about the run and
+not about which word was typed.
+
+**The live write test could not tell its own window from the desk's.** Three
+defects, all found by running it:
+
+- It picked its window out by set subtraction, `after - before`. On one run a
+  pre-existing window failed to answer `count of tabs` on the first pass and
+  came back on the second, so the test read two new windows, correctly refused
+  to touch anything, and left the window it had just opened on screen because
+  the refusal came before the cleanup was registered. It now asks Terminal
+  which window it opened, by a title unique to that call, and registers the
+  cleanup before any assertion can fire. The title is unique per call and not a
+  constant, because a window leaked by an earlier run is still wearing it.
+- Its baseline for "no foreign window moved" was captured while the desk was
+  still rearranging. Opening a window brings Terminal to the front, puts the
+  menu bar back, and slides a full-height window down by its height; measured
+  here, a window read `0,33,…`, then `0,69,…`, then `0,33,…` again over about
+  two seconds with the driver never called. A fixed pause is a guess about
+  that, and it guessed wrong in both directions on consecutive runs. It now
+  waits for three consecutive identical readings and re-reads once before
+  believing a difference.
+- `assert_foreign_untouched` read one dropped enumeration as the driver having
+  closed somebody's window. It asks twice before saying so, for the same
+  reason the close count does.
+
+`WORKMAP_LIVE_WRITE=1` is green, three consecutive runs, with the desk's seven
+windows in place and at their original bounds at the end of each.
+`WORKMAP_LIVE_APPLESCRIPT=1` is green. On this machine the half of the live
+placement test that watches a window move does not run, because macOS tiles the
+window it opens; the test says so on stderr rather than passing quietly, and
+what it does check there is that a reported nought means a window that did not
+move.
+
+`install.sh` was run into a throwaway prefix under a fake `HOME` with a minimal
+PATH, so it took the stock `/usr/bin/python3` and the private virtualenv path.
+The installed copy runs from outside the checkout, reports its own paths, and
+prints the PATH line with the prefix filled in. `workmap demo` was walked end
+to end three ways: Enter to everything, an agent typed by hand with the shell
+line declined, and `--keep`. The kept sandbox has the rc file with the one line
+appended below what was already in it, and a config naming the sandbox's own
+root. The real config and kill log were byte-identical before and after.
 
 ### Every mutation still open, and why
 

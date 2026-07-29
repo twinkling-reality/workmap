@@ -367,7 +367,7 @@ class NestedRoots(unittest.TestCase):
 
 class OtherPeoplesUsernames(unittest.TestCase):
     def test_classification_does_not_depend_on_the_home_directory(self):
-        for home in ("/Users/ada", "/Users/glendonchin", "/home/l", "/Users/x y"):
+        for home in ("/Users/ada", "/Users/o'brien", "/home/l", "/Users/x y"):
             cmd = f"node {home}/dev/app/node_modules/.bin/vite"
             self.assertEqual(classify_cmd(cmd), "vite", home)
 

@@ -374,7 +374,7 @@ def outcome_words(outcome: dict) -> str:
 def reason_words(reason: str) -> str:
     """What a kill was for, in words. The stored token is data.
 
-    `orphans:seorak` is a record, not a sentence, and this is the one place a
+    `orphans:acme-web` is a record, not a sentence, and this is the one place a
     person reads it. The log used to print the token itself, which is how the
     word the tool stopped using stayed on the screen the README sells as the
     audit trail.
@@ -428,7 +428,7 @@ def print_no_such_project(name: str) -> str:
                    "In fact there are no projects yet. Check your roots."))
     lower = name.lower()
     # Substring first (typing a fragment is deliberate), then edit distance
-    # for actual typos: "seorack" is not a substring of "seorak".
+    # for actual typos: "acme-wbe" is not a substring of "acme-web".
     close = [n for n in known if lower in n.lower() or n.lower() in lower]
     close += [n for n in difflib.get_close_matches(name, known, n=3, cutoff=0.6)
               if n not in close]
@@ -576,7 +576,7 @@ def _run(argv: list[str] | None = None) -> int:
         desk = scan.build_projects(held=held)
         # A name that is not a project reads exactly like a project with
         # nothing to quit, and `kill` was the one name-taking command that did
-        # not say which it was: `workmap kill seorack` answered "nothing to
+        # not say which it was: `workmap kill acme-wbe` answered "nothing to
         # quit" and exited 0, which is a false all-clear and a lie to any
         # script checking the status. A name counts if it is a directory under
         # a root *or* a project on the desk, because a project can be on the
@@ -667,7 +667,7 @@ def _run(argv: list[str] | None = None) -> int:
                 print(agents[key])
             elif key and key != "none":
                 # Anything unrecognised is taken literally, so
-                # `work seorak "npm test"` launches that instead of an agent.
+                # `work acme-web "npm test"` launches that instead of an agent.
                 print(key)
             return 0
         if len(args) >= 2:

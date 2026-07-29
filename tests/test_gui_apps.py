@@ -21,7 +21,7 @@ CHATGPT_RENDERER = (
     "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/"
     "Versions/150.0.7871.128/Helpers/Codex (Renderer).app/Contents/MacOS/"
     "Codex (Renderer) --type=renderer "
-    "--user-data-dir=/Users/glendonchin/Library/Application Support/Codex "
+    "--user-data-dir=/Users/ada/Library/Application Support/Codex "
     "--standard-schemes=app,codex-sandbox --enable-zero-copy"
 )
 CHATGPT_CODEX_CLI = (

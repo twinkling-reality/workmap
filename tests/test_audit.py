@@ -409,8 +409,8 @@ class WhatTheRecordActuallySays(unittest.TestCase):
         self.assertIs(self.lines()[0]["dry_run"], False)
 
     def test_the_reason_is_kept_as_given(self):
-        audit.record_intent("orphans:seorak", self.TARGETS, dry_run=False)
-        self.assertEqual(self.lines()[0]["reason"], "orphans:seorak")
+        audit.record_intent("orphans:acme-web", self.TARGETS, dry_run=False)
+        self.assertEqual(self.lines()[0]["reason"], "orphans:acme-web")
 
     def test_the_outcome_can_be_found_from_the_intent(self):
         """Two records are only better than one if they can be paired."""

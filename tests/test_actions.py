@@ -272,7 +272,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
 
     def setUp(self):
         self.desk = [
-            proj("seorak", "Homebrew", [
+            proj("acme-web", "Homebrew", [
                 sess("window", "claude", 500, wid=11),
                 sess("window", "vite", 100, wid=12),
                 sess("bg", "npm dev", 90, pids=[901]),
@@ -311,7 +311,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         n = actions.retitle_all(projects=self.desk)
         titles = self.driver.set_window_titles.call_args.args[0]
         self.assertEqual(n, len(titles))
-        self.assertEqual(titles[11], "seorak · claude")
+        self.assertEqual(titles[11], "acme-web · claude")
         self.assertEqual(titles[21], "api · shell")
 
     def test_retitling_skips_orphans_that_have_no_window(self):
@@ -324,7 +324,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(sorted(titles), [11, 12, 21])
 
     def test_organizing_one_project_titles_its_windows_not_its_orphans(self):
-        actions.organize_project("seorak", projects=self.desk)
+        actions.organize_project("acme-web", projects=self.desk)
         titles = self.driver.set_window_titles.call_args.args[0]
         self.assertEqual(sorted(titles), [11, 12])
         self.assertNotIn(None, titles)
@@ -335,7 +335,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(sorted(titles), [21])
 
     def test_organizing_asks_for_the_projects_own_windows_only(self):
-        result = actions.organize_project("seorak", projects=self.desk)
+        result = actions.organize_project("acme-web", projects=self.desk)
         self.assertTrue(result["ok"])
         placed = dict(self.driver.place_windows.call_args.args[0])
         self.assertEqual(sorted(placed), [11, 12])
@@ -349,14 +349,14 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         laying out windows that had not moved."""
         self.driver.place_windows.side_effect = None
         self.driver.place_windows.return_value = 1
-        result = actions.organize_project("seorak", projects=self.desk)
+        result = actions.organize_project("acme-web", projects=self.desk)
         self.assertTrue(result["ok"])
         self.assertEqual(result["windows"], 2)
         self.assertEqual(result["placed"], 1)
         self.assertEqual(result["stuck"], 1)
 
     def test_organizing_reports_nothing_stuck_when_they_all_move(self):
-        result = actions.organize_project("seorak", projects=self.desk)
+        result = actions.organize_project("acme-web", projects=self.desk)
         self.assertEqual(result["placed"], 2)
         self.assertEqual(result["stuck"], 0)
         self.assertEqual(actions.stuck_words(result), "",
@@ -442,11 +442,11 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["projects"], 2)
         rects = [dict(c.args[0]) for c in self.driver.place_windows.call_args_list]
-        seorak = {k: v for r in rects for k, v in r.items() if k in (11, 12)}
+        web = {k: v for r in rects for k, v in r.items() if k in (11, 12)}
         api = {k: v for r in rects for k, v in r.items() if k == 21}
-        self.assertTrue(seorak and api)
+        self.assertTrue(web and api)
         # The two projects must not be laid out on top of each other.
-        for a in seorak.values():
+        for a in web.values():
             for b in api.values():
                 apart = (a[2] <= b[0] or b[2] <= a[0]
                          or a[3] <= b[1] or b[3] <= a[1])
@@ -455,7 +455,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
     def test_closing_returns_what_the_driver_says_closed(self):
         self.driver.close_windows.return_value = 1
         self.assertEqual(
-            actions.close_project_windows("seorak", projects=self.desk), 1)
+            actions.close_project_windows("acme-web", projects=self.desk), 1)
         self.assertEqual(self.driver.close_windows.call_args.args[0], [11, 12])
 
     def test_closing_a_project_with_no_windows_asks_nothing(self):
@@ -466,7 +466,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
     def test_painting_the_front_tab_costs_no_scan_and_no_titles(self):
         with mock.patch.object(actions, "load_config", return_value={}), \
              mock.patch.object(actions, "save_config"):
-            actions.paint_project("seorak")
+            actions.paint_project("acme-web")
         self.driver.paint_front_window.assert_called_once()
         self.driver.set_window_titles.assert_not_called()
 
@@ -478,7 +478,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
              mock.patch.object(actions, "save_config"), \
              mock.patch.object(actions, "ensure_project_profile",
                                return_value="Homebrew") as ensure:
-            got = actions.paint_project("seorak")
+            got = actions.paint_project("acme-web")
         self.assertEqual(got, "Homebrew")
         ensure.assert_called_once()
         self.driver.paint_front_window.assert_called_once_with("Homebrew")
@@ -500,8 +500,8 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         for call in self.driver.place_windows.call_args_list:
             ids = sorted(dict(call.args[0]))
             by_ids[tuple(ids)] = call.kwargs["front_first"]
-        self.assertTrue(by_ids[(11, 12)], "seorak was not left in front")
-        self.assertFalse(by_ids[(21,)], "api was raised over seorak")
+        self.assertTrue(by_ids[(11, 12)], "acme-web was not left in front")
+        self.assertFalse(by_ids[(21,)], "api was raised over acme-web")
 
     # -- whose windows get recoloured ------------------------------------
     #
@@ -519,7 +519,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.driver.paint_front_window.assert_not_called()
 
     def test_organizing_recolours_that_projects_windows_and_no_others(self):
-        actions.organize_project("seorak", projects=self.desk)
+        actions.organize_project("acme-web", projects=self.desk)
         self.assertEqual(self.driver.apply_profile.call_args.args[0], [11, 12])
 
     def test_choosing_a_colour_paints_only_that_project(self):
@@ -627,15 +627,15 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
 
     def test_killing_acts_on_the_scan_it_was_given(self):
         with mock.patch.object(actions, "kill_pids", return_value=1) as killed:
-            actions.kill_background("seorak", projects=self.desk)
+            actions.kill_background("acme-web", projects=self.desk)
         self.assertEqual(killed.call_args.args[0], [901])
 
     def test_killing_one_project_signals_no_other_projects_processes(self):
-        """`workmap kill seorak` must not touch what `api` is running. The
+        """`workmap kill acme-web` must not touch what `api` is running. The
         desk used to hold one project with orphans, so code that ignored the
         name entirely produced the same pid list and every test agreed."""
         with mock.patch.object(actions, "kill_pids", return_value=1) as killed:
-            actions.kill_background("seorak", projects=self.desk)
+            actions.kill_background("acme-web", projects=self.desk)
         sent = killed.call_args.args[0]
         self.assertEqual(sent, [901])
         for stranger in (902, 903):
@@ -654,8 +654,8 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         with mock.patch.object(actions, "kill_pids", return_value=1), \
              mock.patch.object(actions.audit, "record_intent",
                                return_value="e1") as intent:
-            actions.kill_background("seorak", projects=self.desk)
-        self.assertEqual(intent.call_args.args[0], "orphans:seorak")
+            actions.kill_background("acme-web", projects=self.desk)
+        self.assertEqual(intent.call_args.args[0], "orphans:acme-web")
         with mock.patch.object(actions, "kill_pids", return_value=3), \
              mock.patch.object(actions.audit, "record_intent",
                                return_value="e2") as intent:
@@ -680,7 +680,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
                 with mock.patch.object(actions, "kill_pids", return_value=1), \
                      mock.patch.object(actions.audit, "record_intent",
                                        return_value="e") as intent:
-                    result = actions.kill_background("seorak",
+                    result = actions.kill_background("acme-web",
                                                      projects=self.desk,
                                                      dry_run=dry)
                 self.assertIs(intent.call_args.kwargs["dry_run"], dry)
@@ -698,7 +698,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         with mock.patch.object(actions.subprocess, "run",
                                side_effect=FileNotFoundError), \
              mock.patch.object(actions, "kill_pids", return_value=1) as killed:
-            result = actions.stop_project_stack("seorak", projects=self.desk)
+            result = actions.stop_project_stack("acme-web", projects=self.desk)
         self.assertEqual(killed.call_args.args[0], [901])
         self.assertEqual(result["background"]["sessions"], 1)
 
@@ -713,7 +713,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         with mock.patch.object(actions.subprocess, "run",
                                side_effect=FileNotFoundError), \
              mock.patch.object(actions, "kill_pids", return_value=1):
-            result = actions.stop_project_stack("seorak", projects=self.desk)
+            result = actions.stop_project_stack("acme-web", projects=self.desk)
         self.assertFalse(result["servers_stopped"])
         self.assertIn("devstack", result["reason"])
         self.assertEqual(result["background"]["sessions"], 1)
@@ -722,7 +722,7 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         with mock.patch.object(actions.subprocess, "run",
                                side_effect=AssertionError("ran devstack")), \
              mock.patch.object(actions, "kill_pids", return_value=0):
-            result = actions.stop_project_stack("seorak", projects=self.desk,
+            result = actions.stop_project_stack("acme-web", projects=self.desk,
                                                 dry_run=True)
         self.assertTrue(result["background"]["dry_run"])
 

@@ -806,7 +806,7 @@ class WhichWindowEachCallTouches(unittest.TestCase):
         self.assertNotIn("repeat with", script)
 
     def test_setting_a_title_on_the_front_tab_does_the_same(self):
-        script = self.script_from(terminal.set_front_title, "seorak")
+        script = self.script_from(terminal.set_front_title, "acme-web")
         self.assertIn("selected tab of front window", script)
 
 

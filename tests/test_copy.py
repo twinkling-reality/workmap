@@ -115,12 +115,12 @@ def tracked_files() -> list[Path]:
 def desk():
     d = bare_desk()
     d.projects = [
-        proj("seorak", "Homebrew", [
+        proj("acme-web", "Homebrew", [
             sess("window", "Redesign the bottom bar", 862, wid=1),
             sess("bg", "npm dev:worker", 479, pids=[50479]),
             sess("bg", "npm dev:web", 83, pids=[42141]),
         ]),
-        proj("chesstinker", "Ocean", [sess("window", "Refine it", 469, wid=2)]),
+        proj("marketing-site", "Ocean", [sess("window", "Refine it", 469, wid=2)]),
     ]
     d.mem = {"free_mb": 109, "swap_mb": "9800.5"}
     d.tracked, d.bg_all = 1414, 2
@@ -332,6 +332,85 @@ class NoBannedWordAnywhereInThePackage(unittest.TestCase):
         self.assertGreater(len(list(package_literals())), 200)
 
 
+class NothingInHereNamesTheMachineItWasWrittenOn(unittest.TestCase):
+    """This repository is meant to be handed to other people.
+
+    Two narrower versions of this check used to live in `test_config.py` and
+    `test_scan.py`, and both read `workmap/` alone. Everything they were
+    guarding against had settled in `tests/` instead: a username in a sample
+    `--user-data-dir`, a home directory in a list of home directories, a
+    window title copied off a real desk. One check over everything that gets
+    published replaces both, because the package was never the risky part. The
+    risky part is a fixture, which is where real output gets pasted.
+
+    Fixture project names are held to the same rule by convention rather than
+    by a list, since a list of every private name is itself the thing you do
+    not want to write down: the sample projects are the ones `demo.py` ships,
+    `acme-api`, `acme-web`, `marketing-site` and `sandbox`.
+    """
+
+    # A username, the directory this happened to be developed under, and a
+    # uid, which turns up inside socket paths. Kept as one tuple in one file
+    # so that the exemption below can be exactly that file and nothing else.
+    PRIVATE = ("glendonchin", "Technology", "tmux-501", "chesstinker")
+
+    # The binary assets, which `read_text` cannot answer for and which are
+    # checked as pictures by `TheReadmeImages` instead.
+    BINARY_SUFFIXES = {".gif", ".png", ".jpg", ".ico"}
+
+    def published_files(self):
+        """What `git ls-files` says ships, so a scratch file in the checkout
+        cannot fail this and nothing outside the repository is read."""
+        for rel in tracked_files():
+            path = REPO / rel
+            if path.suffix in self.BINARY_SUFFIXES or not path.is_file():
+                continue
+            # The one file allowed to contain the words is the one that has to
+            # name them in order to look for them. Exempted by path rather than
+            # by spelling them some other way, so the list stays readable and a
+            # second exempt file has to be argued for here.
+            if path.resolve() == Path(__file__).resolve():
+                continue
+            yield path
+
+    def offenders_in(self, paths):
+        found = []
+        for path in paths:
+            try:
+                src = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for word in self.PRIVATE:
+                if word in src:
+                    found.append(f"{path.name}: {word}")
+        return found
+
+    def test_no_published_file_names_the_author_or_their_machine(self):
+        offenders = self.offenders_in(self.published_files())
+        self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_it_is_reading_a_realistic_number_of_files(self):
+        """If the walk breaks, the check above passes on an empty list, which
+        is the failure mode every source-reading test has."""
+        found = list(self.published_files())
+        self.assertGreater(len(found), 40, "the walk found almost nothing")
+        names = {p.name for p in found}
+        for expected in ("cli.py", "README.md", "ARCHITECTURE.md",
+                         "install.sh", "pyproject.toml"):
+            with self.subTest(file=expected):
+                self.assertIn(expected, names)
+
+    def test_it_would_actually_catch_one(self):
+        """The check is a search for words that are not there, and a search
+        that finds nothing passes whether or not it works."""
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / "leak.py"
+            planted.write_text(f'HOME = "/Users/{self.PRIVATE[0]}/dev"\n',
+                               encoding="utf-8")
+            self.assertTrue(self.offenders_in([planted]),
+                            "a file with the word in it was reported clean")
+
+
 class EveryMessage(unittest.TestCase):
     def setUp(self):
         self.said = messages()
@@ -366,7 +445,7 @@ class EveryMessage(unittest.TestCase):
             d._handle_list(key)
             self.assertTrue(d.pending, f"{key} did not arm a confirmation")
             text = strip_ansi(d.message)
-            self.assertIn("seorak", text, f"{key}: {text}")
+            self.assertIn("acme-web", text, f"{key}: {text}")
             # A question mark, not necessarily the last character: `w` asks
             # and then says who will ask again about what is still running.
             self.assertIn("?", text, f"{key} is not a question: {text}")
@@ -542,7 +621,7 @@ class NoEmDashesAnywhereAUserCanSee(unittest.TestCase):
         # Only the middle one is worth showing, and finding it means splitting
         # on that character.
         self.assertEqual(
-            scan.title_label("glendonchin — my task — -zsh", [{"cmd": "-zsh"}]),
+            scan.title_label("ada — my task — -zsh", [{"cmd": "-zsh"}]),
             "my task")
 
 
@@ -589,10 +668,10 @@ class HelpExamples(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         (root / "Music").mkdir()
-        (root / "seorak").mkdir()
-        (root / "seorak" / ".git").mkdir()
+        (root / "acme-web").mkdir()
+        (root / "acme-web" / ".git").mkdir()
         with mock.patch.object(cli.config, "ROOTS", [root]):
-            self.assertEqual(cli.sample_project(), "seorak")
+            self.assertEqual(cli.sample_project(), "acme-web")
 
     def test_with_no_projects_it_still_reads(self):
         with mock.patch.object(cli.config, "ROOTS", []):

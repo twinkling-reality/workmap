@@ -37,7 +37,7 @@ REAL_PANES = (
 REAL_LSOF = (
     "p1305\n"
     "f6\n"
-    "n/private/tmp/tmux-501/wmdesign\n"
+    "n/private/tmp/tmux-1000/wmdesign\n"
     "f8\n"
     "n->0x3552409091cdf833\n"
 )
@@ -122,7 +122,7 @@ class AskingTheServersThatAreRunning(unittest.TestCase):
              mock.patch.object(multiplexer, "run_partial", side_effect=fake_tmux):
             found = live_panes(rows((1305, TMUX)))
         self.assertEqual(asked[0][:3], ["tmux", "-S",
-                                        "/private/tmp/tmux-501/wmdesign"])
+                                        "/private/tmp/tmux-1000/wmdesign"])
         self.assertEqual([p.pid for p in found.live], [1307, 22143, 22145])
         self.assertEqual(found.asked, [1305])
         self.assertEqual(found.unasked, [])
@@ -210,7 +210,7 @@ class ReadingLsofsSockets(unittest.TestCase):
     def test_paths_are_kept_and_kernel_addresses_are_not(self):
         with mock.patch.object(procs, "run_partial", return_value=REAL_LSOF):
             self.assertEqual(procs.unix_socket_paths([1305]),
-                             {1305: ["/private/tmp/tmux-501/wmdesign"]})
+                             {1305: ["/private/tmp/tmux-1000/wmdesign"]})
 
     def test_a_pid_with_nothing_open_is_absent_rather_than_empty(self):
         with mock.patch.object(procs, "run_partial", return_value=""):

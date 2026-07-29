@@ -115,7 +115,7 @@ class RowGeometry(unittest.TestCase):
                 W.session_row("|", label, "orphaned", "99M", inner)), inner)
 
     def test_ram_lands_in_one_column_whatever_the_label(self):
-        labels = ["plain", "監査 Orchescope against seorak", "ship 🚀 fix", "a" * 80]
+        labels = ["plain", "監査 Orchescope against acme-web", "ship 🚀 fix", "a" * 80]
         cols = set()
         for label in labels:
             row = T.strip_ansi(W.session_row("|", " └─ " + label, "", "141M", 62))
@@ -267,7 +267,7 @@ class FrameAssembly(unittest.TestCase):
                 sess("bg", "vite", 90, pids=[7]),
             ]),
             proj("", "Basic", [sess("bg", "codex", 404, pids=[8])]),
-            proj("seorak", "Homebrew", [sess("window", "npm", 12, wid=5)]),
+            proj("acme-web", "Homebrew", [sess("window", "npm", 12, wid=5)]),
         ]
         d.mem = {"free_mb": 67, "swap_mb": "12347.06"}
         d.tracked, d.bg_all = 811, 2
@@ -490,7 +490,7 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
         from the sessions, so this is what one really looks like once the
         window that started it has been closed."""
         d = bare_desk()
-        d.projects = [proj("seorak", "Ocean",
+        d.projects = [proj("acme-web", "Ocean",
                            [sess("bg", "vite", 90, pids=[7])])]
         self.assertEqual(d.projects[0].window_ids, [])
         d.mem, d.tracked, d.bg_all = {}, 90, 1
@@ -508,7 +508,7 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
                 d._handle_list(key)
                 self.assertTrue(d.message,
                                 f"{key!r} did nothing and said nothing")
-                self.assertIn("seorak", d.message,
+                self.assertIn("acme-web", d.message,
                               f"{key!r} did not say which project")
 
     def test_a_key_that_rewrites_terminals_settings_says_so_and_still_reports(self):
@@ -516,7 +516,7 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
         and `O` separately, and appended rather than substituted: pressing `t`
         has to keep telling you how many windows it renamed."""
         d = bare_desk()
-        d.projects = [proj("seorak", "Ocean",
+        d.projects = [proj("acme-web", "Ocean",
                            [sess("window", "claude", 90, wid=11)])]
         d.mem, d.tracked, d.bg_all = {}, 90, 0
         d.profiles, d.expanded = ["Ocean"], set()
@@ -538,7 +538,7 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
         its own message. Testing one and not the other is how the desk came to
         have two ways of saying the same thing and only one of them true."""
         d = bare_desk()
-        d.projects = [proj("seorak", "Ocean",
+        d.projects = [proj("acme-web", "Ocean",
                            [sess("window", "claude", 90, wid=11)]),
                       proj("api", "Grass",
                            [sess("window", "shell", 50, wid=21)])]
@@ -560,7 +560,7 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
 
     def test_O_says_only_what_it_did_when_everything_moved(self):
         d = bare_desk()
-        d.projects = [proj("seorak", "Ocean",
+        d.projects = [proj("acme-web", "Ocean",
                            [sess("window", "claude", 90, wid=11)])]
         d.mem, d.tracked, d.bg_all = {}, 90, 0
         d.profiles, d.expanded = ["Ocean"], set()
@@ -584,7 +584,7 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
         macOS tiling accepts `set bounds` and discards it without an error.
         The desk can only know by being told, so it has to say so when it is."""
         d = bare_desk()
-        d.projects = [proj("seorak", "Ocean",
+        d.projects = [proj("acme-web", "Ocean",
                            [sess("window", "claude", 90, wid=11),
                             sess("window", "vite", 90, wid=12)])]
         d.mem, d.tracked, d.bg_all = {}, 90, 0
@@ -624,7 +624,7 @@ class WhyTheServersAreStillUp(unittest.TestCase):
 
     def desk(self):
         d = bare_desk()
-        d.projects = [proj("seorak", "Ocean",
+        d.projects = [proj("acme-web", "Ocean",
                            [sess("bg", "vite", 90, pids=[7])])]
         d.mem, d.tracked, d.bg_all = {}, 90, 1
         d.profiles, d.expanded = ["Ocean"], set()
@@ -718,7 +718,7 @@ class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
     def desk(self):
         d = bare_desk()
         d.projects = [
-            proj("seorak", sessions=[
+            proj("acme-web", sessions=[
                 # A live window with processes of its own. It carries pids on
                 # purpose: with an empty list, arming every session and arming
                 # only the orphans produce the same pids, and every check
@@ -820,7 +820,7 @@ class ThePromptAgreesWithWhatGetsKilled(unittest.TestCase):
 
     def test_arming_a_second_time_does_not_inherit_the_first_list(self):
         d = self.desk()
-        d._handle_list("k")            # seorak: six processes
+        d._handle_list("k")            # acme-web: six processes
         d._handle_list("n")
         d.cursor = 1
         d._handle_list("k")            # api: one
@@ -896,14 +896,14 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
 
     def desk(self, expanded=True):
         d = bare_desk()
-        big = proj("seorak", "Ocean", [sess("window", "claude", 500, wid=1)]
+        big = proj("acme-web", "Ocean", [sess("window", "claude", 500, wid=1)]
                    + [sess("bg", f"astro {i}", 100, pids=[9000 + i])
                       for i in range(20)])
         d.projects = [proj("first", "Ocean", [sess("window", "x", 10, wid=9)]),
                       big]
         d.mem, d.tracked, d.bg_all = {}, 2500, 20
         d.profiles = []
-        d.expanded = {"seorak"} if expanded else set()
+        d.expanded = {"acme-web"} if expanded else set()
         d.cursor, d.scroll, d.color_cursor = 1, 0, 0
         d.mode, d.message, d.pending = "list", "", None
         d.blocked, d.blocked_fix, d.advice = "", "", ""
@@ -917,7 +917,7 @@ class ScrollingKeepsThePlaceItIsShowing(unittest.TestCase):
         for cols in (80, 44):
             with self.subTest(cols=cols):
                 frame = [T.strip_ansi(l) for l in self.desk()._compose(cols, 20)]
-                self.assertTrue(any("seorak" in l for l in frame),
+                self.assertTrue(any("acme-web" in l for l in frame),
                                 "the selected project's own row scrolled away")
 
     @staticmethod

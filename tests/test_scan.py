@@ -64,7 +64,7 @@ class Classification(unittest.TestCase):
 
     def test_never_classifies_workmap_or_devstack_itself(self):
         self.assertIsNone(model.classify_cmd("python3 share/workmap/tui.py"))
-        self.assertIsNone(model.classify_cmd("devstack up seorak"))
+        self.assertIsNone(model.classify_cmd("devstack up acme-web"))
 
     def test_unremarkable_processes_are_ignored(self):
         self.assertIsNone(model.classify_cmd("/sbin/launchd"))
@@ -133,16 +133,10 @@ class Classification(unittest.TestCase):
     def test_a_path_is_placed_by_the_project_it_is_in(self):
         from _helpers import index_for
         root = Path("/tmp/wm-roots")
-        index = index_for(root, "seorak")
-        self.assertEqual(index.of_path(root / "seorak" / "web").name, "seorak")
+        index = index_for(root, "acme-web")
+        self.assertEqual(index.of_path(root / "acme-web" / "web").name, "acme-web")
         self.assertIsNone(index.of_path(None))
         self.assertEqual(index.bucket_for(None)[0], "other")
-
-    def test_no_hardcoded_username_anywhere(self):
-        offenders = [p.name for p in REPO.joinpath("workmap").rglob("*.py")
-                     if "glendonchin" in p.read_text()]
-        self.assertEqual(offenders, [])
-
 
 class Formatting(unittest.TestCase):
     def test_fmt_mb(self):

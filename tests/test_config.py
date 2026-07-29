@@ -49,24 +49,6 @@ class Roots(unittest.TestCase):
         for root in config.detect_roots():
             self.assertTrue(root.is_dir())
 
-    def test_no_personal_path_is_baked_into_the_source(self):
-        """Every module, not just this one.
-
-        It used to read config.py alone, which is where the roots live and so
-        the obvious place for one to be typed. It is not the only place: a
-        docstring recording what was measured names whatever was measured, and
-        the machine it was measured on is somebody's. A user id is the same
-        kind of leak, and it appears in socket paths.
-        """
-        package = Path(config.__file__).parent
-        offenders = []
-        for path in sorted(package.rglob("*.py")):
-            src = path.read_text()
-            for word in ("Technology", "glendonchin", "tmux-501"):
-                if word in src:
-                    offenders.append(f"{path.name}: {word}")
-        self.assertEqual(offenders, [], "\n".join(offenders))
-
 
 class ProfileAssignment(unittest.TestCase):
     """Scanning is a read. It used to rewrite the config file on every
@@ -78,8 +60,8 @@ class ProfileAssignment(unittest.TestCase):
             config.profile_for("brand-new", {"profiles": {}})
 
     def test_an_explicit_choice_always_wins(self):
-        cfg = {"profiles": {"seorak": "Homebrew"}}
-        self.assertEqual(config.profile_for("seorak", cfg), "Homebrew")
+        cfg = {"profiles": {"acme-web": "Homebrew"}}
+        self.assertEqual(config.profile_for("acme-web", cfg), "Homebrew")
 
     def test_the_derived_colour_is_stable_across_processes(self):
         """Python's hash() is salted per process; this must not use it."""
@@ -87,7 +69,7 @@ class ProfileAssignment(unittest.TestCase):
         import sys
         code = ("import sys; sys.path.insert(0, %r);"
                 "from workmap.config import default_profile;"
-                "print(default_profile('seorak'), default_profile('1321'))"
+                "print(default_profile('acme-web'), default_profile('1321'))"
                 % str(Path(config.__file__).resolve().parent.parent))
         runs = {subprocess.run([sys.executable, "-c", code], text=True,
                                capture_output=True).stdout.strip()

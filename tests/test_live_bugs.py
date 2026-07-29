@@ -544,14 +544,14 @@ class TitleLabel(unittest.TestCase):
     ]
 
     def test_drops_the_running_command_segment(self):
-        title = ("chesstinker — Run and refine ChessTinker chess coach app "
+        title = ("marketing-site — Rewrite the landing page copy "
                  "— sourcekit-lsp ◂ claude --dangerously-skip-permissions")
         self.assertEqual(scan.title_label(title, self.TTY),
-                         "Run and refine ChessTinker chess coach app")
+                         "Rewrite the landing page copy")
 
     def test_keeps_the_what_from_our_own_titles(self):
         self.assertEqual(
-            scan.title_label("seorak · claude", self.TTY), "claude")
+            scan.title_label("acme-web · claude", self.TTY), "claude")
 
     def test_a_bare_shell_window_has_no_label(self):
         tty = [{"cmd": "-zsh"}, {"cmd": "login -pf someone"}]
@@ -1103,16 +1103,16 @@ class ReadingTheNumbersOffTheMachine(unittest.TestCase):
     def test_one_socket_on_several_descriptors_is_reported_once(self):
         """lsof prints a line per descriptor, so a server listening on one
         path comes back several times and would be asked several times."""
-        raw = "p900\nn/tmp/tmux-501/default\nn/tmp/tmux-501/default\n"
+        raw = "p900\nn/tmp/tmux-1000/default\nn/tmp/tmux-1000/default\n"
         with mock.patch.object(procs, "run_partial", return_value=raw):
             self.assertEqual(procs.unix_socket_paths([900]),
-                             {900: ["/tmp/tmux-501/default"]})
+                             {900: ["/tmp/tmux-1000/default"]})
 
     def test_a_socket_that_is_not_a_path_is_not_offered_as_one(self):
-        raw = "p900\nn->0xcfedb109393bb6a6\nn/tmp/tmux-501/default\n"
+        raw = "p900\nn->0xcfedb109393bb6a6\nn/tmp/tmux-1000/default\n"
         with mock.patch.object(procs, "run_partial", return_value=raw):
             self.assertEqual(procs.unix_socket_paths([900]),
-                             {900: ["/tmp/tmux-501/default"]})
+                             {900: ["/tmp/tmux-1000/default"]})
 
     def test_run_safe_absorbs_a_command_that_failed(self):
         """It is what keeps a missing or unhappy tool from ending the scan

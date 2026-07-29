@@ -714,12 +714,12 @@ class WrongProjectName(unittest.TestCase):
             return cli.print_no_such_project(name)
 
     def test_a_typo_is_matched_to_the_real_name(self):
-        text = self.message("seorack", ["seorak", "yourworld"])
-        self.assertIn("Did you mean: seorak?", text)
+        text = self.message("acme-wbe", ["acme-web", "sandbox"])
+        self.assertIn("Did you mean: acme-web?", text)
 
     def test_a_fragment_matches_too(self):
-        text = self.message("chess", ["chesstinker", "yourworld"])
-        self.assertIn("chesstinker", text)
+        text = self.message("market", ["marketing-site", "sandbox"])
+        self.assertIn("marketing-site", text)
 
     def test_an_unrecognisable_name_gets_the_list_instead(self):
         text = self.message("zzzz", ["alpha", "beta"])
@@ -730,7 +730,7 @@ class WrongProjectName(unittest.TestCase):
         self.assertIn("and 22 more", text)
 
     def test_it_always_says_how_to_get_a_list(self):
-        for known in ([], ["alpha"], ["seorak"]):
+        for known in ([], ["alpha"], ["acme-web"]):
             self.assertIn("no project called", self.message("nope", known))
 
     def test_no_projects_at_all_points_at_the_roots_setting(self):

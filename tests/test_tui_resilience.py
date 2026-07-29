@@ -25,7 +25,7 @@ FAKE_TERMIOS = [0, 0, 0, 0, 0, 0, []]  # shape of termios.tcgetattr
 
 def desk():
     d = bare_desk()
-    d.projects = [proj("seorak", "Basic", [sess("bg", "vite", 90, pids=[7])])]
+    d.projects = [proj("acme-web", "Basic", [sess("bg", "vite", 90, pids=[7])])]
     d.mem = {"free_mb": 67, "swap_mb": "100"}
     d.tracked, d.bg_all = 90, 1
     d.profiles = ["Basic"]
@@ -65,7 +65,7 @@ class DrawAlwaysPaints(unittest.TestCase):
         self.assertIn("workmap hit an error", out)
 
     def test_a_normal_frame_is_unaffected(self):
-        self.assertIn("seorak", painted(desk()))
+        self.assertIn("acme-web", painted(desk()))
 
 
 class GuardKeepsTheLoopAlive(unittest.TestCase):

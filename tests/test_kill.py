@@ -92,7 +92,7 @@ class KillTargeting(unittest.TestCase):
         """Regression: `""` used to fall through the filter and mean "every
         project", so quitting leftovers on the nameless bucket killed the lot."""
         desk = [proj("", sessions=[sess(pids=[1])]),
-                proj("seorak", sessions=[sess(pids=[2])])]
+                proj("acme-web", sessions=[sess(pids=[2])])]
         got = scan.background_sessions("", projects=desk)
         self.assertEqual([s.pids for _, s in got], [[1]])
 
