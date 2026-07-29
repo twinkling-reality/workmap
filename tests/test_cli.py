@@ -1148,6 +1148,31 @@ class TheWordsItAnswersTo(unittest.TestCase):
         self.assertEqual(code, 0, err)
         org.assert_called_once()
 
+    def test_the_profile_rewrite_is_disclosed_whatever_was_typed(self):
+        """Drained once for the whole run rather than at each of the commands
+        that can cause it: whether Terminal's settings were rewritten is a
+        fact about the process, not about which word was typed."""
+        with mock.patch.object(cli.actions, "take_title_notice",
+                               return_value="Terminal's titles changed"):
+            code, out, err = run("--version")
+        self.assertIn("Terminal's titles changed", out + err)
+
+    def test_it_is_disclosed_even_when_the_command_failed(self):
+        """It is a fact about what was done to their machine, not about
+        whether the thing they asked for worked. `organize` with no argument
+        exits 1 after the rewrite has already happened."""
+        with mock.patch.object(cli.actions, "take_title_notice",
+                               return_value="Terminal's titles changed"):
+            code, out, err = run("organize")
+        self.assertEqual(code, 1)
+        self.assertIn("Terminal's titles changed", out + err)
+
+    def test_nothing_is_added_when_there_is_nothing_to_disclose(self):
+        """A line printed after every command is a line that stops meaning
+        anything."""
+        code, out, err = run("--version")
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+
     def test_organize_says_how_many_windows_actually_moved(self):
         """macOS tiling holds a window in place and reports no error, so
         `organize` used to say it had laid out three windows while three

@@ -15,6 +15,61 @@ from .procs import kill_pids
 from .scan import background_sessions, build_projects
 
 
+# Rewriting twelve of Terminal's built-in profiles is a change to the reader's
+# own application settings, made on their behalf, by a tool they ran once.
+# README.md discloses it in full and nothing on screen did, so somebody who
+# ran ./install.sh and then pressed `o` had no reason to know it had happened.
+TITLE_SETTINGS_NOTICE = (
+    "One thing worth knowing: workmap just turned off Terminal's own window "
+    "titles on its built-in profiles, so it can name windows after your "
+    "projects instead. To put them back, open Terminal, then Settings, then "
+    "Profiles, then the Window tab, and tick the boxes under Title."
+)
+
+# The rewrite outlives the process, so the record of having mentioned it has
+# to as well. A per-process flag would say this again on every single run.
+TOLD_MARKER = "told-about-title-settings"
+
+_title_notice = ""
+
+
+def ensure_titles() -> None:
+    """Turn Terminal's own title bits off, and line up the notice once.
+
+    Said once, because a paragraph repeated on every layout is a paragraph
+    nobody reads. Said again if the marker cannot be written, because at that
+    point we cannot show that we ever said it, and for a disclosure the honest
+    direction to fail in is repeating it rather than dropping it.
+    """
+    global _title_notice
+    terminal.ensure_title_settings()
+    marker = audit.state_dir() / TOLD_MARKER
+    try:
+        if marker.exists():
+            return
+    except OSError:
+        pass
+    _title_notice = TITLE_SETTINGS_NOTICE
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("", encoding="utf-8")
+    except OSError:
+        # Said anyway. See above.
+        pass
+
+
+def take_title_notice() -> str:
+    """The notice, and nothing the next caller can say twice.
+
+    Draining it here is what makes it once per run as well as once per
+    machine: `organize_all` reaches `ensure_titles` through every project on
+    the desk, and the reader needs one paragraph, not one per project.
+    """
+    global _title_notice
+    said, _title_notice = _title_notice, ""
+    return said
+
+
 def stuck_words(result: dict) -> str:
     """What to tell the reader about windows that would not move, or "".
 
@@ -78,7 +133,7 @@ def paint_project(name: str, *, all_windows: bool = False,
 
 def organize_project(name: str, *, projects: list[Project] | None = None) -> dict:
     """Tile one project's windows as a group on screen."""
-    terminal.ensure_title_settings()
+    ensure_titles()
     cfg = load_config()
     profile = ensure_project_profile(name, cfg)
     scan = projects if projects is not None else build_projects()
@@ -110,7 +165,7 @@ def organize_project(name: str, *, projects: list[Project] | None = None) -> dic
 
 def organize_all(*, projects: list[Project] | None = None) -> dict:
     """Give every project with Terminal windows its own screen region."""
-    terminal.ensure_title_settings()
+    ensure_titles()
     scan = projects if projects is not None else build_projects()
     scan = [p for p in scan if p.window_ids]
     if not scan:
@@ -155,7 +210,7 @@ def organize_all(*, projects: list[Project] | None = None) -> dict:
 
 def retitle_all(*, projects: list[Project] | None = None) -> int:
     """Rename every tracked Terminal window to: project · what."""
-    terminal.ensure_title_settings()
+    ensure_titles()
     titles: dict[int, str] = {}
     for proj in (projects if projects is not None else build_projects()):
         for s in proj.sessions:
@@ -168,7 +223,7 @@ def retitle_all(*, projects: list[Project] | None = None) -> int:
 
 
 def retitle_project(name: str, *, projects: list[Project] | None = None) -> int:
-    terminal.ensure_title_settings()
+    ensure_titles()
     titles: dict[int, str] = {}
     for proj in (projects if projects is not None else build_projects()):
         if proj.name != name:

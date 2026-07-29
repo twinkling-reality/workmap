@@ -659,9 +659,7 @@ class Desk:
                     # No way left to read the keyboard, so there is no way for
                     # the user to quit. Leaving is the only honest response.
                     break
-                handle = (self._handle_color if self.mode == "color"
-                          else self._handle_list)
-                if not self._guard(handle, key, default=True):
+                if not self._guard(self._handle_key, key, default=True):
                     break
         except KeyboardInterrupt:
             pass
@@ -670,6 +668,23 @@ class Desk:
                 termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old)
             sys.stdout.write(ALT_OFF + SHOW + RESET)
             sys.stdout.flush()
+
+    def _handle_key(self, key: str) -> bool:
+        """Dispatch one key, then say anything the action left to be said.
+
+        The notice is picked up here rather than inside `t`, `o` and `O`
+        because it belongs to the run and not to the key: three keys reach the
+        profile rewrite today, and the fourth will be added by somebody who
+        has not read this. It is appended rather than substituted, so pressing
+        `t` still tells you how many windows were renamed.
+        """
+        handle = (self._handle_color if self.mode == "color"
+                  else self._handle_list)
+        alive = handle(key)
+        notice = actions.take_title_notice()
+        if notice:
+            self.message = f"{self.message} {notice}".strip()
+        return alive
 
     def _guard(self, fn, *args, default=None):
         """Run one step of the loop; survive anything it raises.

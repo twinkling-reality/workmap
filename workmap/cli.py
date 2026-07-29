@@ -476,6 +476,21 @@ def print_agents() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run one command, then say anything it left to be said.
+
+    The notice is drained here rather than at each of the commands that can
+    raise one, because "did this run rewrite Terminal's settings" is a fact
+    about the process and not about which word was typed. Five commands reach
+    that rewrite and a sixth will be added by somebody who has not read this.
+    """
+    code = _run(argv)
+    notice = actions.take_title_notice()
+    if notice:
+        print(notice)
+    return code
+
+
+def _run(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
     if not args:

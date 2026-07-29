@@ -511,6 +511,28 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
                 self.assertIn("seorak", d.message,
                               f"{key!r} did not say which project")
 
+    def test_a_key_that_rewrites_terminals_settings_says_so_and_still_reports(self):
+        """Picked up once for the whole keypress rather than inside `t`, `o`
+        and `O` separately, and appended rather than substituted: pressing `t`
+        has to keep telling you how many windows it renamed."""
+        d = bare_desk()
+        d.projects = [proj("seorak", "Ocean",
+                           [sess("window", "claude", 90, wid=11)])]
+        d.mem, d.tracked, d.bg_all = {}, 90, 0
+        d.profiles, d.expanded = ["Ocean"], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        with mock.patch.object(tui.actions, "retitle_all", return_value=3), \
+             mock.patch.object(tui.actions, "take_title_notice",
+                               return_value="Terminal's titles changed"), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_key("t")
+        said = T.strip_ansi(d.message)
+        self.assertIn("3", said, "stopped saying what the key actually did")
+        self.assertIn("Terminal's titles changed", said)
+
     def test_o_says_when_macos_would_not_let_the_windows_move(self):
         """The quietest failure in the tool. `o` painted, retitled and
         reported a layout while every window stayed where it was, because

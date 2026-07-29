@@ -11,6 +11,8 @@ what is asserted is what workmap *asked* it to do.
 """
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +20,85 @@ from unittest import mock
 from _helpers import proj, sess
 
 from workmap import actions, layout, procs
+
+
+class TellingThemTerminalsSettingsWereChanged(unittest.TestCase):
+    """`ensure_title_settings` rewrites twelve of Terminal's built-in profiles.
+
+    That is a change to the reader's own application settings, made on their
+    behalf, the first time they lay a project out. README.md discloses it in
+    full and the tool did not, so somebody who ran `./install.sh` and then
+    pressed `o`, having never opened the README, had no way to find out.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for patch in (mock.patch.dict(os.environ,
+                                      {"WORKMAP_STATE_DIR": self.tmp.name}),
+                      mock.patch.object(actions, "terminal",
+                                        mock.MagicMock())):
+            patch.start()
+            self.addCleanup(patch.stop)
+        actions._title_notice = ""
+        self.addCleanup(setattr, actions, "_title_notice", "")
+
+    def test_the_first_rewrite_is_disclosed(self):
+        actions.ensure_titles()
+        said = actions.take_title_notice()
+        self.assertIn("Terminal", said)
+
+    def test_the_notice_names_the_way_back(self):
+        """A disclosure that does not say how to undo it is an announcement.
+        The reader is not expected to know where Terminal keeps this."""
+        actions.ensure_titles()
+        said = actions.take_title_notice()
+        for step in ("Settings", "Profiles", "Window", "Title"):
+            with self.subTest(step=step):
+                self.assertIn(step, said)
+
+    def test_the_profiles_are_still_actually_rewritten(self):
+        """The notice must not quietly become the whole of what this does."""
+        actions.ensure_titles()
+        actions.terminal.ensure_title_settings.assert_called_once()
+
+    def test_draining_it_is_what_makes_it_once(self):
+        actions.ensure_titles()
+        self.assertTrue(actions.take_title_notice())
+        self.assertEqual(actions.take_title_notice(), "")
+
+    def test_a_second_action_in_the_same_run_does_not_repeat_it(self):
+        """`t` then `o` is two rewrites and one reader."""
+        actions.ensure_titles()
+        self.assertTrue(actions.take_title_notice())
+        actions.ensure_titles()
+        self.assertEqual(actions.take_title_notice(), "")
+
+    def test_the_record_of_saying_it_is_on_disk_and_not_in_memory(self):
+        """The rewrite outlives the process, so the note of having mentioned
+        it has to as well. Held in memory, this is said on every run of the
+        tool for ever."""
+        actions.ensure_titles()
+        self.assertTrue((Path(self.tmp.name) / actions.TOLD_MARKER).exists())
+
+    def test_a_machine_already_told_says_nothing(self):
+        """The marker as the next run finds it: on disk, with no module state
+        behind it."""
+        (Path(self.tmp.name) / actions.TOLD_MARKER).write_text("")
+        actions.ensure_titles()
+        self.assertEqual(actions.take_title_notice(), "")
+
+    def test_a_state_directory_it_cannot_write_repeats_rather_than_drops(self):
+        """Then we cannot show we ever said it. For a disclosure the honest
+        direction to fail in is saying it twice, not never."""
+        blocker = Path(self.tmp.name) / "not-a-directory"
+        blocker.write_text("")
+        with mock.patch.object(actions.audit, "state_dir",
+                               return_value=blocker / "state"):
+            actions.ensure_titles()
+            self.assertTrue(actions.take_title_notice())
+            actions.ensure_titles()
+            self.assertTrue(actions.take_title_notice())
 
 
 class GridShape(unittest.TestCase):
