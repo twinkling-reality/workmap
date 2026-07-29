@@ -164,12 +164,30 @@ class UnknownWords(unittest.TestCase):
         desk = [proj("logs", "Ocean",
                      [sess("window", "shell", 10, wid=7)])]
         with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
-             mock.patch.object(cli.layout, "gather_windows") as gather:
+             mock.patch.object(cli.layout, "gather_windows",
+                               return_value=1) as gather:
             code, out, err = run("logs")
         self.assertEqual(code, 0, err)
         self.assertNotIn("Did you mean", err)
         gather.assert_called_once_with([7])
         self.assertIn("logs", out)
+
+    def test_a_bare_project_name_says_how_many_windows_actually_moved(self):
+        """The bare word is the shortest way to lay a project out, and it was
+        the one path still reporting `len(window_ids)` rather than the number
+        the driver came back with."""
+        from _helpers import proj, sess
+        (Path(self.tmp.name) / "logs").mkdir()
+        desk = [proj("logs", "Ocean",
+                     [sess("window", "shell", 10, wid=7),
+                      sess("window", "vite", 10, wid=8)])]
+        with mock.patch.object(cli.scan, "build_projects", return_value=desk), \
+             mock.patch.object(cli.layout, "gather_windows", return_value=0):
+            code, out, err = run("logs")
+        said = out + err
+        self.assertEqual(code, 0, err)
+        self.assertIn("0 of 2 windows", said)
+        self.assertIn("System Settings", said)
 
 
 class ACommandWithItsArgumentLeftOff(unittest.TestCase):
@@ -898,7 +916,8 @@ class LayingOutAProjectByName(unittest.TestCase):
     def test_it_lays_out_the_project_you_named(self):
         with mock.patch.object(cli.scan, "build_projects",
                                return_value=self.desk()), \
-             mock.patch.object(cli.layout, "gather_windows") as laid:
+             mock.patch.object(cli.layout, "gather_windows",
+                               return_value=1) as laid:
             code, out, err = run("alpha")
         self.assertEqual(code, 0, err)
         laid.assert_called_once_with([11])

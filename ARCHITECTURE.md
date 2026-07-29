@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-957 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+959 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested

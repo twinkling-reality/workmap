@@ -759,9 +759,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{cmd} has no Terminal windows open, so there is nothing "
                   f"to lay out. Start one with `work {cmd}`.", file=sys.stderr)
         return 1
-    layout.gather_windows(hit.window_ids)
-    print(f"Laid {plural(len(hit.window_ids), 'window')} out on screen "
-          f"for {cmd}.")
+    moved = layout.gather_windows(hit.window_ids)
+    stuck = actions.stuck_words({"stuck": len(hit.window_ids) - moved})
+    if stuck:
+        print(f"Laid out {moved} of {plural(len(hit.window_ids), 'window')} "
+              f"for {cmd}. {stuck}")
+    else:
+        print(f"Laid {plural(len(hit.window_ids), 'window')} out on screen "
+              f"for {cmd}.")
     return 0
 
 

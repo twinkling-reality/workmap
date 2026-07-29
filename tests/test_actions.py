@@ -263,10 +263,24 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(actions.stuck_words(result), "",
                          "said something about tiling when nothing was tiled")
 
+    def test_organizing_everything_adds_up_the_projects_it_laid_out(self):
+        """`organize_all` places each project in a call of its own, so a total
+        that keeps only the last answer under-reports every desk with more
+        than one project on it.
+
+        The numbers here are deliberately not all zero. One window moving in
+        each of the two projects tells `moved +=` from `moved =`; nothing
+        moving anywhere gives 0 either way, and a fixture that makes two
+        different bugs look the same is worse than no test."""
+        self.driver.place_windows.side_effect = None
+        self.driver.place_windows.return_value = 1
+        result = actions.organize_all(projects=self.desk)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["windows"], 3)
+        self.assertEqual(result["placed"], 2, "kept one project's answer")
+        self.assertEqual(result["stuck"], 1)
+
     def test_organizing_everything_totals_the_stuck_windows_across_projects(self):
-        """`organize_all` places each project in its own call, so a total that
-        only reads the last one under-reports every desk with more than one
-        project on it."""
         self.driver.place_windows.side_effect = None
         self.driver.place_windows.return_value = 0
         result = actions.organize_all(projects=self.desk)
