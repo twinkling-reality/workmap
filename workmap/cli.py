@@ -696,8 +696,14 @@ def main(argv: list[str] | None = None) -> int:
                   f"{result.get('reason', 'no Terminal windows')}.",
                   file=sys.stderr)
             return 1
-        print(f"Laid {plural(result['windows'], 'window')} out on screen "
-              f"for {args[1]}.")
+        stuck = actions.stuck_words(result)
+        if stuck:
+            print(f"Laid out {result.get('placed', 0)} of "
+                  f"{plural(result['windows'], 'window')} for {args[1]}. "
+                  f"{stuck}")
+        else:
+            print(f"Laid {plural(result['windows'], 'window')} out on screen "
+                  f"for {args[1]}.")
         return 0
 
     if cmd in ("organize-all", "org-all"):
@@ -707,8 +713,11 @@ def main(argv: list[str] | None = None) -> int:
                   f"{result.get('reason', 'no Terminal windows')}.",
                   file=sys.stderr)
             return 1
+        stuck = actions.stuck_words(result)
         print(f"Laid out {plural(result['projects'], 'project')}, each in "
               f"its own region of the screen ({result['grid']} grid).")
+        if stuck:
+            print(stuck)
         return 0
 
     if cmd == "title" and len(args) >= 2:

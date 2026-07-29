@@ -458,6 +458,187 @@ class ClosingWindows(unittest.TestCase):
         self.assertIn("delay", seen["s"])
 
 
+class PlacingWindows(unittest.TestCase):
+    """place_windows() reports what moved, not what it asked to move.
+
+    macOS window tiling takes `set bounds` and throws it away. Measured
+    against a real Terminal: a window sitting in a tile group answered
+    `0,69,1728,1117` before the write and `0,69,1728,1117` after it, with no
+    error raised anywhere in the script and nothing for the caller to notice.
+    `organize` was reporting that it had laid out windows which had not moved
+    a pixel, which is the one thing this tool is not allowed to do.
+
+    The same read measured what a move that does take looks like, and it is
+    why the check is "did the bounds change" rather than "are they the
+    rectangle we asked for". Terminal keeps the size it is given and slides
+    the origin to keep the window on screen: asked for `50,10,700,400` under a
+    36 pixel menu bar it answered `50,33,700,423`, the same height, moved
+    down. Holding it to the requested rectangle would call that a failure.
+    """
+
+    def blob(self, bounds):
+        return "\n".join(f"{wid}={rect}" for wid, rect in bounds.items())
+
+    def place_with(self, placements, before, after):
+        """Run place_windows against a Terminal that answers this way.
+
+        `before` and `after` are {window_id: "l,t,r,b"}, the two probes the
+        script makes either side of the write.
+        """
+        answer = self.blob(before) + "\n--\n" + self.blob(after)
+        with mock.patch.object(terminal, "_osascript", return_value=answer), \
+             mock.patch.object(terminal, "terminal_status",
+                               return_value={"ok": True, "reason": ""}):
+            return terminal.place_windows(placements)
+
+    RECT = (100, 100, 500, 400)
+
+    def test_a_window_that_moved_is_counted(self):
+        self.assertEqual(
+            self.place_with([(7, self.RECT)],
+                            before={7: "0,0,300,200"},
+                            after={7: "100,100,500,400"}), 1)
+
+    def test_a_window_macos_is_tiling_is_not_counted(self):
+        """The bug this exists for. The write is accepted, discarded, and
+        nothing raises: the only evidence is that the bounds did not change."""
+        self.assertEqual(
+            self.place_with([(7, self.RECT)],
+                            before={7: "0,69,1728,1117"},
+                            after={7: "0,69,1728,1117"}), 0)
+
+    def test_the_tiled_ones_are_subtracted_and_the_rest_still_count(self):
+        """A desk is usually a mix: `organize` has to report the real number
+        rather than all-or-nothing."""
+        self.assertEqual(
+            self.place_with([(7, self.RECT), (8, self.RECT), (9, self.RECT)],
+                            before={7: "0,0,300,200", 8: "0,69,1728,1117",
+                                    9: "5,5,50,50"},
+                            after={7: "100,100,500,400", 8: "0,69,1728,1117",
+                                   9: "100,100,500,400"}), 2)
+
+    def test_a_window_already_where_it_was_asked_to_go_counts_as_placed(self):
+        """Nothing changed, and nothing needed to. Counting this as stuck
+        would tell somebody their windows would not move every time they
+        pressed `o` twice."""
+        self.assertEqual(
+            self.place_with([(7, self.RECT)],
+                            before={7: "100,100,500,400"},
+                            after={7: "100,100,500,400"}), 1)
+
+    def test_a_window_clamped_onto_the_screen_counts_as_placed(self):
+        """Terminal keeps the height and slides the origin down past the menu
+        bar. Measured: asked 50,10,700,400 it answered 50,33,700,423. That is
+        a window that moved, and holding it to the requested rectangle would
+        report every top-row window as stuck."""
+        self.assertEqual(
+            self.place_with([(7, (50, 10, 700, 400))],
+                            before={7: "0,0,300,200"},
+                            after={7: "50,33,700,423"}), 1)
+
+    def test_a_window_that_is_gone_is_not_counted_as_placed(self):
+        """It answered before and not after, so it is not on screen where
+        this asked it to be. Missing from the answer must not read as
+        unchanged-and-therefore-fine, nor as moved."""
+        self.assertEqual(
+            self.place_with([(7, self.RECT), (8, self.RECT)],
+                            before={7: "0,0,300,200", 8: "0,0,300,200"},
+                            after={7: "100,100,500,400"}), 1)
+
+    def test_an_id_is_matched_whole_and_not_as_a_substring(self):
+        """Window ids are not unique as substrings of each other. Reading the
+        answer by search rather than by key makes window 1 and window 11 the
+        same window."""
+        self.assertEqual(
+            self.place_with([(1, self.RECT), (11, self.RECT)],
+                            before={1: "0,0,300,200", 11: "0,69,1728,1117"},
+                            after={1: "100,100,500,400", 11: "0,69,1728,1117"}),
+            1)
+
+    def test_it_asks_twice_with_the_write_between_the_questions(self):
+        """The count is a difference, so the shape of the script is the
+        method: measure, write, measure again. Asking once and never after
+        returns a variable the script never set; asking twice before the write
+        makes the two answers equal by construction and reports nothing ever
+        moves. Both are valid AppleScript and both leave a stubbed
+        `_osascript` answering exactly as it did."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.place_windows([(42, self.RECT)])
+        script = seen["s"]
+        probe = "bounds of window id 42"
+        writing = script.index("set bounds of w to")
+        self.assertEqual(script.count(probe), 2,
+                         "asked once; a difference needs two answers")
+        self.assertLess(script.index(probe), writing,
+                        "never asked where the window was before moving it")
+        self.assertGreater(script.rindex(probe), writing,
+                           "asked twice, both times before the write")
+
+    def test_it_asks_about_every_window_not_just_the_first(self):
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.place_windows([(7, self.RECT), (8, self.RECT),
+                                    (9, self.RECT)])
+        for wid in (7, 8, 9):
+            self.assertIn(f"bounds of window id {wid}", seen["s"])
+
+    def test_it_separates_the_numbers_it_asks_for(self):
+        """AppleScript joins a list with the current text item delimiters, and
+        the default is the empty string. Without setting them, `0,69,1728,1117`
+        comes back as `06917281117`: four numbers no reader can split, so
+        every window compares equal to every other and nothing is ever
+        reported as stuck."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.place_windows([(42, self.RECT)])
+        self.assertIn("text item delimiters", seen["s"])
+
+    def test_every_variable_it_returns_is_one_it_set(self):
+        """AppleScript does not declare, so a probe that stops being built
+        leaves the return line naming something that does not exist. That is a
+        runtime error for the whole script rather than a wrong number."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.place_windows([(7, self.RECT), (8, self.RECT)])
+        script = seen["s"]
+        returned = script[script.rindex("return "):].split("\n")[0]
+        names = [w for w in returned.replace("return", "").split()
+                 if w.isidentifier()]
+        self.assertTrue(names, "the script returns nothing named")
+        for name in names:
+            with self.subTest(variable=name):
+                self.assertIn(f"set {name} to ", script,
+                              f"returns {name} without ever setting it")
+
+    def test_it_waits_before_asking_where_the_windows_ended_up(self):
+        """Terminal reports the old frame for a moment after accepting a move,
+        so without a settle the check races the write and every window reads
+        as stuck."""
+        seen = {}
+        with mock.patch.object(terminal, "_osascript",
+                               side_effect=lambda s, **k: seen.setdefault("s", s) or ""):
+            terminal.place_windows([(42, self.RECT)])
+        self.assertIn("delay", seen["s"])
+
+    def test_nothing_asked_for(self):
+        self.assertEqual(terminal.place_windows([]), 0)
+
+    def test_a_failed_applescript_reports_nothing_placed(self):
+        """An empty answer means the query failed, not that every window
+        moved. Reading it as success would claim a whole desk had been laid
+        out while Terminal was refusing to answer at all."""
+        with mock.patch.object(terminal, "_osascript", return_value=""), \
+             mock.patch.object(terminal, "terminal_status",
+                               return_value={"ok": False, "reason": "wedged"}):
+            self.assertEqual(
+                terminal.place_windows([(1, self.RECT), (2, self.RECT)]), 0)
+
+
 class EveryQueryIsBounded(unittest.TestCase):
     """Terminal is a GUI application on one main thread, and workmap is often
     run from a tab inside it. A query with no deadline is a tool that hangs

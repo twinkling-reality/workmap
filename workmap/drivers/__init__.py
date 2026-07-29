@@ -51,7 +51,10 @@ CONTRACT = {
     "paint_front_window": "(profile) -> None. The front tab only, no scan.",
     "apply_profile": "([window_id], profile) -> None.",
     "place_windows":
-        "([(window_id, (l, t, r, b))]) -> None. One call, not one per window.",
+        "([(window_id, (l, t, r, b))]) -> int, how many actually moved. One "
+        "call, not one per window. Not how many were asked to: macOS window "
+        "tiling accepts the write and discards it, so an emulator that cannot "
+        "move a window has to say so rather than let the caller claim it did.",
     "close_windows":
         "([window_id]) -> int, how many actually closed. Not how many were "
         "asked to: an emulator may refuse, and saying so is the contract.",

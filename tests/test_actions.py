@@ -189,6 +189,12 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         ]
         self.driver = mock.MagicMock()
         self.driver.close_windows.return_value = 1
+        # Every window moves, unless a test says otherwise. Left as a bare
+        # MagicMock this returns an object that is truthy, orderable against
+        # ints and subtractable from them, so "how many were stuck" came back
+        # as a mock that no assertion could distinguish from a real count.
+        self.driver.place_windows.side_effect = \
+            lambda placements, **kw: len(placements)
         self.driver.desktop_bounds.return_value = (0, 0, 1512, 945)
         self.driver.available_profile_names.return_value = {"Ocean", "Homebrew",
                                                             "Basic"}
@@ -235,6 +241,63 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         placed = dict(self.driver.place_windows.call_args.args[0])
         self.assertEqual(sorted(placed), [11, 12])
         self.assertEqual(result["windows"], 2)
+
+    def test_organizing_reports_the_windows_that_would_not_move(self):
+        """The driver is the only thing that can know: macOS tiling accepts
+        `set bounds` and discards it, so a window that did not move looks
+        exactly like one that did from up here. Deriving the number from
+        `len(ids)` instead of from the answer is how `organize` came to report
+        laying out windows that had not moved."""
+        self.driver.place_windows.side_effect = None
+        self.driver.place_windows.return_value = 1
+        result = actions.organize_project("seorak", projects=self.desk)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["windows"], 2)
+        self.assertEqual(result["placed"], 1)
+        self.assertEqual(result["stuck"], 1)
+
+    def test_organizing_reports_nothing_stuck_when_they_all_move(self):
+        result = actions.organize_project("seorak", projects=self.desk)
+        self.assertEqual(result["placed"], 2)
+        self.assertEqual(result["stuck"], 0)
+        self.assertEqual(actions.stuck_words(result), "",
+                         "said something about tiling when nothing was tiled")
+
+    def test_organizing_everything_totals_the_stuck_windows_across_projects(self):
+        """`organize_all` places each project in its own call, so a total that
+        only reads the last one under-reports every desk with more than one
+        project on it."""
+        self.driver.place_windows.side_effect = None
+        self.driver.place_windows.return_value = 0
+        result = actions.organize_all(projects=self.desk)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["windows"], 3)
+        self.assertEqual(result["placed"], 0)
+        self.assertEqual(result["stuck"], 3)
+
+    def test_the_words_name_the_count_and_the_way_out(self):
+        """The reader is holding workmap responsible until something tells
+        them otherwise, so the sentence has to name the cause and give them
+        something to do that does not involve reading the source."""
+        said = actions.stuck_words({"stuck": 2})
+        self.assertIn("2 windows", said)
+        self.assertIn("macOS", said)
+        self.assertIn("tile", said)
+        self.assertIn("System Settings", said)
+
+    def test_the_words_agree_with_themselves_for_one_window(self):
+        """"1 windows" and "drag them out of their tiles" for a single window
+        is the kind of line that makes a reader distrust the number."""
+        said = actions.stuck_words({"stuck": 1})
+        self.assertIn("1 window", said)
+        self.assertNotIn("1 windows", said)
+        self.assertNotIn("them", said)
+        self.assertNotIn("tiles", said)
+
+    def test_the_words_say_nothing_when_there_is_nothing_to_say(self):
+        for result in ({}, {"stuck": 0}, {"stuck": None}):
+            with self.subTest(result=result):
+                self.assertEqual(actions.stuck_words(result), "")
 
     def test_organizing_a_project_with_no_windows_says_so_and_moves_nothing(self):
         result = actions.organize_project("nope", projects=self.desk)

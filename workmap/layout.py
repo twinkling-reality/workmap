@@ -31,10 +31,14 @@ def tile_windows_in_rect(
     rect: tuple[int, int, int, int],
     *,
     front: bool = True,
-) -> None:
-    """Tile windows inside (left, top, right, bottom)."""
+) -> int:
+    """Tile windows inside (left, top, right, bottom).
+
+    Returns how many windows actually moved, which is not always how many were
+    asked to: see `place_windows`.
+    """
     if not window_ids:
-        return
+        return 0
     left, top, right, bottom = rect
     width = max(320, right - left)
     height = max(240, bottom - top)
@@ -50,10 +54,11 @@ def tile_windows_in_rect(
             left + (col + 1) * cell_w - gap,
             top + (row + 1) * cell_h - gap,
         )))
-    terminal.place_windows(placements, front_first=front)
+    return terminal.place_windows(placements, front_first=front)
 
 
-def gather_windows(window_ids: list[int]) -> None:
+def gather_windows(window_ids: list[int]) -> int:
     """Legacy helper: tile across the full usable desktop."""
     left, top, right, bottom = _usable_desktop()
-    tile_windows_in_rect(window_ids, (left, top, right, bottom), front=True)
+    return tile_windows_in_rect(window_ids, (left, top, right, bottom),
+                                front=True)

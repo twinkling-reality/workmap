@@ -511,6 +511,30 @@ class WhenAKeyCannotDoWhatItSays(unittest.TestCase):
                 self.assertIn("seorak", d.message,
                               f"{key!r} did not say which project")
 
+    def test_o_says_when_macos_would_not_let_the_windows_move(self):
+        """The quietest failure in the tool. `o` painted, retitled and
+        reported a layout while every window stayed where it was, because
+        macOS tiling accepts `set bounds` and discards it without an error.
+        The desk can only know by being told, so it has to say so when it is."""
+        d = bare_desk()
+        d.projects = [proj("seorak", "Ocean",
+                           [sess("window", "claude", 90, wid=11),
+                            sess("window", "vite", 90, wid=12)])]
+        d.mem, d.tracked, d.bg_all = {}, 90, 0
+        d.profiles, d.expanded = ["Ocean"], set()
+        d.cursor, d.scroll, d.color_cursor = 0, 0, 0
+        d.mode, d.message, d.pending, d.blocked = "list", "", None, ""
+        d.advice = ""
+        d._armed_sessions = []
+        with mock.patch.object(tui.actions, "organize_project",
+                               return_value={"ok": True, "windows": 2,
+                                             "placed": 0, "stuck": 2}), \
+             mock.patch.object(d, "refresh_data"):
+            d._handle_list("o")
+        said = T.strip_ansi(d.message)
+        self.assertIn("0 of 2 windows", said)
+        self.assertIn("System Settings", said)
+
     def test_nothing_anywhere_to_quit_is_said_rather_than_armed(self):
         """`k` with no selection means every project. With nothing running
         loose it must not arm a confirmation over an empty list, which

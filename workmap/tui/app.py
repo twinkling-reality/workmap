@@ -933,6 +933,9 @@ class Desk:
                     f"Laid out {plural(result.get('projects', 0), 'project')}, "
                     f"each in its own region of the screen"
                 )
+                stuck = actions.stuck_words(result)
+                if stuck:
+                    self.message = f"{self.message}. {stuck}"
             return True
 
         # Project-only commands
@@ -960,10 +963,18 @@ class Desk:
             elif result.get("merged"):
                 self.message = f"Gathered {self.label_of(p)} into one window"
             else:
-                self.message = (
-                    f"Laid out {plural(result.get('windows', 0), 'window')} "
-                    f"for {self.label_of(p)}"
-                )
+                stuck = actions.stuck_words(result)
+                if stuck:
+                    self.message = (
+                        f"Laid out {result.get('placed', 0)} of "
+                        f"{plural(result.get('windows', 0), 'window')} for "
+                        f"{self.label_of(p)}. {stuck}"
+                    )
+                else:
+                    self.message = (
+                        f"Laid out {plural(result.get('windows', 0), 'window')} "
+                        f"for {self.label_of(p)}"
+                    )
             return True
         if key in ("c", "C"):
             self.mode = "color"

@@ -424,12 +424,66 @@ end tell
     _osascript(script, timeout=3.0)
 
 
+def _rect_text(rect: tuple[int, int, int, int]) -> str:
+    """A rectangle as Terminal writes one, so the two can be compared."""
+    return ",".join(str(int(n)) for n in rect)
+
+
+def _read_bounds(blob: str) -> dict[int, str]:
+    """`id=l,t,r,b` lines back into a mapping. A line it cannot read is
+    dropped rather than guessed at, which makes that window count as unmoved:
+    the safe direction, because the alternative is claiming a window landed
+    somewhere on the strength of a line nothing could parse."""
+    out: dict[int, str] = {}
+    for line in blob.splitlines():
+        wid, _, rect = line.strip().partition("=")
+        rect = rect.replace(" ", "")
+        if wid.isdigit() and rect:
+            out[int(wid)] = rect
+    return out
+
+
 def place_windows(placements: list[tuple[int, tuple[int, int, int, int]]],
-                  *, front_first: bool = True) -> None:
-    """Move/resize windows in one Apple Event. `placements` is (id, bounds)."""
+                  *, front_first: bool = True) -> int:
+    """Move/resize windows in one Apple Event. Returns how many actually moved.
+
+    Not how many were asked to move, for the same reason `close_windows`
+    counts survivors rather than requests. macOS window tiling takes
+    `set bounds` and throws it away. Measured on this machine: a window in a
+    tile group answered the same bounds before and after, with no error raised
+    anywhere in the script and nothing for the caller to notice. Terminal
+    reports the tiled frame while the write lands on the frame the window
+    would return to if you dragged it out, so `organize` was telling people it
+    had laid out windows that had not moved a pixel.
+
+    A window counts as placed if its bounds changed, or if it was already at
+    the rectangle it was asked for. Comparing the result against the requested
+    rectangle alone would be wrong: Terminal keeps the size it is given and
+    slides the origin to keep the window on screen, so asking for y=10 under a
+    36 pixel menu bar gives back y=33, and that is a window that moved.
+
+    The one thing this cannot tell apart is a request that clamps to exactly
+    where the window already sits, which reads as unmoved. `organize` does not
+    generate one: it works inside `_usable_desktop()`, which is already inset
+    from the menu bar and the dock.
+    """
     if not placements:
-        return
+        return 0
+
+    def probe(var: str) -> list[str]:
+        out = [f'set {var} to ""']
+        for wid, _rect in placements:
+            out += ["try",
+                    f'  set {var} to {var} & "{wid}=" & '
+                    f"((bounds of window id {wid}) as text) & linefeed",
+                    "end try"]
+        return out
+
     lines = ['tell application "Terminal"', "activate"]
+    # Without this a bounds list joins with no separator at all, and
+    # `0,69,1728,1117` comes back as `06917281117`, which no reader can split.
+    lines.append("set AppleScript's text item delimiters to \",\"")
+    lines += probe("before")
     for wid, (x1, y1, x2, y2) in placements:
         lines += [
             "try",
@@ -445,8 +499,26 @@ def place_windows(placements: list[tuple[int, tuple[int, int, int, int]]],
         if front_first:
             lines.append("  set index of w to 1")
         lines.append("end try")
-    lines.append("end tell")
-    _osascript("\n".join(lines), timeout=6.0)
+    # Terminal reports the old frame for a moment after accepting a move, so
+    # without this the check races the write and every window reads as stuck.
+    lines.append("delay 0.4")
+    lines += probe("after")
+    lines += ['return before & "--" & after', "end tell"]
+    raw = _osascript("\n".join(lines), timeout=10.0)
+    if not terminal_status()["ok"]:
+        return 0
+    before_blob, _, after_blob = raw.partition("--")
+    was, now = _read_bounds(before_blob), _read_bounds(after_blob)
+    placed = 0
+    for wid, rect in placements:
+        after = now.get(wid)
+        if after is None:
+            # Gone, or a window Terminal will not answer for. Either way it is
+            # not on screen where this asked it to be.
+            continue
+        if after != was.get(wid) or after == _rect_text(rect):
+            placed += 1
+    return placed
 
 
 def close_windows(window_ids: list[int]) -> int:

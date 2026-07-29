@@ -1129,6 +1129,42 @@ class TheWordsItAnswersTo(unittest.TestCase):
         self.assertEqual(code, 0, err)
         org.assert_called_once()
 
+    def test_organize_says_how_many_windows_actually_moved(self):
+        """macOS tiling holds a window in place and reports no error, so
+        `organize` used to say it had laid out three windows while three
+        windows sat exactly where they were. The number has to come off the
+        answer, and the reader has to be told what to do about it."""
+        with mock.patch.object(cli.actions, "organize_project",
+                               return_value={"ok": True, "windows": 3,
+                                             "placed": 1, "stuck": 2}):
+            code, out, err = run("organize", "acme")
+        said = out + err
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 of 3 windows", said)
+        self.assertIn("System Settings", said)
+
+    def test_organize_does_not_bring_up_tiling_when_nothing_was_stuck(self):
+        """A caveat printed every time is a caveat nobody reads."""
+        with mock.patch.object(cli.actions, "organize_project",
+                               return_value={"ok": True, "windows": 3,
+                                             "placed": 3, "stuck": 0}):
+            code, out, err = run("organize", "acme")
+        said = out + err
+        self.assertEqual(code, 0, err)
+        self.assertIn("3 windows", said)
+        self.assertNotIn("macOS", said)
+
+    def test_organize_all_says_what_would_not_move(self):
+        with mock.patch.object(cli.actions, "organize_all",
+                               return_value={"ok": True, "projects": 2,
+                                             "grid": "2x1", "windows": 4,
+                                             "placed": 0, "stuck": 4}):
+            code, out, err = run("organize-all")
+        said = out + err
+        self.assertEqual(code, 0, err)
+        self.assertIn("4 windows", said)
+        self.assertIn("System Settings", said)
+
     def test_a_tab_is_named_project_then_what_is_running(self):
         """The desk groups by the first field, so the other way round files
         every tab under the name of the tool instead of the project."""

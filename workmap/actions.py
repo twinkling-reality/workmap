@@ -10,9 +10,31 @@ import subprocess
 from . import audit, terminal
 from .config import load_config, remembered_profile, save_config
 from .layout import _usable_desktop, _grid_shape, tile_windows_in_rect
-from .model import Project, Session, short_tool
+from .model import Project, Session, plural, short_tool
 from .procs import kill_pids
 from .scan import background_sessions, build_projects
+
+
+def stuck_words(result: dict) -> str:
+    """What to tell the reader about windows that would not move, or "".
+
+    One sentence, in one place, because `workmap organize` and the `o` and `O`
+    keys all have to say the same thing and none of them can measure it: only
+    the driver knows, and only after it has asked.
+
+    It names macOS tiling because that is the cause measured on a real
+    machine, and because the reader is holding the tool responsible until
+    something tells them otherwise. It gives the way out first in the form
+    they can do without leaving the keyboard they are at.
+    """
+    stuck = result.get("stuck") or 0
+    if stuck <= 0:
+        return ""
+    one = stuck == 1
+    return (f"macOS is holding {plural(stuck, 'window')} in place, so workmap "
+            f"could not move {'it' if one else 'them'}. Drag "
+            f"{'it out of its tile' if one else 'them out of their tiles'}, "
+            f"or turn tiling off in System Settings, under Desktop and Dock.")
 
 
 def focus_project(project: Project) -> None:
@@ -74,12 +96,14 @@ def organize_project(name: str, *, projects: list[Project] | None = None) -> dic
     ids = hit.window_ids
 
     left, top, right, bottom = _usable_desktop()
-    tile_windows_in_rect(ids, (left, top, right, bottom), front=True)
+    placed = tile_windows_in_rect(ids, (left, top, right, bottom), front=True)
     return {
         "ok": True,
         "project": name,
         "merged": False,
         "windows": len(ids),
+        "placed": placed,
+        "stuck": len(ids) - placed,
         "mode": "tiled-group",
     }
 
@@ -109,6 +133,8 @@ def organize_all(*, projects: list[Project] | None = None) -> dict:
     cell_h = height // rows
 
     placed = 0
+    windows = 0
+    moved = 0
     for i, p in enumerate(scan):
         terminal.apply_profile(p.window_ids, p.profile)
         row, col = i // cols, i % cols
@@ -119,10 +145,12 @@ def organize_all(*, projects: list[Project] | None = None) -> dict:
             left + (col + 1) * cell_w - 3,
             top + (row + 1) * cell_h - 3,
         )
-        tile_windows_in_rect(ids, r, front=(i == 0))
+        moved += tile_windows_in_rect(ids, r, front=(i == 0))
+        windows += len(ids)
         placed += 1
 
-    return {"ok": True, "projects": placed, "grid": f"{rows}x{cols}"}
+    return {"ok": True, "projects": placed, "grid": f"{rows}x{cols}",
+            "windows": windows, "placed": moved, "stuck": windows - moved}
 
 
 def retitle_all(*, projects: list[Project] | None = None) -> int:
