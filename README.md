@@ -31,25 +31,30 @@ terminal. It reads the windows you already have.
 
 ## Install
 
-**The repository is private, and that includes the clone.** Everything below
-needs your GitHub account to have been granted access first, `git clone` as
-much as the `uv tool install git+https://…` one-liner and its pipx
-equivalent. Without it git answers `Repository not found`, which is the same
-thing it says about a URL that never existed, so it reads like a typo in this
-page rather than a permission you have not been given. Ask for access before
-anything else.
-
-Then clone and install from the checkout:
-
 ```sh
 git clone https://github.com/athledev-labs/workmap.git
 cd workmap
 ./install.sh
 ```
 
-If that last line says `permission denied`, run `sh install.sh` instead. That
+That is the whole thing, and it works on a Mac with nothing installed on it
+beyond what Apple ships.
+
+If the last line says `permission denied`, run `sh install.sh` instead. That
 happens when the files arrived as a downloaded ZIP rather than a clone, which
 drops the flag that marks a script runnable.
+
+If you already have `uv` or `pipx`, either does it in one line without a
+clone:
+
+```sh
+uv tool install git+https://github.com/athledev-labs/workmap.git
+pipx install git+https://github.com/athledev-labs/workmap.git
+```
+
+Those two are offered rather than led with, because neither `uv` nor `pipx` is
+on a Mac until you put it there, and installing a package manager in order to
+install a package manager's package is a worse first step than cloning.
 
 You need a Mac with the Xcode command line tools, which is what gives you
 `git` and `python3`, and a working connection to `pypi.org` for the length of
