@@ -1,0 +1,71 @@
+name: release
+
+# Publishing happens when a GitHub release is published, not on a tag push, so
+# that writing the release notes is the deliberate act and pushing a tag is
+# not. A version on PyPI can never be reused or replaced: 0.1.0 published by
+# accident is 0.1.0 for ever, and the only way forward is 0.1.1.
+on:
+  release:
+    types: [published]
+
+# Trusted publishing. PyPI verifies this workflow's own identity through
+# OIDC, so there is no API token stored in the repository to leak, rotate or
+# forget about. `id-token: write` is what mints that identity, and it is the
+# only permission raised above read.
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # The same runner the tests use. The wheel is pure Python and would build
+    # anywhere, but the smoke test below runs the tool, and the tool is macOS
+    # only: building somewhere it cannot run means the first machine to
+    # execute this code is a stranger's.
+    runs-on: macos-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Check the version being released is the version in the tree
+        # A tag that disagrees with pyproject.toml publishes the wrong number
+        # under the right name, and PyPI will not let you take it back. This
+        # is the one check that has to happen before the build rather than
+        # after it.
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          want=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)
+          if [ "$tag" != "$want" ]; then
+            echo "release tag is $GITHUB_REF_NAME and pyproject.toml says $want."
+            echo "One of them is wrong, and a wrong version cannot be undone"
+            echo "once it is on PyPI. Nothing was published."
+            exit 1
+          fi
+          echo "releasing workmap $want"
+
+      - name: Run the tests
+        # CI already runs these on every push, but a release is built from a
+        # tag, and a tag can point at a commit that was never pushed to main.
+        run: python -m unittest discover -s tests -t tests
+
+      - name: Build the sdist and the wheel
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+
+      - name: Install what was just built and run it
+        # Against the artefact, not the checkout. A wheel that is missing a
+        # module imports fine from the source tree beside it and fails for
+        # everyone who downloads it.
+        run: |
+          python -m venv /tmp/release-check
+          /tmp/release-check/bin/python -m pip install --quiet dist/*.whl
+          cd /   # so nothing resolves out of the checkout
+          /tmp/release-check/bin/workmap --version
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
