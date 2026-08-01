@@ -1084,6 +1084,24 @@ class WhatTheDocsTellYouToType(unittest.TestCase):
         self.assertIsNotNone(declared, "pyproject stopped declaring one")
         self.assertEqual(said.group(1), declared.group(1))
 
+    def test_the_version_it_publishes_is_the_version_it_reports(self):
+        """Two files hold the version and nothing made them agree.
+
+        `release.yml` checks the tag against `pyproject.toml`, and
+        `workmap --version` prints `__init__.__version__`. Bump one and not
+        the other and the release is stopped by nothing: the wheel goes out
+        as 0.1.1 and every copy of it says 0.1.0, which is the number the
+        reader puts in a bug report.
+        """
+        from workmap import __version__
+        pyproject = REPO.joinpath("pyproject.toml").read_text()
+        declared = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M)
+        self.assertIsNotNone(declared, "pyproject stopped declaring a version")
+        self.assertEqual(
+            declared.group(1), __version__,
+            "pyproject.toml and workmap/__init__.py disagree about the "
+            "version, so the package and the tool inside it would not match")
+
     def test_no_dependencies_means_no_dependencies(self):
         """Checked against the interpreter rather than a list kept here, so a
         third-party import cannot pass by being added to both."""
