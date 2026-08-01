@@ -15,7 +15,7 @@ from .model import Project, Session, fmt_mb, fmt_mem
 from .scan import background_sessions, build_projects, snapshot
 from .terminal import terminal_status
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "Project",
