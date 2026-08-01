@@ -12,19 +12,19 @@ Pick a project from the list, or name one: `work myproject`. Either way it
 puts you in that directory, colours and titles the tab, and launches the agent
 you pick.
 
-<img src="docs/work.gif" alt="running work, picking a project and an agent from a numbered list" width="367">
+<img src="https://raw.githubusercontent.com/athledev-labs/workmap/main/docs/work.gif" alt="running work, picking a project and an agent from a numbered list" width="367">
 
 ### `workmap` shows you everything you have open
 
 Grouped by project, with what each one is using in RAM.
 
-<img src="docs/desk.gif" alt="the workmap desk: sessions grouped by project, selecting one, quitting its orphaned processes and watching the memory come back" width="611">
+<img src="https://raw.githubusercontent.com/athledev-labs/workmap/main/docs/desk.gif" alt="the workmap desk: sessions grouped by project, selecting one, quitting its orphaned processes and watching the memory come back" width="611">
 
 Rows marked **orphaned** are dev servers and agents still running with no
 Terminal window left to close. `k` quits them, and names them before it does,
 five at a time; `workmap kill -n` lists them all without quitting anything:
 
-<img src="docs/confirm.svg" alt="the confirmation prompt naming the processes it will quit, by pid" width="592">
+<img src="https://raw.githubusercontent.com/athledev-labs/workmap/main/docs/confirm.svg" alt="the confirmation prompt naming the processes it will quit, by pid" width="592">
 
 It doesn't own your sessions. No tmux, no wrapper, no new way to open a
 terminal. It reads the windows you already have.
