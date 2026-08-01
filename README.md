@@ -48,13 +48,19 @@ If you already have `uv` or `pipx`, either does it in one line without a
 clone:
 
 ```sh
-uv tool install git+https://github.com/athledev-labs/workmap.git
-pipx install git+https://github.com/athledev-labs/workmap.git
+uv tool install workmap
+pipx install workmap
 ```
 
 Those two are offered rather than led with, because neither `uv` nor `pipx` is
 on a Mac until you put it there, and installing a package manager in order to
 install a package manager's package is a worse first step than cloning.
+
+workmap is on PyPI, so `pip install workmap` works as well, inside a
+virtualenv you have made and activated yourself. `install.sh`, `uv` and `pipx`
+are offered ahead of it because each one makes that virtualenv for you and
+puts the command where your shell will find it, which is the part that is easy
+to get wrong.
 
 You need a Mac with the Xcode command line tools, which is what gives you
 `git` and `python3`, and a working connection to `pypi.org` for the length of
