@@ -8,23 +8,16 @@ on:
   release:
     types: [published]
 
-# Trusted publishing. PyPI verifies this workflow's own identity through
-# OIDC, so there is no API token stored in the repository to leak, rotate or
-# forget about. `id-token: write` is what mints that identity, and it is the
-# only permission raised above read.
 permissions:
   contents: read
 
 jobs:
-  publish:
+  verify:
     # The same runner the tests use. The wheel is pure Python and would build
     # anywhere, but the smoke test below runs the tool, and the tool is macOS
     # only: building somewhere it cannot run means the first machine to
     # execute this code is a stranger's.
     runs-on: macos-latest
-    environment: pypi
-    permissions:
-      id-token: write
     steps:
       - uses: actions/checkout@v7
 
@@ -67,5 +60,38 @@ jobs:
           /tmp/release-check/bin/python -m pip install --quiet dist/*.whl
           cd /   # so nothing resolves out of the checkout
           /tmp/release-check/bin/workmap --version
+
+      - name: Hand the tested files to the job that uploads them
+        # The upload has to be the same bytes this job just ran, so the files
+        # travel rather than being built a second time. A rebuild on the other
+        # runner would publish a wheel no smoke test ever touched.
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    # Everything above has to run on macOS because it runs workmap. This job
+    # does not: it moves two files to PyPI. It is here on Linux because
+    # `pypa/gh-action-pypi-publish` is a Docker container action, and Docker
+    # actions do not run on the macOS runners. Asking it to was how the first
+    # release failed, after the tests and the build had already passed.
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: pypi
+    # Trusted publishing. PyPI verifies this job's own identity through OIDC,
+    # so there is no API token stored in the repository to leak, rotate or
+    # forget about. `id-token: write` is what mints that identity, and it is
+    # the only permission raised above read. The environment name is part of
+    # what PyPI checks, so it has to stay `pypi` in both places.
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
 
       - uses: pypa/gh-action-pypi-publish@release/v1
