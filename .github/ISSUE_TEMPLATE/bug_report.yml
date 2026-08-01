@@ -1,0 +1,84 @@
+name: Something went wrong
+description: workmap did something you did not expect, or would not start.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. The four boxes below are the ones that
+        save a round trip, and none of them needs you to know anything about
+        how workmap works.
+
+        You will not break anything by filing this.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what you expected instead
+      description: >
+        Plain words are fine. If workmap printed something, paste it: it is
+        written to explain itself, so the message is usually the answer.
+      placeholder: |
+        I pressed k to quit the orphaned processes and the memory did not
+        come back. I expected the row to disappear.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: What `workmap --version` says
+      description: Run it in Terminal and paste the line.
+      placeholder: workmap 0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: Your macOS version
+      description: >
+        Apple menu, then About This Mac. The number is enough.
+      placeholder: "15.5"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: automation
+    attributes:
+      label: Did you allow workmap to control Terminal?
+      description: >
+        macOS asks this the first time you run it, because reading your
+        windows means talking to Terminal. If you are not sure, look in System
+        Settings, Privacy and Security, Automation.
+      options:
+        - "Yes"
+        - "No, I declined it"
+        - "I was never asked"
+        - "I am not sure"
+    validations:
+      required: true
+
+  - type: textarea
+    id: list
+    attributes:
+      label: What `workmap list` shows
+      description: >
+        Optional, and only if it is relevant. This is the same map as the
+        interactive one, as text. It names your projects, so take out anything
+        you would rather not post.
+      render: text
+    validations:
+      required: false
+
+  - type: markdown
+    attributes:
+      value: |
+        Two things that are known, in case one of them is what you are seeing:
+
+        `o`, `O` and `organize` cannot move a window macOS is tiling. Drag the
+        window out of its tile, or turn tiling off in System Settings, under
+        Desktop and Dock.
+
+        `w` cannot close a window whose program has already exited, the ones
+        showing `[Process completed]`. Terminal ignores the request.
