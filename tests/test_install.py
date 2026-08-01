@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -132,6 +133,54 @@ class InstallScript(unittest.TestCase):
     def test_it_always_says_what_to_run_next(self):
         out = self.install()
         self.assertIn("workmap setup", out)
+
+    def test_the_path_advice_names_the_readers_own_shell_rc(self):
+        """This advice is given on the one path where the reader is stuck:
+        installed, but the command is not found. Naming ~/.zshrc at a bash
+        user sends them to edit a file their shell never reads, so the fix
+        they were handed silently does nothing and the tool stays missing.
+        """
+        for shell, rc in (("/bin/bash", "~/.bashrc"),
+                          ("/bin/zsh", "~/.zshrc"),
+                          ("/opt/homebrew/bin/bash", "~/.bashrc")):
+            with self.subTest(shell=shell):
+                out = self.install(SHELL=shell)
+                self.assertIn("is not on your PATH", out,
+                              "premise: the advice is being printed at all")
+                self.assertIn(f">> {rc}", out)
+
+    def test_a_shell_workmap_does_not_know_still_gets_whole_advice(self):
+        """workmap knows zsh and bash. Somebody on fish still has to be told
+        a file, because the sentence is the fix for a tool that is installed
+        and cannot be found.
+
+        Without a catch-all the variable is never set, and `install.sh` runs
+        under `set -u`: it dies in the middle of printing the advice, having
+        already installed. The reader is left with "Run this once and it is
+        fixed for good:" and no line under it.
+
+        $SHELL is passed explicitly rather than left out, because `/bin/sh`
+        on macOS is bash, and bash fills $SHELL in from the passwd entry when
+        it is absent. Omitting it would assert against whatever login shell
+        the machine running the suite happens to have.
+        """
+        for shell in ("/bin/fish", "/usr/local/bin/nu", ""):
+            with self.subTest(shell=shell or "(empty)"):
+                out = self.install(SHELL=shell)
+                self.assertIn(">> ~/.zshrc", out,
+                              "an unknown shell gets the macOS default")
+                self.assertIn("Then open a new terminal tab", out,
+                              "the advice was cut off before it finished")
+
+    def test_the_installer_names_the_rc_files_the_tool_knows(self):
+        """Two places answer "which file does this shell read", and they used
+        to disagree. Read out of `setup.RC_FILES` rather than listed here, so
+        teaching workmap a third shell fails until the installer learns it."""
+        from workmap import setup as setup_mod
+        script = REPO.joinpath("install.sh").read_text()
+        named = set(re.findall(r"RC=\"(~/\.\w+)\"", script))
+        self.assertTrue(named, "install.sh stopped naming a shell rc at all")
+        self.assertEqual(named, set(setup_mod.RC_FILES.values()))
 
     # A python3 whose venv works and whose `pip install <src>` does not, which
     # is what an offline machine or an unconfigured proxy looks like: making

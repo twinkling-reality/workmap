@@ -20,6 +20,20 @@ WANT="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC/pyproject.toml" | head -1)"
 
 say() { printf '%s\n' "$*"; }
 
+# The shell rc to name in the PATH advice below. `workmap setup` works this
+# out from $SHELL for the `work` line, but the advice below is given before
+# workmap can run at all, so the same question has to be answered here. This
+# is the rule from `setup.current_shell`: zsh or bash, and zsh otherwise,
+# because that is the macOS default. Telling a bash user to write ~/.zshrc is
+# advice that silently does nothing, on the one path where they are stuck.
+# `:-` rather than a bare expansion: it covers $SHELL arriving empty as well
+# as absent, and `set -u` is on above. The fallback is zsh because that is the
+# macOS default, which is the fallback `setup.current_shell` makes too.
+case "${SHELL:-/bin/zsh}" in
+    */bash) RC="~/.bashrc" ;;
+    *)      RC="~/.zshrc" ;;
+esac
+
 # workmap needs nothing but Python to *run*. Building it is a separate
 # question: pip fetches the build backend named in pyproject.toml from
 # pypi.org first, in an isolated environment of its own. Offline, or behind a
@@ -76,7 +90,7 @@ if [ -x "$BIN/workmap" ]; then
         *) say ""
            say "$BIN is not on your PATH yet, so \`workmap\` will not be found."
            say "Run this once and it is fixed for good:"
-           say "    echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.zshrc"
+           say "    echo 'export PATH=\"$BIN:\$PATH\"' >> $RC"
            say "Then open a new terminal tab." ;;
     esac
 elif command -v workmap >/dev/null 2>&1; then
@@ -96,7 +110,7 @@ elif command -v workmap >/dev/null 2>&1; then
 else
     say "installed, but $BIN is not on your PATH, so \`workmap\` will not be"
     say "found. Run this once and it is fixed for good:"
-    say "    echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.zshrc"
+    say "    echo 'export PATH=\"$BIN:\$PATH\"' >> $RC"
     say "Then open a new terminal tab."
 fi
 
