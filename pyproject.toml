@@ -10,13 +10,18 @@ readme = "README.md"
 requires-python = ">=3.9"
 # macOS is a hard requirement, not a preference. See "Known limits".
 platforms = ["macOS"]
-license = { file = "LICENSE" }
+# An SPDX expression, not the file. Naming the file puts the whole MIT text
+# into the package metadata, and PyPI renders that blob where the word MIT
+# should be. `license-files` still ships the file itself in the wheel.
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["terminal", "macos", "tui", "developer-tools", "memory"]
 classifiers = [
     "Environment :: Console",
     "Environment :: MacOS X",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
+    # No `License ::` classifier: it is deprecated alongside the expression
+    # above, and PyPI rejects a package that states its licence both ways.
     "Operating System :: MacOS :: MacOS X",
     "Programming Language :: Python :: 3",
     "Topic :: Utilities",
