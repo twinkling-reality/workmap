@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "workmap"
-version = "0.1.1"
+version = "0.1.2"
 description = "A desk map for the Terminal windows you already have: projects, RAM, and one key to clean up."
 readme = "README.md"
 requires-python = ">=3.9"
