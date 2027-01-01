@@ -57,9 +57,10 @@ _TEMPLATE = r"""
   [ -z "$proj" ] && return 1
 
   dir=$(workmap path "$proj") || return 1
+  proj="${{dir##*/}}"   # what it is called, when a folder was typed
 
-  # Optional: bring the project's servers up, if devstack is installed.
-  command -v devstack >/dev/null 2>&1 && devstack up "$proj"
+  # Optional: bring the project's servers up, if devstack has this one.
+  command -v devstack >/dev/null 2>&1 && [ "$(devstack path "$proj" 2>/dev/null)" = "$dir" ] && devstack up "$proj"
 
   cd "$dir" || return 1
 

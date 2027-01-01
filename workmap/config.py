@@ -127,13 +127,17 @@ def configured_roots() -> list[Path]:
     directory that contains your projects, not its parent. Pointing at ~/dev
     when your work is in ~/dev/Company would name every project "Company".
     That's why this is configuration and not a guess baked into the source.
+
+    DEVSTACK_ROOTS is another tool's setting, so it only stands in for an
+    answer nobody has given. It used to outrank the settings file, and folders
+    chosen in `workmap setup` were saved and then ignored without a word.
     """
-    env = os.environ.get("WORKMAP_ROOTS") or os.environ.get("DEVSTACK_ROOTS", "")
-    if env:
-        return [Path(p).expanduser() for p in env.split(":") if p]
-    configured = load_config().get("roots") or []
-    if configured:
-        return [Path(p).expanduser() for p in configured]
+    chosen = [p for p in os.environ.get("WORKMAP_ROOTS", "").split(":") if p]
+    chosen = chosen or load_config().get("roots") or []
+    chosen = chosen or [p for p in os.environ.get("DEVSTACK_ROOTS", "").split(":")
+                        if p]
+    if chosen:
+        return [Path(p).expanduser() for p in chosen]
     return detect_roots()
 
 
@@ -510,6 +514,62 @@ def project_path(name: str) -> Path | None:
         if same_name(candidate, name):
             return path
     return None
+
+
+def find_directory(asked: str) -> Path | None:
+    """Where `work <asked>` lands: a project, or a folder anywhere else.
+
+    A project under a root wins. After that, only what the person typing can
+    have meant: a folder written as one (`.`, `~/oss/api`), or the name of the
+    folder they are standing in or inside. It never searches, because a guess
+    that finds a folder nobody meant starts an agent in it.
+
+    Separate from project_path() on purpose. The sweep only offers processes
+    in projects under a root, so `kill` asking this one would say "nothing to
+    quit" about a folder it had never looked in.
+    """
+    named = project_path(asked)
+    if named is not None:
+        return named
+    try:
+        here = Path.cwd()
+    except OSError:          # the folder this shell is in has been deleted
+        here = None
+    if "/" in asked or asked in (".", "..", "~"):
+        typed = Path(asked).expanduser()
+        if not typed.is_absolute():
+            if here is None:
+                return None
+            typed = Path(os.path.normpath(here / typed))
+        return _as_a_project(typed)
+    if here is not None:
+        home = _resolved(Path.home())
+        root_paths = {_resolved(r) for r in ROOTS}
+        for folder in (here, *here.parents):
+            if same_name(folder.name, asked):
+                if _holds_projects(_resolved(folder), root_paths, home):
+                    return None
+                return _as_a_project(folder)
+    return None
+
+
+def _as_a_project(folder: Path) -> Path | None:
+    """This folder, under the name its project goes by if it is one.
+
+    The shell reports a folder reached through a link by where the link leads,
+    so `work .` in `<root>/offsite` arrives as `/elsewhere/offsite-2`. That is
+    the same project, and it has one name and one colour.
+    """
+    try:
+        if not folder.is_dir():
+            return None
+    except OSError:
+        return None
+    real = _resolved(folder)
+    for project in project_map()[0]:
+        if project.real == real:
+            return project.path
+    return folder if addressable(folder.name) else None
 
 
 # The agents worth offering, and how to launch each one. A key is only shown

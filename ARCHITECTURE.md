@@ -147,6 +147,11 @@ resolve to somewhere projects live: `<root>/dotfiles -> ~` and
 directory in the home folder part of one, and `workmap kill dotfiles` would
 signal a dev server in `~/scratch`.
 
+`work` and `paint` also take a folder that is not a project, through
+`config.find_directory()`: one typed as a path, or the name of one you are
+inside. `kill` does not, because the sweep never offers a process outside the
+roots, and "nothing to quit" there would be an all clear nobody checked.
+
 Considered and rejected:
 
 - **Keep the derivation and add a symlink map beside it.** Rejected: that is a
@@ -332,7 +337,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-982 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+1000 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested

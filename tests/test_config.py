@@ -30,6 +30,15 @@ class Roots(unittest.TestCase):
              mock.patch.object(config, "load_config", return_value={}):
             self.assertEqual(config.configured_roots(), [Path("/tmp/legacy")])
 
+    def test_another_tools_setting_does_not_overrule_the_answer_given_here(self):
+        """Setup saved the folders somebody chose, and a DEVSTACK_ROOTS in
+        their shell meant they were never used."""
+        with mock.patch.dict(config.os.environ,
+                             {"DEVSTACK_ROOTS": "/tmp/legacy"}, clear=True), \
+             mock.patch.object(config, "load_config",
+                               return_value={"roots": ["/tmp/chosen"]}):
+            self.assertEqual(config.configured_roots(), [Path("/tmp/chosen")])
+
     def test_config_file_wins_over_guessing(self):
         with mock.patch.dict(config.os.environ, {}, clear=True), \
              mock.patch.object(config, "load_config",

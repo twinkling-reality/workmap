@@ -29,9 +29,6 @@ five at a time; `workmap kill -n` lists them all without quitting anything:
 It doesn't own your sessions. No tmux, no wrapper, no new way to open a
 terminal. It reads the windows you already have.
 
-workmap is finished. It does what this page says, and no new features are
-planned.
-
 ## Install
 
 ```sh
@@ -133,7 +130,13 @@ work                       # pick a project, then an agent
 work <project>             # that project, ask which agent
 work <project> claude      # no questions
 work <project> "npm test"  # anything unrecognised is run literally
+work ~/oss/api             # a folder that isn't in your projects
+work .                     # the folder you're in
 ```
+
+It looks in the folders under [Configure](#configure), wherever you type it.
+A project kept anywhere else is found by its folder, or by name once you're
+inside it.
 
 Only your own shell can change its own directory, so `work` is a shell
 function workmap prints and your shell evaluates, the same arrangement
@@ -168,7 +171,8 @@ To edit directly, `~/.config/workmap/projects.json`:
 `profiles` gives a project a Terminal colour so its windows are recognisable
 at a glance; `c` in the map changes it, and anything you haven't picked gets a
 colour derived from its name. Set an agent to `""` to take it off the list.
-`WORKMAP_ROOTS="$HOME/dev/Company:$HOME/oss"` overrides the file.
+`WORKMAP_ROOTS="$HOME/dev/Company:$HOME/oss"` overrides the file. If you use
+devstack, its `DEVSTACK_ROOTS` counts only when neither of those is set.
 
 ## Known limits
 
