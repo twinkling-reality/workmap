@@ -50,7 +50,7 @@ class ProcessSnapshot(unittest.TestCase):
         self.assertEqual(procs.tree_mb({1, 2}, rows, {1: 10240, 2: 20480}), 30)
 
     def test_tree_falls_back_per_pid_when_footprint_is_partial(self):
-        """top and ps are separate samples — one can miss a live process."""
+        """The kernel does not answer for a process that is not yours."""
         rows = [{"pid": 1, "rss_kb": 1024}, {"pid": 2, "rss_kb": 2048}]
         self.assertEqual(procs.tree_mb({1, 2}, rows, {1: 10240}), 12)
 

@@ -423,7 +423,7 @@ def project_map() -> tuple[list[ProjectId], list[Path]]:
     and it is answered in project_dirs(), where dropping one is the point.
 
     Measured on this machine: 1.5ms for 44 projects, plus 0.5ms to resolve
-    them all, against a scan that costs about a second.
+    them all, against a scan of a few tenths of a second.
     """
     # A directory that is itself a configured root holds projects, it is not
     # one. With ~/dev and ~/dev/Company both set, "Company" was offered as a

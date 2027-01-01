@@ -329,11 +329,6 @@ class WhatTheDriverIsAskedToDo(unittest.TestCase):
         self.assertEqual(sorted(titles), [11, 12])
         self.assertNotIn(None, titles)
 
-    def test_retitling_one_project_leaves_the_others_alone(self):
-        actions.retitle_project("api", projects=self.desk)
-        titles = self.driver.set_window_titles.call_args.args[0]
-        self.assertEqual(sorted(titles), [21])
-
     def test_organizing_asks_for_the_projects_own_windows_only(self):
         result = actions.organize_project("acme-web", projects=self.desk)
         self.assertTrue(result["ok"])

@@ -353,10 +353,6 @@ def apply_profile(window_ids: list[int], profile: str) -> None:
     _osascript("\n".join(lines), timeout=6.0)
 
 
-def set_window_title(window_id: int, title: str) -> None:
-    set_window_titles({window_id: title})
-
-
 def set_window_titles(titles: dict[int, str]) -> None:
     """Batch custom titles into one AppleScript (avoids N main-thread hits)."""
     if not titles:

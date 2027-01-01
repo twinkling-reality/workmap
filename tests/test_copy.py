@@ -1065,13 +1065,13 @@ class WhatTheDocsTellYouToType(unittest.TestCase):
 
     def test_the_memory_figures_come_from_the_commands_it_names(self):
         """The README offers these three as the reason workmap is macOS only.
-        If the code stopped running one of them, that reason is not a reason."""
+        If the code stopped using one of them, that reason is not a reason."""
         source = REPO.joinpath("workmap", "procs.py").read_text()
         readme = REPO.joinpath("README.md").read_text()
-        for shown, argv in (("top -l 1", '["top", "-l", "1"'),
+        for shown, argv in (("libproc", '"/usr/lib/libproc.dylib"'),
                             ("vm_stat", '["vm_stat"]'),
                             ("sysctl vm.swapusage", '["sysctl", "-n", "vm.swapusage"]')):
-            with self.subTest(command=shown):
+            with self.subTest(source=shown):
                 self.assertIn(shown, readme)
                 self.assertIn(argv, source)
 

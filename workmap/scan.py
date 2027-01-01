@@ -1,12 +1,12 @@
 """Build the desk map: which projects exist, and what each one is holding.
 
-This is the one expensive call in the tool (~1s, dominated by AppleScript).
+This is the one expensive call in the tool (a few tenths of a second, most of
+it AppleScript).
 Everything downstream takes the result as an argument rather than calling it
 again. See actions.py."""
 from __future__ import annotations
 
 import re
-import threading
 from collections import defaultdict
 from pathlib import Path
 
@@ -17,8 +17,8 @@ from .model import (REPORTABLE_HOLDS, SHELLS, Hold, Project, Session,
                     _program_name, classify_cmd, clean_label, held_note,
                     holder, is_gui_app, is_self_process, multiplexer_name,
                     strongest, traceable, tty_short)
-from .procs import (cwd_for_pid, cwd_for_pids, descendant_pids,
-                    footprint_by_pid, process_snapshot, tree_mb)
+from .procs import (cwd_for_pids, descendant_pids, footprint_by_pid,
+                    process_snapshot, tree_mb)
 
 
 def title_label(raw_title: str, procs_on_tty: list[dict]) -> str:
@@ -82,19 +82,10 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
     """
     cfg = load_config()
     # One directory listing per configured root, and one resolve() per project
-    # in them. Measured at 2ms for 44 projects against a scan of about a
-    # second, which is what it costs to be able to answer for a project
-    # reached through a symlink. See config.ProjectIndex.
+    # in them. Measured at 2ms for 44 projects, which is what it costs to be
+    # able to answer for a project reached through a symlink. See
+    # config.ProjectIndex.
     index = build_project_index()
-    # `top` and AppleScript each cost about a second and neither needs the
-    # other, so the memory sample runs while Terminal is being queried.
-    mem_sample: dict[int, int] = {}
-
-    def _sample_memory() -> None:
-        mem_sample.update(footprint_by_pid())
-
-    sampler = threading.Thread(target=_sample_memory, daemon=True)
-    sampler.start()
     tabs = terminal.list_terminal_tabs()
     rows, kids = process_snapshot()  # one ps pass, not two
     if not rows:
@@ -105,6 +96,7 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
         # as the Terminal guard further down, and it has to be separate,
         # because Terminal answering fine is exactly the case.
         return []
+    mem_sample = footprint_by_pid([r["pid"] for r in rows])
     by_tty: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         if r["tty"]:
@@ -131,11 +123,6 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
         for r in by_tty.get(tty_short(tab["tty"]), []):
             tty_pids.append(r["pid"])
     cwd_by_pid = cwd_for_pids(tty_pids)
-
-    # Wait for the memory sample as late as possible: `top` costs about 0.9s
-    # and is now the longest single thing in a scan, so every call above that
-    # does not need it belongs in front of this line rather than behind it.
-    sampler.join(timeout=15.0)
 
     for tab in tabs:
         tty = tty_short(tab["tty"])
@@ -346,14 +333,14 @@ def build_projects(*, held: list[Hold] | None = None) -> list[Project]:
         if pids & claimed_pids:
             continue
         mb = tree_mb(pids, rows, mem_sample)
-        # The floor is calibrated against phys_footprint, which is what `top`
-        # gives. Without that sample tree_mb falls back to `ps` RSS, and the
-        # floor sat *above* most real dev servers when it was measured against
-        # RSS: eleven orphaned astro servers holding 1.6 GB reported 1-2 MB
-        # each. So when the sample did not arrive the floor is not applied at
-        # all, because filtering on a number it does not describe is worse
-        # than not filtering. See config.ORPHAN_FLOOR_MB.
-        if mem_sample and mb < ORPHAN_FLOOR_MB:
+        # The floor is calibrated against phys_footprint. Where the kernel
+        # would not give one, tree_mb falls back to `ps` RSS, and the floor
+        # sat *above* most real dev servers when it was measured against RSS:
+        # eleven orphaned astro servers holding 1.6 GB reported 1-2 MB each.
+        # So a process with no footprint is never held to the floor, because
+        # filtering on a number it does not describe is worse than not
+        # filtering. See config.ORPHAN_FLOOR_MB.
+        if pid in mem_sample and mb < ORPHAN_FLOOR_MB:
             continue
         claimed_pids |= pids
         proj = ensure(name, proj_path)

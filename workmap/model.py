@@ -326,10 +326,6 @@ def multiplexer_name(cmd: str) -> str:
     return ""
 
 
-def is_multiplexer(cmd: str) -> bool:
-    return bool(multiplexer_name(cmd))
-
-
 MULTIPLEXERS = frozenset({
     "tmux", "screen", "zellij", "dtach", "abduco", "byobu",
 })

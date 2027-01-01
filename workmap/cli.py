@@ -52,7 +52,7 @@ def unsupported_platform() -> str:
 
       drivers/apple_terminal.py  AppleScript. Pluggable: another emulator is a
                                  new module and nothing else.
-      procs.py                   `top -l 1` for phys_footprint, `vm_stat`,
+      procs.py                   phys_footprint from `libproc`, `vm_stat`,
                                  `sysctl vm.swapusage`, `lstart` from BSD ps.
                                  Not syntax. phys_footprint is a macOS idea,
                                  and the reason the memory numbers are worth
