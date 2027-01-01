@@ -6,6 +6,7 @@ The interactive map lives in tui/. What a user sees when they type
 from __future__ import annotations
 
 import difflib
+import os
 import sys
 
 from . import actions, audit, config, layout, scan, shell, terminal
@@ -13,6 +14,7 @@ from . import demo as demo_mod
 from . import setup as setup_mod
 from .config import roots_advice
 from .model import clean_label, fmt_mb, fmt_mem, held_note, plural
+from .tui.onboarding import path_label
 from .tui.text import cell, disp_width
 
 UNNAMED = "unsorted"
@@ -421,6 +423,8 @@ def pick_agent() -> str:
 
 def print_no_such_project(name: str) -> str:
     """Why that name did not work, and what would."""
+    if "/" in name:
+        return f"There's no folder at {name}."
     known = [n for n, _ in config.project_dirs()]
     if not known:
         return (f"There's no project called \"{name}\".\n"
@@ -439,6 +443,13 @@ def print_no_such_project(name: str) -> str:
         shown = ", ".join(known[:8])
         more = f", and {len(known) - 8} more" if len(known) > 8 else ""
         lines.append(f"You have: {shown}{more}")
+    # Where it looked, because the usual reason is a project kept somewhere
+    # else, and a list of what was found cannot say that.
+    lines.append("Looked in " + ", ".join(path_label(r) for r in config.ROOTS)
+                 + ". " + ("Add more in WORKMAP_ROOTS."
+                           if os.environ.get("WORKMAP_ROOTS")
+                           else "Add more with `workmap setup`."))
+    lines.append("For a folder anywhere else, type it: work ~/path/to/it")
     lines.append("Run `work` with no name to pick from a list.")
     return "\n".join(lines)
 
@@ -548,11 +559,12 @@ def _run(argv: list[str] | None = None) -> int:
         # someone had chosen a colour for, and the file quietly accumulated
         # every name anyone had ever mistyped. Checking costs a directory
         # listing and no desk scan.
-        if config.project_path(args[1]) is None:
+        found = config.find_directory(args[1])
+        if found is None:
             print(print_no_such_project(args[1]), file=sys.stderr)
             return 1
-        colour = actions.paint_project(args[1])
-        print(f"Front tab is now {colour}, {args[1]}'s colour.")
+        colour = actions.paint_project(found.name)
+        print(f"Front tab is now {colour}, {found.name}'s colour.")
         return 0
 
     if cmd == "titles":
@@ -647,7 +659,7 @@ def _run(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "path" and len(args) >= 2:
-        path = config.project_path(args[1])
+        path = config.find_directory(args[1])
         if path is None:
             # A dead end is where a CLI feels unfriendly: say what went wrong
             # and what to type instead, in the same breath.

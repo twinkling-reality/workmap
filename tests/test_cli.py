@@ -336,6 +336,15 @@ class PaintDoesNotInventProjects(unittest.TestCase):
         paint.assert_called_once_with("acme-api")
         self.assertIn("Ocean", out)
 
+    def test_a_typed_folder_is_painted_under_its_name(self):
+        """The settings file would otherwise remember a colour for "."."""
+        folder = Path(self.tmp.name) / "acme-api"
+        with mock.patch.object(cli.actions, "paint_project",
+                               return_value="Ocean") as paint:
+            code, _, _ = run("paint", str(folder) + "/.")
+        self.assertEqual(code, 0)
+        paint.assert_called_once_with("acme-api")
+
     def test_a_name_that_is_not_a_project_writes_nothing(self):
         with mock.patch.object(cli.actions, "paint_project",
                                side_effect=AssertionError("wrote config")):
@@ -366,6 +375,20 @@ class ProjectHelp(unittest.TestCase):
         text = self.message("zzzzz")
         self.assertIn("acme-api", text)
         self.assertIn("marketing-site", text)
+
+    def test_it_says_where_it_looked(self):
+        """A project kept beside the root read as one that did not exist."""
+        self.assertIn(f"Looked in {self.root}", self.message("zzzzz"))
+
+    def test_the_advice_is_the_setting_actually_in_charge(self):
+        for env, said in (({}, "workmap setup"),
+                          ({"WORKMAP_ROOTS": "/x"}, "in WORKMAP_ROOTS")):
+            with self.subTest(env=env), \
+                 mock.patch.dict(cli.os.environ, env, clear=True):
+                self.assertIn(said, self.message("zzzzz"))
+
+    def test_a_folder_that_is_not_there_is_called_a_folder(self):
+        self.assertEqual(self.message("~/nope"), "There's no folder at ~/nope.")
 
     def test_it_always_says_what_to_type_next(self):
         for name in ("acme-apy", "acme", "zzzzz"):

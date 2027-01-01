@@ -76,6 +76,86 @@ class ProjectCatalog(unittest.TestCase):
             self.assertEqual(config.project_dirs(), [])
 
 
+class WorkFromAnywhere(unittest.TestCase):
+    """`work cut0` failed for a project kept beside the root, even typed from
+    inside it. What was typed is looked up, and nothing is searched for."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.root = self.base / "projects"
+        for made in ("projects/api/src", "elsewhere/film/cuts", "elsewhere/api",
+                     "stored/site-v2"):
+            (self.base / made).mkdir(parents=True)
+        (self.root / "site").symlink_to(self.base / "stored" / "site-v2")
+        patch = mock.patch.object(config, "ROOTS", [self.root])
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.base)
+
+    def test_a_name_kept_elsewhere_is_not_guessed_at(self):
+        self.assertIsNone(config.find_directory("film"))
+
+    def test_a_typed_folder_is_that_folder(self):
+        film = self.base / "elsewhere" / "film"
+        for typed in (str(film), "elsewhere/film", "./elsewhere/film/",
+                      "elsewhere/api/../film"):
+            with self.subTest(typed=typed):
+                self.assertEqual(config.find_directory(typed), film)
+
+    def test_a_home_folder_is_expanded(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.base)}):
+            self.assertEqual(config.find_directory("~/elsewhere/film"),
+                             self.base / "elsewhere" / "film")
+
+    def test_a_dot_is_the_folder_you_are_in(self):
+        os.chdir(self.base / "elsewhere" / "film")
+        self.assertEqual(config.find_directory("."),
+                         self.base / "elsewhere" / "film")
+
+    def test_its_name_works_from_inside_it(self):
+        for stood in ("film", "film/cuts"):
+            with self.subTest(stood=stood):
+                os.chdir(self.base / "elsewhere" / stood)
+                self.assertEqual(config.find_directory("film"),
+                                 self.base / "elsewhere" / "film")
+
+    def test_a_project_wins_over_a_folder_of_the_same_name(self):
+        os.chdir(self.base / "elsewhere" / "api")
+        self.assertEqual(config.find_directory("api"), self.root / "api")
+
+    def test_the_folder_holding_the_projects_is_not_one_of_them(self):
+        os.chdir(self.root / "api")
+        self.assertIsNone(config.find_directory("projects"))
+
+    def test_a_linked_project_keeps_its_name_from_the_inside(self):
+        os.chdir(self.root / "site")
+        self.assertEqual(config.find_directory("."), self.root / "site")
+
+    def test_a_file_or_a_missing_folder_is_not_somewhere_to_work(self):
+        (self.base / "notes.txt").write_text("")
+        for typed in ("./notes.txt", "./nope", "/"):
+            with self.subTest(typed=typed):
+                self.assertIsNone(config.find_directory(typed))
+
+    def test_a_deleted_folder_is_no_answer_rather_than_a_traceback(self):
+        gone = self.base / "gone"
+        gone.mkdir()
+        os.chdir(gone)
+        gone.rmdir()
+        self.assertIsNone(config.find_directory("."))
+        self.assertIsNone(config.find_directory("gone"))
+        self.assertEqual(config.find_directory("api"), self.root / "api")
+
+    def test_kill_does_not_claim_to_have_looked_there(self):
+        """The sweep never offers a process outside the roots, so "nothing to
+        quit" on a folder out there would be a false all clear."""
+        os.chdir(self.base / "elsewhere" / "film")
+        self.assertIsNone(config.project_path("film"))
+
+
 class NamesThatCannotBeTyped(unittest.TestCase):
     """A directory whose name carries a control character is not a project.
 
@@ -585,6 +665,31 @@ exit 0
                 self.out.unlink(missing_ok=True)
                 _, log = self.run_work(sh, "acme-api picked")
                 self.assertIn(f"CWD={self.root}/acme-api", log)
+
+    def test_a_typed_folder_is_painted_by_its_name(self):
+        """`work .` used to have no answer. It must not title the tab "."."""
+        for sh in ("zsh", "bash"):
+            with self.subTest(shell=sh):
+                self.out.unlink(missing_ok=True)
+                _, log = self.run_work(sh, "'./my proj' claude")
+                self.assertIn("paint my proj", log)
+                self.assertIn("title my proj claude", log)
+
+    def test_servers_start_only_for_the_folder_it_lands_in(self):
+        """devstack may know another project by the same name."""
+        stub = self.bin / "devstack"
+        for known, started in ((self.root / "acme-api", True),
+                               (Path("/somewhere/else/acme-api"), False)):
+            stub.write_text(f"""#!/bin/sh
+case "$1" in path) printf '%s' '{known}' ;; up) echo "UP $2" >> {self.out} ;; esac
+""")
+            stub.chmod(0o755)
+            for sh in ("zsh", "bash"):
+                with self.subTest(shell=sh, known=known):
+                    self.out.unlink(missing_ok=True)
+                    _, log = self.run_work(sh, "acme-api claude")
+                    self.assertEqual("UP acme-api" in log, started)
+                    self.assertIn(f"CWD={self.root}/acme-api", log)
 
     def test_a_server_manager_it_does_not_ship_is_never_just_run(self):
         """`devstack` is optional and absent here, exactly as it is on a
