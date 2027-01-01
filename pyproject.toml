@@ -37,9 +37,9 @@ dependencies = []
 workmap = "workmap.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/athledev-labs/workmap"
-Issues = "https://github.com/athledev-labs/workmap/issues"
-Source = "https://github.com/athledev-labs/workmap"
+Homepage = "https://github.com/twinkling-reality/workmap"
+Issues = "https://github.com/twinkling-reality/workmap/issues"
+Source = "https://github.com/twinkling-reality/workmap"
 
 [tool.hatch.build.targets.wheel]
 packages = ["workmap"]
