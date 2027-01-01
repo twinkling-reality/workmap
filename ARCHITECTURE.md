@@ -162,9 +162,9 @@ Considered and rejected:
 
 ## Rules that earn their keep
 
-**Scan once.** Building the map costs about a second, most of it AppleScript
-and one `top` sample overlapped on a thread. Every action takes an optional
-`projects=` scan rather than fetching its own, so a keypress never pays twice.
+**Scan once.** Building the map costs a few tenths of a second, most of it
+AppleScript and `ps`. Every action takes an optional `projects=` scan rather
+than fetching its own, so a keypress never pays twice.
 
 **Kill what you were shown.** `kill_sessions()` takes the exact sessions behind
 the confirmation prompt. Re-scanning at that moment would mean confirming one
@@ -319,7 +319,7 @@ answer is to configure `<root>/.worktrees` as a root of its own, which makes
 each checkout in it a project by the same rule as everywhere else.
 
 **A project created during a scan is missed by that scan.** The index is built
-at the top and read at the bottom, about a second apart. The next scan has it.
+at the top and read at the bottom, a few tenths of a second apart. The next scan has it.
 
 **Not a gap:** `_is_self` still treats `npm run dev --prefix ~/dev/workmap` as
 ourselves, because it reads every token. That rule is deliberately the loose
@@ -332,7 +332,7 @@ wrong is expensive uses the tight `is_self_process` instead.
 python3 -m unittest discover -s tests -t tests
 ```
 
-983 tests, about twelve seconds, no Terminal and no real processes and no tmux:
+982 tests, about twelve seconds, no Terminal and no real processes and no tmux:
 every OS call is stubbed. They cover the kill path (who gets signalled, and who
 is spared), what a multiplexer says it is holding and what happens when it will
 not say, which directories are projects on a disk with symlinks and nested

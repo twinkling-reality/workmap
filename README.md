@@ -29,6 +29,9 @@ five at a time; `workmap kill -n` lists them all without quitting anything:
 It doesn't own your sessions. No tmux, no wrapper, no new way to open a
 terminal. It reads the windows you already have.
 
+workmap is finished. It does what this page says, and no new features are
+planned.
+
 ## Install
 
 ```sh
@@ -170,13 +173,16 @@ colour derived from its name. Set an agent to `""` to take it off the list.
 ## Known limits
 
 - **macOS only, and not by accident.** Three separate dependencies: the
-  AppleScript that reads Terminal, the memory figures (`top -l 1` for
-  phys_footprint, `vm_stat`, `sysctl vm.swapusage`), and the `.app` bundle
+  AppleScript that reads Terminal, the memory figures (phys_footprint
+  from `libproc`, `vm_stat`, `sysctl vm.swapusage`), and the `.app` bundle
   rule that stops the sweep force-quitting a running application. Only the
   first is behind a seam. Elsewhere, workmap says so and exits rather than
   reporting an empty desk.
 - Terminal.app only, within macOS. Drivers are pluggable and the contract has
   a conformance suite, but one driver exists, so the seam is untested.
+- Agents running inside a desktop app, such as Claude Code in the Claude app,
+  are not shown. They have no Terminal window, and the app that started them
+  still owns them.
 - Some background processes are not classified, `node .../bin/daemon.mjs`
   among them. Naming them from their path is what once had workmap SIGKILLing
   a running app's helpers in a loop, so it's deliberately left alone. The cost

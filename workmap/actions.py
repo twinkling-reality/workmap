@@ -222,21 +222,6 @@ def retitle_all(*, projects: list[Project] | None = None) -> int:
     return len(titles)
 
 
-def retitle_project(name: str, *, projects: list[Project] | None = None) -> int:
-    ensure_titles()
-    titles: dict[int, str] = {}
-    for proj in (projects if projects is not None else build_projects()):
-        if proj.name != name:
-            continue
-        for s in proj.sessions:
-            if s.window_id is None:
-                continue
-            what = short_tool(s.label, s.kind)
-            titles[s.window_id] = f"{proj.name} · {what}"
-    terminal.set_window_titles(titles)
-    return len(titles)
-
-
 def set_project_profile(name: str, profile: str, apply: bool = True, *,
                         projects: list[Project] | None = None) -> Project | None:
     cfg = load_config()

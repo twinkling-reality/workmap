@@ -442,7 +442,7 @@ class NotAMac(unittest.TestCase):
     """macOS is three dependencies, not a packaging label.
 
     The driver seam makes the terminal half pluggable, but procs.py measures
-    memory with `top -l 1` for phys_footprint, `vm_stat` and
+    memory with `libproc` for phys_footprint, `vm_stat` and
     `sysctl vm.swapusage`, and is_gui_app() is a statement about `.app`
     bundles. None of those mean anything elsewhere.
 

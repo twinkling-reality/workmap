@@ -26,7 +26,6 @@ DONE, CURRENT, TODO = "●", "◆", "○"
 CHECK, CROSS = "✓", "·"
 
 ACCENT = 111        # the blue the panels lean on
-MUTED = 244
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 FRAME_S = 0.08

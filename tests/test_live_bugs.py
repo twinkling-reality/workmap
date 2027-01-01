@@ -9,6 +9,7 @@ already thought of.
 from __future__ import annotations
 
 import os
+import subprocess
 import unittest
 from unittest import mock
 
@@ -48,10 +49,10 @@ FAKE_CWD = FAKE_ROOT / "app"
 
 
 def scan_with(ps_output: str, *, terminal_ok: bool = True, tmux: str = "",
-              sockets=None, held=None):
+              sockets=None, held=None, footprint=None):
     """build_projects() over a fixed process table, with no desk and no OS.
 
-    Nothing real is read: Terminal, lsof, top, ps and tmux are all stubbed,
+    Nothing real is read: Terminal, lsof, libproc, ps and tmux are all stubbed,
     and the projects are handed over rather than listed off a disk.
 
     `tmux` is what a real `tmux list-panes -a` would print, and `sockets` what
@@ -72,10 +73,10 @@ def scan_with(ps_output: str, *, terminal_ok: bool = True, tmux: str = "",
          mock.patch.object(scan.terminal, "terminal_status",
                            return_value={"ok": terminal_ok, "reason": ""}), \
          mock.patch.object(scan.procs, "run_safe", return_value=ps_output), \
-         mock.patch.object(scan, "footprint_by_pid", return_value={}), \
+         mock.patch.object(scan, "footprint_by_pid",
+                           return_value=dict(footprint or {})), \
          mock.patch.object(scan, "cwd_for_pids",
                            side_effect=lambda pids: {p: FAKE_CWD for p in pids}), \
-         mock.patch.object(scan, "cwd_for_pid", return_value=FAKE_CWD), \
          mock.patch.object(multiplexer, "unix_socket_paths", side_effect=fake_sockets), \
          mock.patch.object(multiplexer, "run_partial", return_value=tmux), \
          mock.patch.object(scan, "profile_for", return_value="Basic"):
@@ -284,9 +285,9 @@ class MemoryIsFootprintNotRss(unittest.TestCase):
         self.assertLess(procs.tree_mb({1, 2}, self.ROWS), 8)
 
     def test_the_floor_is_not_applied_to_a_number_it_does_not_describe(self):
-        """`top` is the longest thing in a scan and the likeliest to fail.
+        """The kernel may not answer for anything at all.
 
-        When it does, sizes fall back to `ps` RSS, and the floor was measured
+        When it does not, sizes fall back to `ps` RSS, and the floor was measured
         against phys_footprint: against RSS it sits above most real dev
         servers, so applying it there filters out exactly what the tool exists
         to find, silently. Not filtering is the lesser wrong.
@@ -300,27 +301,38 @@ class MemoryIsFootprintNotRss(unittest.TestCase):
     def test_footprint_shows_it(self):
         self.assertEqual(procs.tree_mb({1, 2}, self.ROWS, self.FOOTPRINT), 144)
 
-    def test_top_output_is_parsed(self):
-        top = (
-            "Processes: 1044 total\n"
-            "PhysMem: 17G used (4339M wired, 7843M compressor)\n"
-            "\n"
-            "PID    MEM   \n"
-            "5944   6167M+\n"
-            "42200  26M   \n"
-            "999    512K  \n"
-            "17     1.2G  \n"
-        )
-        with mock.patch.object(procs, "run_partial", return_value=top):
-            got = procs.footprint_by_pid()
-        self.assertEqual(got[42200], 26 * 1024)
-        self.assertEqual(got[5944], 6167 * 1024)
-        self.assertEqual(got[999], 512)
-        self.assertEqual(got[17], int(1.2 * 1024 * 1024))
+    def test_the_floor_is_not_applied_to_one_the_kernel_will_not_answer_for(self):
+        """Somebody else's process has no footprint here while yours all do.
+        Its size is RSS, so the floor says nothing about it either."""
+        ps = ps_table([
+            dict(pid=700, ppid=1, rss_kb=448,
+                 cmd="node /Users/x/dev/app/node_modules/.bin/vite"),
+            dict(pid=800, ppid=1, rss_kb=448,
+                 cmd="node /Users/x/dev/app/node_modules/.bin/astro"),
+        ])
+        found = scan_with(ps, footprint={800: 2 * 1024})
+        self.assertEqual([s.label for p in found for s in p.sessions
+                          if s.kind == "bg"], ["vite"])
 
-    def test_missing_top_falls_back_to_ps(self):
-        with mock.patch.object(procs, "run_partial", return_value=""):
-            self.assertEqual(procs.footprint_by_pid(), {})
+    def test_the_footprint_is_the_memory_a_process_is_holding(self):
+        """Read from a real process, this one, because the risk is reading the
+        wrong field of a C struct, and a stub would agree with the mistake."""
+        me = os.getpid()
+        before = procs.footprint_by_pid([me])[me]
+        held = bytearray(os.urandom(1024 * 1024)) * 64
+        grew = procs.footprint_by_pid([me])[me] - before
+        self.assertGreater(grew, 60 * 1024)
+        self.assertLess(grew, 80 * 1024)
+        self.assertEqual(len(held), 64 * 1024 * 1024)
+
+    def test_a_process_that_is_gone_has_no_footprint(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.assertEqual(procs.footprint_by_pid([gone.pid]), {})
+
+    def test_no_library_falls_back_to_ps(self):
+        with mock.patch.object(procs, "_libproc", return_value=None):
+            self.assertEqual(procs.footprint_by_pid([os.getpid()]), {})
 
 
 class PidRecycling(unittest.TestCase):
@@ -880,10 +892,10 @@ class APaneIsSomebodysToo(unittest.TestCase):
 
     def test_it_reads_the_executable_not_a_substring(self):
         """`screencapture` is not `screen`."""
-        from workmap.model import is_multiplexer
-        self.assertTrue(is_multiplexer("/usr/bin/screen -S build"))
-        self.assertFalse(is_multiplexer("/usr/sbin/screencapture -x out.png"))
-        self.assertFalse(is_multiplexer("npm run dev --reporter=tmux"))
+        from workmap.model import multiplexer_name
+        self.assertEqual(multiplexer_name("/usr/bin/screen -S build"), "screen")
+        self.assertEqual(multiplexer_name("/usr/sbin/screencapture -x out.png"), "")
+        self.assertEqual(multiplexer_name("npm run dev --reporter=tmux"), "")
 
     def test_a_subcommand_does_not_hide_the_executable(self):
         """`tmux new-session -d` is how a server is usually started.
@@ -960,7 +972,6 @@ class WindowsAreNotSkippedForHavingOurNameInThem(unittest.TestCase):
              mock.patch.object(scan, "footprint_by_pid", return_value={}), \
              mock.patch.object(scan, "cwd_for_pids",
                                return_value={901: FAKE_CWD}), \
-             mock.patch.object(scan, "cwd_for_pid", return_value=FAKE_CWD), \
              mock.patch.object(scan, "profile_for", return_value="Basic"):
             projects = scan.build_projects()
         return [s for p in projects for s in p.sessions if s.kind == "window"]
@@ -1046,23 +1057,7 @@ class ThePsColumnsAreReadInTheOrderTheyAreAsked(unittest.TestCase):
 
 
 class ReadingTheNumbersOffTheMachine(unittest.TestCase):
-    """`top`, `lsof` and the kill-time `ps`, on the shapes they really emit."""
-
-    def test_a_falling_memory_figure_is_still_a_number(self):
-        """top marks a process whose footprint is moving with a trailing + or
-        -. Keeping the marker makes float() raise and the whole row is
-        dropped, so a busy process reports no memory at all."""
-        self.assertEqual(procs._parse_size_kb("26M"), 26 * 1024)
-        self.assertEqual(procs._parse_size_kb("26M-"), 26 * 1024)
-        self.assertEqual(procs._parse_size_kb("26M+"), 26 * 1024)
-
-    def test_a_top_row_that_is_not_a_process_is_skipped(self):
-        raw = ("Processes: 700 total, 3 running\n"
-               "PID    MEM\n"
-               "totals 999M\n"
-               "4242   26M\n")
-        with mock.patch.object(procs, "run_partial", return_value=raw):
-            self.assertEqual(procs.footprint_by_pid(), {4242: 26 * 1024})
+    """`lsof` and the kill-time `ps`, on the shapes they really emit."""
 
     def test_the_kill_time_ps_survives_a_line_that_is_not_a_row(self):
         raw = ("ps: some warning about a pid\n"

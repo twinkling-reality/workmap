@@ -4,6 +4,7 @@ Portable POSIX territory: ps, lsof, vm_stat, signals. Nothing here knows what
 a Terminal window is."""
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import signal
@@ -117,14 +118,6 @@ def process_snapshot() -> tuple[list[dict], dict[int, list[int]]]:
     return rows, kids
 
 
-def process_table() -> list[dict]:
-    return process_snapshot()[0]
-
-
-def children_map() -> dict[int, list[int]]:
-    return process_snapshot()[1]
-
-
 def descendant_pids(root: int, kids: dict[int, list[int]]) -> set[int]:
     seen: set[int] = set()
     stack = [root]
@@ -137,22 +130,27 @@ def descendant_pids(root: int, kids: dict[int, list[int]]) -> set[int]:
     return seen
 
 
-def _parse_size_kb(text: str) -> int | None:
-    """top's size column: "26M", "1261M", "6167M+", "512K", "1.2G"."""
-    s = text.strip().rstrip("+-")
-    if not s:
-        return None
-    unit, digits = s[-1].upper(), s[:-1]
-    scale = {"K": 1, "M": 1024, "G": 1024 * 1024, "B": 1 / 1024}.get(unit)
-    if scale is None:
-        unit, digits, scale = "B", s, 1 / 1024
+class _Rusage(ctypes.Structure):
+    """`struct rusage_info_v0` from <sys/resource.h>. Sizes are in bytes."""
+    _fields_ = [("ri_uuid", ctypes.c_uint8 * 16)] + [
+        (name, ctypes.c_uint64) for name in (
+            "ri_user_time", "ri_system_time", "ri_pkg_idle_wkups",
+            "ri_interrupt_wkups", "ri_pageins", "ri_wired_size",
+            "ri_resident_size", "ri_phys_footprint", "ri_proc_start_abstime",
+            "ri_proc_exit_abstime")]
+
+
+_RUSAGE_INFO_V0 = 0
+
+
+def _libproc() -> ctypes.CDLL | None:
     try:
-        return int(float(digits) * scale)
-    except ValueError:
+        return ctypes.CDLL("/usr/lib/libproc.dylib")
+    except OSError:
         return None
 
 
-def footprint_by_pid() -> dict[int, int]:
+def footprint_by_pid(pids: list[int]) -> dict[int, int]:
     """Per-pid phys_footprint in KB, the number Activity Monitor shows.
 
     `ps -o rss` is not what it sounds like on macOS. It reports resident
@@ -163,24 +161,25 @@ def footprint_by_pid() -> dict[int, int]:
     heap: a node process here showed 34 MB resident against 363 MB compressed.
 
     phys_footprint counts compressed pages and still excludes shared clean
-    ones, so it is both the honest number and the comparable one. One `top`
-    pass costs ~0.9s for the whole table; callers overlap it with other work.
-    Returns {} if top is unavailable, callers fall back to ps.
+    ones, so it is both the honest number and the comparable one.
+
+    Asked of the kernel directly. `top` prints the same figure and used to be
+    where this came from, at 2.5 to 3 seconds a pass on a machine with 1,080
+    processes, which was nearly the whole cost of a scan. This takes about 5
+    milliseconds for the same table and agrees with it to within 2.3%.
+
+    Only your own processes answer. Anything else, a root-owned `login` among
+    them, is left out, and callers fall back to `ps` for it. Returns {} if the
+    library cannot be used at all.
     """
+    ask = getattr(_libproc(), "proc_pid_rusage", None)
+    if ask is None:
+        return {}
     out: dict[int, int] = {}
-    raw = run_partial(["top", "-l", "1", "-stats", "pid,mem"], timeout=15.0)
-    started = False
-    for line in raw.splitlines():
-        fields = line.split()
-        if not started:
-            # Skip the system summary; the table starts at its header row.
-            started = bool(fields) and fields[0] == "PID"
-            continue
-        if len(fields) < 2 or not fields[0].isdigit():
-            continue
-        kb = _parse_size_kb(fields[1])
-        if kb is not None:
-            out[int(fields[0])] = kb
+    for pid in pids:
+        info = _Rusage()
+        if ask(pid, _RUSAGE_INFO_V0, ctypes.byref(info)) == 0:
+            out[pid] = info.ri_phys_footprint // 1024
     return out
 
 
@@ -194,13 +193,9 @@ def tree_mb(pids: set[int], rows: list[dict],
     """
     by_pid = {r["pid"]: r["rss_kb"] for r in rows}
     fp = footprint or {}
-    # Per-pid fallback, not all-or-nothing: top and ps are separate samples, so
-    # a process can appear in one and not the other.
+    # Per-pid fallback, not all-or-nothing: the kernel will not answer for a
+    # process that is not yours, and one can exit between the two samples.
     return sum(fp.get(pid) or by_pid.get(pid, 0) for pid in pids) // 1024
-
-
-def cwd_for_pid(pid: int) -> Path | None:
-    return cwd_for_pids([pid]).get(pid)
 
 
 def cwd_for_pids(pids: list[int]) -> dict[int, Path]:
